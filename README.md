@@ -454,8 +454,12 @@ ros2 topic echo --once /scan
 ```
 
 The simulated RealSense D415 renders color at 1920 × 1080 and depth at
-1280 × 720. Both image topics are best effort and share the simulated timestamp. The 30 Hz
-schedule rounds to 17 physics steps, yielding 29.4 frames per simulated second.
+1280 × 720. Both image topics share the simulated timestamp. RGB-D rendering and
+publication run in a camera thread, so they do not stall physics. Its one-entry
+queue replaces a stale scene snapshot with the newest one under overload and
+reports delivered pairs, dropped frames and maximum queue delay on shutdown.
+The 30 Hz schedule rounds to 17 physics steps, yielding 29.4 frames per
+simulated second.
 
 | Image topic | Encoding | Optical frame | Camera info |
 | --- | --- | --- | --- |

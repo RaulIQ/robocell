@@ -14,7 +14,7 @@ import time
 import tty
 from argparse import ArgumentParser
 from collections import deque
-from contextlib import ExitStack, closing, suppress
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 import can
@@ -38,9 +38,7 @@ from robocell_sim.display.implementations.lidar.polar import Polar
 from robocell_sim.display.implementations.lidar.scanned import Scanned
 from robocell_sim.display.implementations.maps.survey import Survey
 from robocell_sim.display.implementations.route.window import Window
-from robocell_sim.hardware.implementations.camera.paired import Paired
 from robocell_sim.hardware.implementations.camera.pinhole import Pinhole
-from robocell_sim.hardware.implementations.camera.rendered import Rendered
 from robocell_sim.hardware.implementations.can.transmitted import Transmitted
 from robocell_sim.hardware.implementations.imu.accumulated import Accumulated
 from robocell_sim.hardware.implementations.imu.emulated import Emulated
@@ -74,7 +72,7 @@ from robocell_sim.robot.implementations.odometry.gyroscopic import Gyroscopic
 from robocell_sim.robot.interfaces.odometry import Odometry
 from robocell_sim.robot.interfaces.slip import Slip
 from robocell_sim.ros.implementations.camera.calibrated import Calibrated
-from robocell_sim.ros.implementations.camera.filmed import Filmed
+from robocell_sim.ros.implementations.camera.streamed import Streamed
 from robocell_sim.ros.implementations.clock.clocked import Clocked
 from robocell_sim.ros.implementations.clock.frozen import Frozen, SetBool
 from robocell_sim.ros.implementations.pose.target import Target
@@ -283,12 +281,6 @@ with (
             generator,
         ),
     )
-    renderer = resources.enter_context(
-        closing(mujoco.Renderer(model, color[1], color[0]))
-    )
-    sensor = resources.enter_context(
-        closing(mujoco.Renderer(model, depth[1], depth[0]))
-    )
     serial: Report = Joined(())
     if options.scan_source == "lidar":
         master, slave = pty.openpty()
@@ -359,13 +351,17 @@ with (
         for side, number in zip(("left", "right"), numbers, strict=True)
     )
     service = Polled(devices)
-    images = Filmed(
-        data,
-        Paired(Rendered(renderer, data, "camera_rgb"), sensor, data),
-        harness.picture(),
-        harness.picture(
-            stream="depth", reliable=options.scan_source == "depth"
-        ),
+    images = resources.enter_context(
+        Streamed(
+            data,
+            queue.Queue(maxsize=1),
+            color,
+            depth,
+            harness.picture(),
+            harness.picture(
+                stream="depth", reliable=options.scan_source == "depth"
+            ),
+        ).streaming()
     )
     step = Serviced(
         Reported(
