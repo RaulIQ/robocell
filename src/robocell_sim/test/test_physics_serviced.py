@@ -1,4 +1,4 @@
-"""Protective CAN service brackets every actual physical step."""
+"""Actuator service brackets every actual physical step."""
 
 import threading
 
@@ -11,7 +11,7 @@ from test.noted import Noted
 
 
 def test_physics_serviced_checks_protection_before_and_after_a_step() -> None:
-    """CAN service sees both sides of a physics boundary."""
+    """Actuator service sees both sides of a physics boundary."""
     data = mujoco.MjData(
         mujoco.MjModel.from_xml_string(
             '<mujoco><option timestep="0.0037"/></mujoco>'
@@ -29,7 +29,7 @@ def test_physics_serviced_checks_protection_before_and_after_a_step() -> None:
 
 
 def test_physics_serviced_keeps_servicing_can_while_paused() -> None:
-    """Pause inhibits stepping while preserving protective CAN checks."""
+    """Pause inhibits stepping while preserving actuator checks."""
     data = mujoco.MjData(
         mujoco.MjModel.from_xml_string(
             '<mujoco><option timestep="0.0037"/></mujoco>'

@@ -7,8 +7,6 @@
   <arg name="rviz" default="true" description="Open the follow view"/>
   <arg name="headless" default="false" description="Run without the MuJoCo viewer"/>
   <arg name="teleop" default="true" description="Open the manual control panel"/>
-  <arg name="control" default="ros" description="Wheel and IMU interface: ros or canopen"/>
-  <arg name="can_channel" default="vcan0" description="Shared SocketCAN channel"/>
   <arg name="lidar_port" default="$(env HOME)/.ros/robocell-lidar" description="Shared UART endpoint"/>
   <arg name="follow_tree" default="$(find-pkg-share robocell_sim)/config/follow.xml" description="Behavior tree for following a changing goal"/>
   <arg name="nav_params" default="$(find-pkg-share robocell_sim)/config/follow.yaml" description="Nav2 and velocity routing parameters"/>
@@ -21,8 +19,6 @@
     <arg name="rviz" value="$(var rviz)"/>
     <arg name="headless" value="$(var headless)"/>
     <arg name="teleop" value="$(var teleop)"/>
-    <arg name="control" value="$(var control)"/>
-    <arg name="can_channel" value="$(var can_channel)"/>
     <arg name="lidar_port" value="$(var lidar_port)"/>
     <arg name="rviz_config" value="$(find-pkg-share robocell_sim)/rviz/follow.rviz"/>
     <arg name="panel_topic" value="/cmd_vel_manual"/>

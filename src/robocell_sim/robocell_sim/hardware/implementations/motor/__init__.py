@@ -1,1 +1,1 @@
-"""CANopen wheel drive emulation."""
+"""Simulated wheel actuation."""

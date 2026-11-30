@@ -1,4 +1,4 @@
-"""Joint feedback acquired through CANopen PDOs."""
+"""Measured wheel feedback over ROS."""
 
 from dataclasses import dataclass
 from typing import final, override
@@ -8,8 +8,9 @@ from sensor_msgs.msg import JointState  # type: ignore[import-untyped]  # ROS ge
 from std_msgs.msg import Header  # type: ignore[import-untyped]  # ROS generates message modules without types
 
 from robocell_sim.hardware.interfaces.report import Report
-from robocell_sim.robot.interfaces.pilot import Joints
 from robocell_sim.ros.interfaces.topic import Topic
+
+Joints = tuple[int, tuple[float, float], tuple[float, float]]
 
 
 @final

@@ -17,7 +17,6 @@ from collections import deque
 from contextlib import ExitStack, suppress
 from pathlib import Path
 
-import can
 import mujoco
 import mujoco.viewer
 import numpy as np
@@ -40,9 +39,7 @@ from robocell_sim.display.implementations.lidar.scanned import Scanned
 from robocell_sim.display.implementations.maps.survey import Survey
 from robocell_sim.display.implementations.route.window import Window
 from robocell_sim.hardware.implementations.camera.pinhole import Pinhole
-from robocell_sim.hardware.implementations.can.transmitted import Transmitted
 from robocell_sim.hardware.implementations.imu.accumulated import Accumulated
-from robocell_sim.hardware.implementations.imu.emulated import Emulated
 from robocell_sim.hardware.implementations.imu.gaussian import Gaussian
 from robocell_sim.hardware.implementations.imu.integrated import Integrated
 from robocell_sim.hardware.implementations.imu.noisy import Noisy
@@ -52,8 +49,6 @@ from robocell_sim.hardware.implementations.lidar.raycast import Raycast
 from robocell_sim.hardware.implementations.lidar.rplidar import Rplidar
 from robocell_sim.hardware.implementations.lidar.serving import Serving
 from robocell_sim.hardware.implementations.motor.actuated import Actuated
-from robocell_sim.hardware.implementations.motor.attached import Attached
-from robocell_sim.hardware.implementations.motor.polled import Polled
 from robocell_sim.hardware.implementations.physics.cube import Cube
 from robocell_sim.hardware.implementations.physics.joined import Joined
 from robocell_sim.hardware.implementations.physics.periodic import Periodic
@@ -86,8 +81,6 @@ from robocell_sim.ros.implementations.wiring.advertised import Advertised
 from robocell_sim.ros.implementations.wiring.geared import Geared
 from robocell_sim.ros.implementations.wiring.plugged import Plugged
 from robocell_sim.ros.implementations.wiring.wired import Wired
-
-_HOST = 127
 
 arguments = ArgumentParser(description="Run the workshop simulator")
 for name, description in (
@@ -240,10 +233,6 @@ with (
             deque(maxlen=1),
         )
         node.create_subscription(Twist, "/cube/cmd_vel", target.accept, 1)
-    control = settings.text("control", "ros")
-    if control not in {"ros", "canopen"}:
-        error = "Control must be ros or canopen"
-        raise ValueError(error)
     counts: queue.SimpleQueue[tuple[int, int, float, Header]] = (
         queue.SimpleQueue()
     )
@@ -337,56 +326,22 @@ with (
         Actuated(data, "wheel_left", names[0], pause),
         Actuated(data, "wheel_right", names[1], pause),
     )
-    joints: Report = Joined(())
-    if control == "canopen":
-        transport = (
-            settings.text("interface", "socketcan"),
-            settings.text("channel", "vcan0"),
-        )
-        numbers = (
-            settings.whole("left_node", 1),
-            settings.whole("right_node", 2),
-        )
-        if numbers[0] == numbers[1] or not all(
-            1 <= number < _HOST for number in numbers
-        ):
-            error = "Wheel nodes must be distinct and between 1 and 126"
-            raise ValueError(error)
-        bus = resources.enter_context(
-            can.Bus(interface=transport[0], channel=transport[1])
-        )
-        devices = tuple(
-            resources.enter_context(
-                Attached(
-                    resources.enter_context(
-                        can.Bus(interface=transport[0], channel=transport[1])
-                    ),
-                    number,
-                    shaft,
-                ).connection()
-            )
-            for shaft, number in zip(shafts, numbers, strict=True)
-        )
-        service: Report = Polled(devices)
-        inertial: Report = Emulated(imu, data, 0.01, Transmitted(bus))
-    else:
-        direct = Direct(shafts, drive, deque(maxlen=1))
-        node.create_subscription(Twist, "/cmd_vel", direct.accept, 1)
-        service = direct
-        joints = Measured(
-            shafts,
-            names,
-            node.create_publisher(JointState, "/joint_states", 10),
-        )
-        inertial = Sampled(
-            imu,
-            data,
-            (
-                settings.number("gyro_variance", 0.001**2),
-                settings.number("accelerometer_variance", 0.02**2),
-            ),
-            Plugged(node).imu(),
-        )
+    direct = Direct(shafts, drive, deque(maxlen=1))
+    node.create_subscription(Twist, "/cmd_vel", direct.accept, 1)
+    joints = Measured(
+        shafts,
+        names,
+        node.create_publisher(JointState, "/joint_states", 10),
+    )
+    inertial = Sampled(
+        imu,
+        data,
+        (
+            settings.number("gyro_variance", 0.001**2),
+            settings.number("accelerometer_variance", 0.02**2),
+        ),
+        Plugged(node).imu(),
+    )
     images = resources.enter_context(
         Streamed(
             data,
@@ -444,14 +399,14 @@ with (
                 )
             ),
         ),
-        service,
+        direct,
         pause,
     )
     physics = Running(
         step,
         data,
         pause,
-        service,
+        direct,
     )
 
     frame = time.monotonic()

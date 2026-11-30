@@ -10,8 +10,8 @@ from geometry_msgs.msg import Twist  # type: ignore[import-untyped]
 
 from robocell_sim.hardware.interfaces.report import Report
 from robocell_sim.hardware.interfaces.shaft import Shaft
+from robocell_sim.robot.interfaces.control import Command
 from robocell_sim.robot.interfaces.kinematics import Kinematics
-from robocell_sim.robot.interfaces.pilot import Command
 
 _TIMEOUT = 0.25
 

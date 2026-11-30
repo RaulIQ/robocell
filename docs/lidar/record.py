@@ -12,26 +12,21 @@ import subprocess
 import time
 from pathlib import Path
 
-import can
 import rclpy
 import rosbag2_py
 from rclpy.qos import qos_profile_action_status_default, qos_profile_sensor_data
 from rclpy.serialization import serialize_message
 from rosgraph_msgs.msg import Clock
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import JointState, LaserScan
 from std_msgs.msg import String
 from std_srvs.srv import SetBool
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
 parser.add_argument("--domain", type=int, default=84)
-parser.add_argument("--channel", default="vcan0")
 args = parser.parse_args()
 args.output = args.output.resolve()
 args.output.mkdir(parents=True, exist_ok=False)
-with can.Bus(interface="socketcan", channel=args.channel) as bus:
-    if bus.recv(0.3) is not None:
-        raise RuntimeError("The selected CAN channel already carries traffic")
 rclpy.init(domain_id=args.domain)
 node = rclpy.create_node("lidar_timing_verification")
 writer = rosbag2_py.SequentialWriter()
@@ -44,7 +39,7 @@ writer.open(
 types = {
     "/scan": ("sensor_msgs/msg/LaserScan", LaserScan),
     "/clock": ("rosgraph_msgs/msg/Clock", Clock),
-    "/motor_driver/state": ("std_msgs/msg/String", String),
+    "/joint_states": ("sensor_msgs/msg/JointState", JointState),
     "/gyro/state": ("std_msgs/msg/String", String),
 }
 latest = {}
@@ -89,7 +84,7 @@ for topic, (_, cls) in types.items():
         topic,
         lambda message, name=topic: receive(name, message),
         qos_profile_action_status_default
-        if topic in {"/motor_driver/state", "/gyro/state"}
+        if topic in {"/gyro/state"}
         else qos_profile_sensor_data,
     )
 client = node.create_client(SetBool, "/sim/pause")
@@ -152,9 +147,6 @@ with (args.output / "launch.log").open("w") as stream:
             "teleop:=false",
             "rviz:=false",
             "seed:=422",
-            f"can_channel:={args.channel}",
-            "left_node:=17",
-            "right_node:=29",
             f"lidar_port:={args.output / 'lidar'}",
         ],
         env={
@@ -172,8 +164,7 @@ with (args.output / "launch.log").open("w") as stream:
                 len(scans) >= 10
                 and "/gyro/state" in latest
                 and latest["/gyro/state"].data == "ready"
-                and "/motor_driver/state" in latest
-                and latest["/motor_driver/state"].data == "enabled"
+                and "/joint_states" in latest
             ),
             30,
         )

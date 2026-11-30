@@ -33,7 +33,7 @@ setup(
             )
         ],
     ],
-    install_requires=["setuptools", "canopen==2.4.1"],
+    install_requires=["setuptools"],
     zip_safe=True,
     maintainer="RaulIQ",
     maintainer_email="raulalimbekov@gmail.com",
@@ -45,9 +45,6 @@ setup(
         "robocell_sim/panel.py",
         "robocell_sim/approached.py",
         "robocell_sim/aruco.py",
-        "robocell_sim/motors.py",
-        "robocell_sim/motor_driver.py",
-        "robocell_sim/imu.py",
         "robocell_sim/gyro.py",
         "robocell_sim/lidar.py",
         "robocell_sim/odometry.py",

@@ -42,14 +42,14 @@ folder per device or subject:
 
 | Package    | Role                                       | Implementations                                        |
 | ---------- | ------------------------------------------ | ------------------------------------------------------ |
-| `hardware` | stands in for the real TurtleBot3          | `physics`, `imu`, `can`, `motor`, `wheels`, `lidar`, `camera` |
+| `hardware` | stands in for the real TurtleBot3          | `physics`, `imu`, `motor`, `wheels`, `lidar`, `camera` |
 | `robot`    | would run on a real TurtleBot3 under ROS 2 | `drive`, `motor`, `command`, `odometry`, `lidar`, `detection`, `following` |
 | `display`  | stands in for RViz and a web console       | `route`, `lidar`, `maps`, `camera`, `control`          |
 | `ros`      | carries the simulation to ROS 2            | `wiring`, `clock`, `pose`, `wheels`, `lidar`, `camera` |
 
 For example, the `Imu` interface lives in `hardware/interfaces`, while
 `hardware/implementations/imu` holds `Sensed`, which reads it from MuJoCo, and
-`Emulated`, the board that sends it on CAN.
+`Sampled`, which publishes simulated IMU measurements over ROS 2.
 
 Nothing under `robot` imports MuJoCo, and a test keeps it that way. Only `ros`
 imports ROS message types, so the other worlds test without them; ROS
@@ -107,35 +107,9 @@ sourced, run the style and type checks from the repository root:
 
 ## Run the simulation
 
-The workshop and follow modes use ROS 2 directly by default. The simulator
-accepts `/cmd_vel`, publishes measured `/joint_states` and `/imu`, and
-zeros the wheel commands after 250 ms without a fresh command. No virtual
-CAN interface is required.
-
-For CANopen driver testing, pass `control:=canopen` to the launch file.
-That mode sends wheel commands and IMU readings over the configured CAN
-bus, which defaults to `vcan0`. To set it up on the host, install the systemd unit
-from `docker/vcan0.service` on the host once, from the workspace root, and it
-brings `vcan0` up on every boot:
-
-```console
-sudo cp docker/vcan0.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now vcan0.service
-```
-
-The unit loads the `vcan` module, adds `vcan0` unless it is already there and
-sets it up; `sudo systemctl stop vcan0` deletes the bus again. Without the
-unit, the same three steps bring it up by hand until the next boot:
-
-```console
-sudo modprobe vcan
-sudo ip link add dev vcan0 type vcan
-sudo ip link set up vcan0
-```
-
-The dev container shares the network of the host through `network_mode: host`
-in `compose.yaml`, so it sees `vcan0` as soon as the host brings it up.
+The simulator accepts `/cmd_vel` over ROS 2 and publishes measured
+`/joint_states` and `/imu`. It zeros the wheel commands after 250 ms without
+a fresh command.
 
 From the repository root on the host, start the simulator with:
 
@@ -296,25 +270,16 @@ odometry reckons. While the odometry holds, both show the same plan; when the
 robot bumps into the pallet and the wheels spin in place, the right map smears
 the walls along the way the encoders think the robot went.
 
-The simulator also plays the IMU board of the robot. A hundred times a second
-of simulated time, the board reads the gyro and the accelerometer on the `imu`
-site, which sits where the URDF puts `imu_link`, and sends one measurement on
-`vcan0` as two classic CAN frames: `0x101` with the angular velocity and
-`0x102` with the linear acceleration, gravity included. Both frames carry the
-same measurement number, which counts up from the start and wraps after 255.
-[docs/protocols/imu.md](docs/protocols/imu.md) describes the frames byte by
-byte; `candump` from `can-utils` shows them as they go out:
-
-```console
-candump -td vcan0
-```
+The simulator reads the gyro and accelerometer at 100 Hz of simulated time
+and publishes on `/imu` as `sensor_msgs/Imu` in `imu_link`. The message
+includes gravity in the measured acceleration.
 
 Like a cheap MEMS chip, the board does not read its sensors exactly. Its gyro
 carries a bias on each axis, drawn once at start from a normal distribution
 with a deviation of 0.0075 rad/s and logged in one line, and both sensors add a
 fresh normal noise to every axis of every measurement: 0.001 rad/s for the gyro
 and 0.02 m/s² for the accelerometer. Each measurement draws its noise exactly
-once, so the frames do not depend on how the simulation steps. The `sim` node
+once, so the readings are tied to simulated acquisition times. The `sim` node
 takes these as the parameters `gyro_bias`, `gyro_noise` and
 `accelerometer_noise`, all standard deviations; the v0 windows still read the
 clean MuJoCo gyro.
@@ -327,31 +292,11 @@ which is what an experiment needs to compare two estimators on one gyro. About
 one run in five draws a z bias under 0.002 rad/s, too small to see the heading
 drift, so pick a seed whose logged bias is large enough.
 
-At rest the accelerometer frame ends in about `52 26 xx 00`, 9.81 m/s² up, and
-its z bytes jitter by about twenty units; the z bytes of the gyro frame stay
-near the logged bias, in thousandths of rad/s, and jitter by about one unit.
-Turning left in place makes the z bytes of the gyro frame, bytes 4 and 5, a
-positive number that grows with the turn rate.
-
-The IMU driver reads those frames back, the way a driver on the real robot
-would, and publishes them on `/imu` as `sensor_msgs/Imu` in `imu_link`. It
-is a node of its own named `imu`, which the launch file starts next to the
-simulator, and it knows the board only through the protocol document. Every
-5 ms it takes all frames waiting on `vcan0`, pairs the gyro and the
-accelerometer frame of each measurement by their number, and publishes the
-pair stamped with the time it arrived. The message carries no orientation,
-so its orientation covariance starts with -1, and the variances of the gyro
-and the accelerometer sit on their diagonals. When frames go missing, the
-driver logs one warning per gap with the number of measurements it lost.
-
-```console
-ros2 run robocell_sim imu.py --ros-args -p use_sim_time:=true
-ros2 topic echo --once /imu
-```
-
-Its parameters are `channel` (`vcan0`), `period` (0.005 s), `frame_id`
-(`imu_link`), `gyro_variance` (1e-6 (rad/s)²) and `accelerometer_variance`
-(4e-4 (m/s²)²), the last two the squares of the default noises of the board.
+At rest, the accelerometer reports about 9.81 m/s² up. A left turn
+produces a positive z-axis angular velocity. The orientation covariance
+starts at -1 to mark orientation as unavailable. The `gyro_variance` and
+`accelerometer_variance` parameters default to the squares of the injected
+noise standard deviations.
 
 The simulator publishes ROS 2 topics from `sim` on simulated time:
 `/clock` at 100 Hz, the camera at 29.4 Hz and truth and wheel joints at
@@ -367,13 +312,9 @@ ros2 topic echo --once /clock
 ros2 topic echo --once /ground_truth/odom
 ```
 
-The `motor_driver` node alone publishes `/joint_states`, with wheel positions
-in radians, measured velocities in rad/s and CAN acquisition time. It commits
-only complete, matched PDO snapshots from the two drive emulators. Only
-those emulators write wheel targets or acquire encoder feedback. Teleop sends
-`/cmd_vel` for kinematics and CAN transmission. The driver also accepts
-external stamped commands on `/keyboard/cmd_vel` and stops when commands expire.
-The driver does not use lidar to stop manual motion.
+The simulator publishes `/joint_states` with wheel positions in radians
+and measured angular velocities in rad/s, stamped at acquisition. Teleop
+sends `/cmd_vel`, which the simulator converts to bounded wheel targets.
 
 The odometry is a node of its own named `odometry`, which the launch file
 starts next to the simulator. It knows the robot only through ROS: it turns
@@ -602,48 +543,7 @@ in [docs/protocols](docs/protocols):
 
 | Board | Bus                     | Document                                       |
 | ----- | ----------------------- | ---------------------------------------------- |
-| IMU   | classic CAN, 500 kbit/s | [docs/protocols/imu.md](docs/protocols/imu.md) |
-| Wheel drives | classic CAN, synthetic CANopen/CiA 402 | [docs/protocols/canopen-drives.md](docs/protocols/canopen-drives.md) |
 | RPLIDAR A1 | UART, 115200 baud | [docs/protocols/rplidar-a1.md](docs/protocols/rplidar-a1.md) |
-
-## Standalone CANopen wheel driver
-
-`motor_driver.py` controls the two wheel endpoints of `motors.py` over CAN
-and publishes measured positions and velocities on `/joint_states`. It
-accepts `/cmd_vel`, verifies the synthetic profile and enables both drives
-with zero targets before accepting fresh motion. Commands expire after
-250 ms, so send them continuously, for example at 20 Hz.
-
-Build with `python -m colcon build --symlink-install` and source
-`install/setup.bash` in each terminal. With `vcan0` available, start the
-standalone world, the driver and a command source in separate terminals:
-
-```console
-PYTHONPATH=src/robocell_sim python -m robocell_sim.motors \
-  --model src/robocell_sim/models/waffle_pi/scene.xml --viewer
-
-ros2 run robocell_sim motor_driver.py
-
-ros2 topic pub -r 20 /cmd_vel geometry_msgs/msg/Twist \
-  '{linear: {x: 0.06}, angular: {z: 0.15}}'
-```
-
-After stopping the command source, both drives receive zero targets while
-remaining enabled. The first fresh command resumes motion without another
-enable sequence. Transport or feedback failures still quick-stop both drives;
-request a verified enable with
-`ros2 service call /motor_driver/retry std_srvs/srv/Trigger '{}'`
-and then send fresh commands. A latched drive fault requires explicit reset
-permission through `/motor_driver/recover`, using the same service type.
-These services acknowledge the request; `/motor_driver/state` and the driver
-log report the outcome.
-
-The driver parameters, recovery behavior and current integration boundary
-are described in [the CANopen protocol](docs/protocols/canopen-drives.md#standalone-host-driver).
-The workshop launch shares CAN parameters with its emulators and runs one
-driver as the sole joint-feedback publisher. The
-[recorded route and recovery checks](docs/canopen/README.md) cover
-the complete workshop, odometry and EKF chain.
 
 ## Emulated RPLIDAR A1
 

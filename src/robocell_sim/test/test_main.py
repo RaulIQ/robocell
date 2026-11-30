@@ -64,3 +64,13 @@ def test_main_cannot_publish_viewer_movement_commands() -> None:
         equal_to(0),
         "simulator did not remove the viewer movement command publisher",
     )
+
+
+def test_main_cannot_depend_on_can() -> None:
+    """The simulation starts with only its ROS wheel and IMU interfaces."""
+    assert_that(
+        "import can\n"
+        in (Path(__file__).parents[1] / "robocell_sim/main.py").read_text(),
+        equal_to(False),
+        "simulator still imports the removed CAN transport",
+    )

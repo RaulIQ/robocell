@@ -15,12 +15,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import final, override
 
-import can
 import mujoco
 import mujoco.viewer
 import pytest
 import rclpy
-from can.interfaces.virtual import VirtualBus
 from rclpy.utilities import get_default_context
 
 from test.boot import Boot
@@ -29,7 +27,7 @@ from test.boot import Boot
 @final
 @dataclass(frozen=True)
 class Booted(Boot):
-    """Startup with virtual CAN, intercepted forks and one viewer frame."""
+    """Startup with intercepted forks and one viewer frame."""
 
     _flags: tuple[str, ...]
     _directory: Path
@@ -65,17 +63,12 @@ class Booted(Boot):
 
     @override
     def processes(self, starts: list[bool]) -> None:
-        """Replace physical CAN and GUI forks at the process boundary."""
+        """Observe GUI forks at the process boundary."""
         initialize = rclpy.init
         self._patch.setattr(
             multiprocessing.process.BaseProcess,
             "start",
             lambda _process: starts.append(get_default_context().ok()),
-        )
-        self._patch.setattr(
-            can,
-            "Bus",
-            lambda **_arguments: VirtualBus(channel=secrets.token_hex(8)),
         )
         self._patch.setattr(
             rclpy,
