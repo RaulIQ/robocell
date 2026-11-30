@@ -1,0 +1,35 @@
+"""Tests for target availability across intermittent camera failures."""
+
+from hamcrest import assert_that, empty, equal_to
+from robocell_sim.ros.implementations.pose.sighted import Sighted
+
+from test.instant import Instant
+from test.kept import Kept
+
+
+def test_sighted_keeps_a_fresh_target_after_a_rejected_frame() -> None:
+    """One delayed frame cannot invalidate a recent transformed pose."""
+    messages: list[object] = []
+    Sighted(
+        Instant(4.21),
+        (Kept(messages), Kept([]), Kept([])),
+        (17, lambda _: None, lambda _: None),
+        [("detected", 4_020_000_000)],
+    ).report("stale")
+    assert_that(
+        messages, empty(), "a delayed frame invalidated a fresh pose"
+    )
+
+
+def test_sighted_expires_a_target_when_valid_frames_stop() -> None:
+    """The existing observation deadline still clears the sighting."""
+    state = [("detected", 4_020_000_000)]
+    Sighted(
+        Instant(4.58),
+        (Kept([]), Kept([]), Kept([])),
+        (17, lambda _: None, lambda _: None),
+        state,
+    ).expire()
+    assert_that(
+        state[0][0], equal_to("stale"), "an expired pose stayed available"
+    )
