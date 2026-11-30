@@ -2,17 +2,10 @@
   <BehaviorTree ID="MainTree">
     <RecoveryNode number_of_retries="120" name="AwaitHomePath">
       <PipelineSequence name="ReturnHome">
-        <Sequence>
-          <Spin spin_dist="6.283185307" time_allowance="20" error_code_id="{spin_error_code}"/>
-          <RateController hz="1.0">
-          <Sequence>
-            <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased" error_code_id="{compute_path_error_code}"/>
-          </Sequence>
+        <RateController hz="1.0">
+          <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased" error_code_id="{compute_path_error_code}"/>
         </RateController>
-        </Sequence>
-        <KeepRunningUntilFailure>
-          <FollowPath path="{path}" controller_id="HomePath" error_code_id="{follow_path_error_code}"/>
-        </KeepRunningUntilFailure>
+        <FollowPath path="{path}" controller_id="HomePath" error_code_id="{follow_path_error_code}"/>
       </PipelineSequence>
       <Wait wait_duration="1.0"/>
     </RecoveryNode>

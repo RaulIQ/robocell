@@ -646,13 +646,10 @@ The depth profile builds the global map using filtered odometry, with scan
 matching and loop closure disabled. The RPLIDAR driver and its `/scan` stream
 remain disabled in this mode.
 
-With SLAM enabled, the control panel also shows **Home**. The button cancels
-target following, transforms the initial map pose into `odom` and sends it to
-Nav2 with the independent `HomePath` controller. Its behavior tree does not
-use `GoalUpdater`, so fresh ArUco observations cannot replace the home goal.
-Before returning, the robot spins in place to reveal and clear surrounding
-space in the rolling costmap. Target following resumes only after a new
-explicit request.
+With SLAM enabled, **Home** ends target following and returns to the initial
+map pose. The robot turns toward the planned path as needed. Use **Cancel
+home**, **STOP**, or a stop shortcut to interrupt the return. Once Nav2 confirms
+the cancellation, you can drive manually or press **Follow cube** again.
 
 ### Follow a simulated cube
 

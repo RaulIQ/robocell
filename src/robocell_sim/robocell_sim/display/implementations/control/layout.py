@@ -1,6 +1,7 @@
 """Build the control widgets and connect them to input commands."""
 
 import tkinter as tk
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from tkinter import ttk
@@ -57,7 +58,7 @@ def readings(frame: ttk.Frame) -> tuple[ttk.Label, ttk.Label, ttk.Label]:
     return linear, angular, status
 
 
-def controls(frame: ttk.Frame, keys: Keys) -> None:
+def controls(frame: ttk.Frame, keys: Keys, stop: Callable[[], None]) -> None:
     """Install the manual speed and stop controls."""
     for column, shortcuts in enumerate((("x", "w"), ("c", "e"))):
         buttons = ttk.Frame(frame)
@@ -68,7 +69,7 @@ def controls(frame: ttk.Frame, keys: Keys) -> None:
                 text=f"{'-' if offset == 0 else '+'}  {key}",
                 command=partial(keys.adjust, key),
             ).grid(row=0, column=offset, padx=(0, 6))
-    ttk.Button(frame, text="STOP · Esc / Space / k", command=keys.stop).grid(
+    ttk.Button(frame, text="STOP · Esc / Space / k", command=stop).grid(
         row=5, column=0, columnspan=2, sticky="ew"
     )
 

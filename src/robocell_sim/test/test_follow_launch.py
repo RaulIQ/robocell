@@ -501,28 +501,33 @@ def test_home_tree_does_not_replace_home_with_aruco() -> None:
     assert_that(
         (
             tree.find(".//GoalUpdater") is None,
-            tree.find(".//Spin") is not None,
             tree.find(".//FollowPath").get("controller_id"),
         ),
-        equal_to((True, True, "HomePath")),
+        equal_to((True, "HomePath")),
         "the home behavior tree replaced the home goal with ArUco",
     )
 
 
-def test_home_controller_disables_target_scoring() -> None:
-    """HomePath keeps MPPI without letting ArUco replace the home goal."""
+def test_home_controller_rotates_toward_the_path() -> None:
+    """The Home controller can start with a path behind the robot."""
     config = yaml.safe_load(
         (Path(__file__).parents[1] / "config/follow.yaml").read_text()
     )
     controller = config["controller_server"]["ros__parameters"]
     assert_that(
         (
-            "HomePath" in controller["controller_plugins"],
             controller["HomePath"]["plugin"],
-            controller["HomePath"]["TargetCritic"]["enabled"],
+            controller["HomePath"].get("use_rotate_to_heading"),
+            controller["HomePath"].get("use_collision_detection"),
         ),
-        equal_to((True, "nav2_mppi_controller::MPPIController", False)),
-        "HomePath did not preserve MPPI with target scoring disabled",
+        equal_to(
+            (
+                "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController",
+                True,
+                True,
+            )
+        ),
+        "the home controller cannot rotate to its path with collision checking",
     )
 
 
@@ -598,4 +603,14 @@ def test_follow_uses_observed_floor_to_clear_both_costmaps() -> None:
             * 2
         ),
         "the rolling costmaps lack a clearing-only floor source",
+    )
+
+
+def test_home_tracks_the_plan_until_the_controller_finishes() -> None:
+    """Home replans alongside a single path-tracking action."""
+    tree = ElementTree.parse(Path(__file__).parents[1] / "config/home.xml")
+    assert_that(
+        [node.tag for node in tree.findall(".//PipelineSequence/*")],
+        equal_to(["RateController", "FollowPath"]),
+        "home restarts a turn or path tracking while following the plan",
     )
