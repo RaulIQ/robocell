@@ -1,0 +1,154 @@
+"""Metrics computed from simulation truth without supplying it to control."""
+
+import math
+import statistics
+from dataclasses import dataclass
+from typing import final
+
+from docs.following.scenarios import Limits, Scenario
+
+
+@final
+@dataclass(frozen=True)
+class Pose:
+    """Place a body in the common MuJoCo world frame."""
+
+    x: float
+    y: float
+    yaw: float
+
+
+@final
+@dataclass(frozen=True)
+class State:
+    """Hold simultaneous ground-truth poses for metric evaluation."""
+
+    robot: Pose
+    target: Pose
+    obstacle: Pose
+
+
+@final
+@dataclass(frozen=True)
+class Sample:
+    """Record robot response alongside one ground-truth state."""
+
+    moment: float
+    state: State
+    speed: float
+    command: tuple[float, float]
+
+
+def stopping(
+    samples: list[Sample], detections: list[float], losses: list[float]
+) -> float:
+    """Measure from the last valid observation to a physical stop."""
+    if not losses:
+        return math.inf
+    loss = losses[0]
+    previous = [moment for moment in detections if moment <= loss]
+    stopped = [
+        sample.moment
+        for sample in samples
+        if sample.moment >= loss and sample.speed <= 0.02
+    ]
+    if not previous or not stopped:
+        return math.inf
+    return stopped[0] - previous[-1]
+
+
+def measure(
+    scenario: Scenario, samples: list[Sample], events: dict[str, list[float]]
+) -> dict[str, float]:
+    """Calculate only the metrics applicable to a scenario."""
+    result = {"contacts": float(len(events.get("contact", [])))}
+    if scenario.steady is not None:
+        distances = [
+            math.hypot(
+                sample.state.target.x - sample.state.robot.x,
+                sample.state.target.y - sample.state.robot.y,
+            )
+            for sample in samples
+            if scenario.steady[0] <= sample.moment <= scenario.steady[1]
+        ]
+        if distances:
+            result["distance_m"] = statistics.median(distances)
+    detections = events.get("detection", [])
+    losses = events.get("loss", [])
+    if scenario.name == "loss_recovery":
+        result["stop_s"] = stopping(samples, detections, losses)
+    if scenario.name == "unreachable":
+        result["stopped"] = float(bool(samples) and samples[-1].speed <= 0.02)
+    if scenario.name == "loss_recovery":
+        result["recovery_s"] = recovery(samples, detections, losses)
+    if scenario.name == "crossing_obstacle":
+        result["reaction_s"] = reaction(samples, events.get("visible", []))
+    return result
+
+
+def recovery(
+    samples: list[Sample], detections: list[float], losses: list[float]
+) -> float:
+    """Measure from a fresh observation to renewed physical motion."""
+    if not losses:
+        return math.inf
+    fresh = [moment for moment in detections if moment > losses[0]]
+    if not fresh:
+        return math.inf
+    moving = [
+        sample.moment
+        for sample in samples
+        if sample.moment >= fresh[0] and sample.speed > 0.02
+    ]
+    return moving[0] - fresh[0] if moving else math.inf
+
+
+def reaction(samples: list[Sample], visible: list[float]) -> float:
+    """Measure the first velocity response after an obstacle becomes visible."""
+    if not visible:
+        return math.inf
+    moment = visible[0]
+    previous = [sample for sample in samples if sample.moment <= moment]
+    if not previous:
+        return math.inf
+    baseline = previous[-1].command
+    for sample in samples:
+        if sample.moment < moment - 2.0:
+            continue
+        if sample.speed <= 0.08 or abs(sample.command[1] - baseline[1]) >= 0.1:
+            return max(0.0, sample.moment - moment)
+    return math.inf
+
+
+def gates(
+    scenario: Scenario, metrics: dict[str, float], limits: Limits
+) -> list[str]:
+    """Return every unmet predeclared acceptance condition."""
+    failures = []
+    if metrics.get("contacts", math.inf) != 0:
+        failures.append(
+            f"robot contacts: {int(metrics['contacts'])}, expected 0"
+        )
+    if scenario.name == "moving_stop":
+        distance = metrics.get("distance_m", math.inf)
+        if not limits.distance[0] <= distance <= limits.distance[1]:
+            failures.append(
+                f"following distance: {distance:.3f} m, expected {limits.distance[0]}-{limits.distance[1]} m"
+            )
+    expected = (
+        {"reaction_s": limits.reaction}
+        if scenario.name == "crossing_obstacle"
+        else {}
+    )
+    if scenario.name == "loss_recovery":
+        expected["stop_s"] = limits.stopping
+        expected["recovery_s"] = limits.recovery
+    if scenario.name == "unreachable" and not metrics.get("stopped"):
+        failures.append("robot did not stop at the unreachable target")
+    for name, limit in expected.items():
+        value = metrics.get(name, math.inf)
+        if not math.isfinite(value) or value > limit:
+            failures.append(
+                f"{name}: {value:.3f} s, expected at most {limit:.3f} s"
+            )
+    return failures

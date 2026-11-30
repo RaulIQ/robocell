@@ -1,0 +1,68 @@
+{
+  "profile": {
+    "seed": 174,
+    "revision": "0b6947a71ec179120aab91ddf1cd695d4e6ad8d8",
+    "changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "limits": {
+      "distance": [
+        0.7,
+        1.3
+      ],
+      "reaction": 1.0,
+      "stopping": 1.5,
+      "recovery": 3.0
+    },
+    "control": "ros",
+    "robot_spawn": [
+      -2.1,
+      -2.5,
+      0.0
+    ],
+    "target_spawn": [
+      -1.1,
+      -2.5,
+      0.2,
+      0.0
+    ],
+    "show": false
+  },
+  "scenarios": {
+    "moving_stop": {
+      "passed": true,
+      "duration_s": 24.0,
+      "metrics": {
+        "contacts": 0.0,
+        "distance_m": 1.161241163892429
+      },
+      "failures": []
+    },
+    "crossing_obstacle": {
+      "passed": true,
+      "duration_s": 26.0,
+      "metrics": {
+        "contacts": 0.0,
+        "reaction_s": 0.0
+      },
+      "failures": []
+    },
+    "loss_recovery": {
+      "passed": true,
+      "duration_s": 30.02,
+      "metrics": {
+        "contacts": 0.0,
+        "stop_s": 0.09800000000000075,
+        "recovery_s": 0.4499999999999993
+      },
+      "failures": []
+    },
+    "unreachable": {
+      "passed": true,
+      "duration_s": 32.02,
+      "metrics": {
+        "contacts": 0.0,
+        "stopped": 1.0
+      },
+      "failures": []
+    }
+  }
+}

@@ -672,3 +672,10 @@ camera-derived position beside the orange ground-truth cube, without an extra
 RViz plugin. The cube is a kinematic target and can pass through objects, so
 keep it in reachable space. RViz clicks are available in the regular `follow`
 mode.
+
+### Validate dynamic following
+
+The [dynamic ArUco validation](docs/following/README.md) runs four bounded
+headless scenarios and saves measured distance, obstacle reaction, stopping,
+recovery, contacts and visible reports. It uses the production RGB-D and
+Nav2/MPPI chain without SLAM.

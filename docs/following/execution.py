@@ -1,0 +1,466 @@
+"""Execute production ArUco following against deterministic MuJoCo props."""
+
+import csv
+import json
+import math
+import os
+import shlex
+import signal
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import final
+
+import rclpy
+from geometry_msgs.msg import PoseStamped, Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
+from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
+from nav_msgs.msg import Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
+from rclpy.action.client import ActionClient, ClientGoalHandle
+from rclpy.utilities import try_shutdown
+from robocell_sim.robot.implementations.following.pursuit import Pursuit
+from robocell_sim.ros.implementations.command.navigated import Navigated
+from robocell_sim.ros.implementations.command.requested import Requested
+from sensor_msgs.msg import JointState, LaserScan  # type: ignore[import-untyped]  # ROS generates message modules without types
+from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
+
+from docs.following.metrics import Pose, Sample, State, gates, measure
+from docs.following.report import Record
+from docs.following.scenarios import LIMITS, Scenario, command
+
+
+@final
+@dataclass(frozen=True)
+class View:
+    """Retain the headless control state used by the production follow client."""
+
+    _labels: dict[str, object]
+
+    def status(self, text: str) -> None:
+        """Record the current follow status."""
+        self._labels["status"] = text
+
+    def button(self, text: str) -> None:
+        """Record the current follow action."""
+        self._labels["button"] = text
+
+    def enabled(self, *, value: bool) -> None:
+        """Record whether another follow request is accepted."""
+        self._labels["enabled"] = value
+
+
+@final
+@dataclass(frozen=True)
+class Collector:
+    """Collect timestamped truth and robot responses without feedback control."""
+
+    _samples: list[Sample]
+    _events: dict[str, list[float]]
+    _state: list[State]
+    _response: list[tuple[float, float, tuple[float, float], str]]
+
+    def moment(self) -> float:
+        """Return the latest simulation timestamp."""
+        return self._response[0][0]
+
+    def robot(self, message: Odometry) -> None:
+        """Record a world-frame robot sample and obstacle visibility."""
+        pose = message.pose.pose
+        response = self._response[0]
+        moment = stamp(message)
+        state = self._state[0]
+        current = State(
+            Pose(
+                pose.position.x,
+                pose.position.y,
+                yaw(pose.orientation.z, pose.orientation.w),
+            ),
+            state.target,
+            state.obstacle,
+        )
+        self._state[0] = current
+        speed = math.hypot(
+            message.twist.twist.linear.x, message.twist.twist.linear.y
+        )
+        self._response[0] = (moment, speed, response[2], response[3])
+        self._samples.append(Sample(moment, current, speed, response[2]))
+        if exposed(current) and not self._events["visible"]:
+            self._events["visible"].append(moment)
+
+    def target(self, message: PoseStamped) -> None:
+        """Update only the metric view of the target."""
+        state = self._state[0]
+        self._state[0] = State(
+            state.robot,
+            world(
+                message.pose.position.x,
+                message.pose.position.y,
+                yaw(message.pose.orientation.z, message.pose.orientation.w),
+            ),
+            state.obstacle,
+        )
+
+    def obstacle(self, message: PoseStamped) -> None:
+        """Update only the metric view of the moving obstacle."""
+        state = self._state[0]
+        self._state[0] = State(
+            state.robot,
+            state.target,
+            world(
+                message.pose.position.x,
+                message.pose.position.y,
+                yaw(message.pose.orientation.z, message.pose.orientation.w),
+            ),
+        )
+
+    def observation(self, message: PoseStamped) -> None:
+        """Record valid camera acquisitions for latency measurements."""
+        self._events["detection"].append(stamp(message))
+
+    def command(self, message: Twist) -> None:
+        """Record the velocity actually selected by the multiplexer."""
+        moment, speed, _, status = self._response[0]
+        self._response[0] = (
+            moment,
+            speed,
+            (message.linear.x, message.angular.z),
+            status,
+        )
+
+    def status(self, message: String) -> None:
+        """Record the transition from a detected target to a lost one."""
+        moment, speed, velocity, previous = self._response[0]
+        self._response[0] = (moment, speed, velocity, message.data)
+        if previous == "detected" and message.data != "detected":
+            self._events["loss"].append(moment)
+
+    def contact(self, message: String) -> None:
+        """Record a named physical contact reported by MuJoCo."""
+        self._events["contact"].append(self.moment())
+
+
+def stamp(message: Odometry | PoseStamped) -> float:
+    """Read a ROS header timestamp as simulation seconds."""
+    header = message.header
+    return header.stamp.sec + header.stamp.nanosec * 1e-9
+
+
+def yaw(z: float, w: float) -> float:
+    """Convert a planar quaternion into a heading."""
+    return 2 * math.atan2(z, w)
+
+
+def world(x: float, y: float, heading: float) -> Pose:
+    """Convert the simulator's spawn-relative odometry pose into world."""
+    origin = (-2.1, -2.5, 0.0)
+    return Pose(
+        origin[0] + math.cos(origin[2]) * x - math.sin(origin[2]) * y,
+        origin[1] + math.sin(origin[2]) * x + math.cos(origin[2]) * y,
+        heading + origin[2],
+    )
+
+
+def exposed(state: State) -> bool:
+    """Check whether the obstacle enters the forward camera corridor."""
+    robot = state.robot
+    obstacle = state.obstacle
+    x = obstacle.x - robot.x
+    y = obstacle.y - robot.y
+    forward = math.cos(robot.yaw) * x + math.sin(robot.yaw) * y
+    lateral = -math.sin(robot.yaw) * x + math.cos(robot.yaw) * y
+    return 0.0 < forward < 2.0 and abs(lateral) < 0.6
+
+
+def obstacle_origin(scenario: Scenario) -> Pose:
+    """Place the obstacle across the path or across the camera ray."""
+    return (
+        Pose(-1.0, -1.0, -math.pi / 2)
+        if scenario.name == "crossing_obstacle"
+        else Pose(0.0, -2.5, math.pi)
+    )
+
+
+def collector(scenario: Scenario) -> Collector:
+    """Create evidence with the documented initial world state."""
+    return Collector(
+        [],
+        {"detection": [], "loss": [], "visible": [], "contact": []},
+        [
+            State(
+                Pose(-2.1, -2.5, 0.0),
+                Pose(-1.1, -2.5, 0.0),
+                obstacle_origin(scenario),
+            )
+        ],
+        [(0.0, 0.0, (0.0, 0.0), "waiting")],
+    )
+
+
+def launch(scenario: Scenario, seed: int, show: bool) -> list[str]:
+    """Build the bounded production launch command for one scenario."""
+    obstacle = obstacle_origin(scenario)
+    return [
+        "ros2",
+        "launch",
+        "robocell_sim",
+        "follow.launch.xml",
+        "fake_target:=true",
+        f"fake_obstacle:={'true' if scenario.name in {'crossing_obstacle', 'loss_recovery'} else 'false'}",
+        f"headless:={'false' if show else 'true'}",
+        f"rviz:={'true' if show else 'false'}",
+        "teleop:=false",
+        "scan_source:=depth",
+        "target_spawn:=[-1.1, -2.5, 0.0]",
+        "target_height:=0.2",
+        f"obstacle_spawn:=[{obstacle.x}, {obstacle.y}, {obstacle.yaw}]",
+        "robot_yaw:=0.0",
+        f"seed:={seed}",
+        f"duration:={scenario.duration + 60}",
+    ]
+
+
+def execute(
+    scenario: Scenario, output: Path, seed: int, domain: int, show: bool
+) -> Record:
+    """Run one scenario and save raw evidence beside its computed outcome."""
+    output.mkdir(parents=True, exist_ok=False)
+    commandline = launch(scenario, seed, show)
+    (output / "command.txt").write_text(shlex.join(commandline) + "\n")
+    environment = {**os.environ, "ROS_DOMAIN_ID": str(domain)}
+    evidence = collector(scenario)
+    scan = [-1.0]
+    rclpy.init(domain_id=domain)
+    node = rclpy.create_node(f"validation_{scenario.name}")
+    publishers = (
+        node.create_publisher(Twist, "/cube/cmd_vel", 1),
+        node.create_publisher(Twist, "/obstacle/cmd_vel", 1),
+        node.create_publisher(Twist, "/cmd_vel_manual", 1),
+    )
+    subscriptions = [
+        node.create_subscription(
+            Odometry, "/ground_truth/odom", evidence.robot, 10
+        ),
+        node.create_subscription(
+            PoseStamped, "/target/ground_truth", evidence.target, 1
+        ),
+        node.create_subscription(
+            PoseStamped, "/obstacle/ground_truth", evidence.obstacle, 1
+        ),
+        node.create_subscription(
+            PoseStamped, "/target/pose", evidence.observation, 1
+        ),
+        node.create_subscription(Twist, "/cmd_vel", evidence.command, 10),
+        node.create_subscription(String, "/contacts", evidence.contact, 10),
+        node.create_subscription(
+            LaserScan,
+            "/scan/navigation",
+            lambda _: (
+                scan.__setitem__(0, evidence.moment()) if scan[0] < 0 else None
+            ),
+            10,
+        ),
+    ]
+    navigation = ActionClient(node, NavigateToPose, "/navigate_to_pose")  # type: ignore[no-untyped-call]
+    wheels = [False]
+    subscriptions.append(
+        node.create_subscription(
+            JointState,
+            "/joint_states",
+            lambda _: wheels.__setitem__(0, True),
+            10,
+        )
+    )
+    target: list[tuple[PoseStamped, float]] = []
+    goals: list[ClientGoalHandle] = []
+    pursuit = [Pursuit(_intent="stop", _stage="idle", _visible=False)]
+    actions: list[Navigated] = []
+    requested = Requested(
+        target,
+        pursuit,
+        View({}),
+        lambda: actions[0].transition() if actions else None,
+    )
+    subscriptions.extend(
+        [
+            node.create_subscription(
+                PoseStamped, "/goal_update", requested.observe, 1
+            ),
+            node.create_subscription(
+                String, "/target/status", requested.status, 1
+            ),
+            node.create_subscription(
+                String, "/target/status", evidence.status, 1
+            ),
+        ]
+    )
+
+    def stop() -> None:
+        publishers[2].publish(Twist())
+
+    actions.append(
+        Navigated(
+            navigation,
+            (target, goals, pursuit),
+            View({}),
+            (stop, requested.lose),
+        )
+    )
+    completed = False
+    beginning: float | None = None
+    with (output / "launch.log").open("w") as stream:
+        process = subprocess.Popen(
+            commandline,
+            env=environment,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + scenario.duration + 60
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    raise RuntimeError(
+                        f"Launch exited early with code {process.returncode}"
+                    )
+                if (
+                    beginning is None
+                    and evidence.moment() > 0
+                    and wheels[0]
+                    and navigation.server_is_ready()  # type: ignore[no-untyped-call]
+                    and scan[0] >= 0
+                    and evidence.moment() - scan[0] >= 1.0
+                    and publishers[0].get_subscription_count() > 0
+                    and (
+                        scenario.name
+                        not in {"crossing_obstacle", "loss_recovery"}
+                        or publishers[1].get_subscription_count() > 0
+                    )
+                ):
+                    beginning = evidence.moment()
+                    print(
+                        f"Scenario starts at simulation {beginning:.3f} s",
+                        flush=True,
+                    )
+                    requested.toggle()
+                elapsed = (
+                    evidence.moment() - beginning
+                    if beginning is not None
+                    else 0.0
+                )
+                if elapsed >= scenario.duration:
+                    break
+                velocities = command(scenario, elapsed)
+                for publisher, speeds in zip(
+                    publishers[:2], velocities, strict=True
+                ):
+                    publisher.publish(velocity(speeds[0], speeds[1]))
+                rclpy.spin_once(node, timeout_sec=0.02)
+                requested.expire()
+            completed = (
+                beginning is not None
+                and evidence.moment() - beginning >= scenario.duration
+            )
+            for publisher in publishers:
+                publisher.publish(Twist())
+            rclpy.spin_once(node, timeout_sec=0.05)
+        finally:
+            for subscription in subscriptions:
+                node.destroy_subscription(subscription)
+            node.destroy_node()
+            try_shutdown()
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGINT)
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=5)
+    samples, events = align(
+        evidence._samples, evidence._events, beginning or 0.0
+    )
+    save(output, samples, events)
+    metrics = measure(scenario, samples, events)
+    failures = gates(scenario, metrics, LIMITS)
+    if not completed:
+        failures.append(f"scenario did not reach {scenario.duration:.1f} s")
+    outcome: dict[str, object] = {**metrics, "failures": failures}
+    (output / "outcome.json").write_text(
+        json.dumps(outcome, indent=2, allow_nan=True) + "\n"
+    )
+    return Record(scenario, samples, events, outcome)
+
+
+def align(
+    samples: list[Sample], events: dict[str, list[float]], beginning: float
+) -> tuple[list[Sample], dict[str, list[float]]]:
+    """Drop startup evidence and rebase the remaining timestamps."""
+    return (
+        [
+            Sample(
+                sample.moment - beginning,
+                sample.state,
+                sample.speed,
+                sample.command,
+            )
+            for sample in samples
+            if sample.moment >= beginning
+        ],
+        {
+            name: [
+                moment - beginning for moment in moments if moment >= beginning
+            ]
+            for name, moments in events.items()
+        },
+    )
+
+
+def velocity(linear: float, angular: float) -> Twist:
+    """Build a planar velocity message."""
+    message = Twist()
+    message.linear.x = linear
+    message.angular.z = angular
+    return message
+
+
+def save(
+    output: Path, samples: list[Sample], events: dict[str, list[float]]
+) -> None:
+    """Save raw metric inputs for independent recalculation."""
+    with (output / "samples.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(
+            [
+                "time",
+                "robot_x",
+                "robot_y",
+                "robot_yaw",
+                "target_x",
+                "target_y",
+                "target_yaw",
+                "obstacle_x",
+                "obstacle_y",
+                "obstacle_yaw",
+                "speed",
+                "command_linear",
+                "command_angular",
+            ]
+        )
+        for sample in samples:
+            writer.writerow(
+                [
+                    sample.moment,
+                    sample.state.robot.x,
+                    sample.state.robot.y,
+                    sample.state.robot.yaw,
+                    sample.state.target.x,
+                    sample.state.target.y,
+                    sample.state.target.yaw,
+                    sample.state.obstacle.x,
+                    sample.state.obstacle.y,
+                    sample.state.obstacle.yaw,
+                    sample.speed,
+                    sample.command[0],
+                    sample.command[1],
+                ]
+            )
+    (output / "events.json").write_text(json.dumps(events, indent=2) + "\n")

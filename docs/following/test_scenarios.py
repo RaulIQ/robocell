@@ -1,0 +1,37 @@
+"""Tests for the bounded deterministic following scenarios."""
+
+from hamcrest import assert_that, equal_to
+
+from docs.following.scenarios import command, scenarios
+
+
+def test_scenarios_cover_only_the_four_acceptance_behaviors() -> None:
+    """The minimal suite combines target motion, stopping and reappearance."""
+    assert_that(
+        [(scenario.name, scenario.duration) for scenario in scenarios()],
+        equal_to(
+            [
+                ("moving_stop", 24.0),
+                ("crossing_obstacle", 26.0),
+                ("loss_recovery", 30.0),
+                ("unreachable", 32.0),
+            ]
+        ),
+        "the minimal suite did not retain exactly four bounded scenarios",
+    )
+
+
+def test_scenarios_begin_without_startup_rotation() -> None:
+    """A configured visible spawn replaces timing-sensitive setup commands."""
+    assert_that(
+        [command(scenario, 0.0) for scenario in scenarios()],
+        equal_to(
+            [
+                ((0.1, 0.0), (0.0, 0.0)),
+                ((0.06, 0.0), (0.0, 0.0)),
+                ((0.0, 0.0), (0.0, 0.0)),
+                ((0.18, 0.0), (0.0, 0.0)),
+            ]
+        ),
+        "the scenarios retained a timing-sensitive opening rotation",
+    )

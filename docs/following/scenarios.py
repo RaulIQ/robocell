@@ -1,0 +1,87 @@
+"""Deterministic commands and acceptance limits for following validation."""
+
+from dataclasses import dataclass
+from typing import final
+
+Velocity = tuple[float, float]
+
+
+@final
+@dataclass(frozen=True)
+class Phase:
+    """Command both movable props over a half-open simulation interval."""
+
+    start: float
+    end: float
+    target: Velocity
+    obstacle: Velocity
+
+
+@final
+@dataclass(frozen=True)
+class Scenario:
+    """Describe one bounded run and its steady-distance measurement window."""
+
+    name: str
+    duration: float
+    phases: tuple[Phase, ...]
+    steady: tuple[float, float] | None
+
+
+@final
+@dataclass(frozen=True)
+class Limits:
+    """Define acceptance thresholds before any official scenario run."""
+
+    distance: tuple[float, float]
+    reaction: float
+    stopping: float
+    recovery: float
+
+
+LIMITS = Limits((0.7, 1.3), 1.0, 1.5, 3.0)
+
+
+def scenarios() -> tuple[Scenario, ...]:
+    """Return the four minimal scenarios with a common camera acquisition."""
+    return (
+        Scenario(
+            "moving_stop",
+            24.0,
+            (Phase(0.0, 6.6, (0.1, 0.0), (0.0, 0.0)),),
+            (18.0, 23.0),
+        ),
+        Scenario(
+            "crossing_obstacle",
+            26.0,
+            (
+                Phase(0.0, 4.0, (0.06, 0.0), (0.0, 0.0)),
+                Phase(4.0, 12.0, (0.06, 0.0), (0.26, 0.0)),
+            ),
+            None,
+        ),
+        Scenario(
+            "loss_recovery",
+            30.0,
+            (
+                Phase(4.0, 7.0, (0.0, 0.0), (0.26, 0.0)),
+                Phase(10.0, 14.0, (0.08, 0.0), (0.26, 0.0)),
+                Phase(16.0, 26.0, (0.08, 0.0), (-0.26, 0.0)),
+            ),
+            None,
+        ),
+        Scenario(
+            "unreachable",
+            32.0,
+            (Phase(0.0, 16.0, (0.18, 0.0), (0.0, 0.0)),),
+            None,
+        ),
+    )
+
+
+def command(scenario: Scenario, moment: float) -> tuple[Velocity, Velocity]:
+    """Select the deterministic prop commands at a simulation timestamp."""
+    for phase in scenario.phases:
+        if phase.start <= moment < phase.end:
+            return phase.target, phase.obstacle
+    return (0.0, 0.0), (0.0, 0.0)

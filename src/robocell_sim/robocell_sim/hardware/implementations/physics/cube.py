@@ -16,25 +16,37 @@ class Cube(Prop):
 
     _data: mujoco.MjData
     _index: int
+    _height: float
+    _spawn: tuple[float, float, float]
 
     @override
     def place(self) -> None:
-        """Raise the target from storage beneath the workshop floor."""
-        self._data.mocap_pos[self._index, 2] = 0.05
+        """Place the target at its configured planar pose and center height."""
+        self._data.mocap_pos[self._index] = (
+            self._spawn[0],
+            self._spawn[1],
+            self._height,
+        )
+        self._data.mocap_quat[self._index] = (
+            math.cos(self._spawn[2] / 2),
+            0,
+            0,
+            math.sin(self._spawn[2] / 2),
+        )
 
     @override
     def move(self, velocity: tuple[float, float], elapsed: float) -> None:
-        """Advance a planar command without crossing the workshop walls."""
+        """Advance a planar command within the validation workspace bounds."""
         linear, angular = velocity
         position = self._data.mocap_pos[self._index]
         rotation = self._data.mocap_quat[self._index]
         heading = 2 * math.atan2(rotation[3], rotation[0])
         middle = heading + angular * elapsed / 2
         position[0] = max(
-            -2.85, min(2.85, position[0] + linear * elapsed * math.cos(middle))
+            -3.2, min(3.2, position[0] + linear * elapsed * math.cos(middle))
         )
         position[1] = max(
-            -2.85, min(2.85, position[1] + linear * elapsed * math.sin(middle))
+            -3.2, min(3.2, position[1] + linear * elapsed * math.sin(middle))
         )
         heading += angular * elapsed
         rotation[:] = (math.cos(heading / 2), 0, 0, math.sin(heading / 2))
