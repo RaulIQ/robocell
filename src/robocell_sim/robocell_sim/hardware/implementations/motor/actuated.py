@@ -1,4 +1,4 @@
-"""MuJoCo shaft behind a CANopen drive."""
+"""MuJoCo wheel shaft."""
 
 import math
 import threading
@@ -15,8 +15,7 @@ from robocell_sim.hardware.interfaces.shaft import Shaft
 class Actuated(Shaft):
     """Shaft that applies targets and acquires its joint's actual motion.
 
-    The owning simulation thread alone accesses MuJoCo, including paused
-    service, so CAN callbacks cannot race the physics step.
+    The simulation thread applies commands and reads feedback.
     """
 
     _data: mujoco.MjData

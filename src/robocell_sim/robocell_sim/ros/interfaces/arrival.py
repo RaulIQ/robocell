@@ -2,7 +2,7 @@
 
 from typing import Protocol
 
-from robocell_sim.robot.interfaces.pilot import Command
+from robocell_sim.robot.interfaces.control import Command
 
 
 class Arrival(Protocol):

@@ -1,4 +1,4 @@
-"""CAN protection around each individual physics boundary."""
+"""Actuator service around each physics step."""
 
 import threading
 from dataclasses import dataclass

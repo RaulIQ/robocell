@@ -2,7 +2,7 @@
 
 from typing import Protocol
 
-from robocell_sim.robot.interfaces.pilot import Command
+Command = tuple[float, float, float]
 
 
 class Control(Protocol):

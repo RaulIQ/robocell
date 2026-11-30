@@ -1,1 +1,1 @@
-"""ROS boundary of the standalone CANopen motor host."""
+"""ROS wheel commands and measurements."""

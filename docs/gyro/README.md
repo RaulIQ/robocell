@@ -39,7 +39,7 @@ exclude every case of sliding or being carried at a constant rate.
 
 ## Verification
 
-`record.py` launches the real workshop with its CANopen motors, IMU driver,
+`record.py` launches the real workshop with direct ROS wheel and IMU feedback,
 wheel odometry and compensated EKF. A second EKF receives the same raw IMU
 and wheel messages, publishes `/odometry/uncompensated` and owns no TF. The
 robot stands for ten simulated seconds, turns right for four seconds, stops
@@ -47,9 +47,8 @@ for four, turns left for four and stops for four. Turn requests are ±0.4 rad/s;
 measured heading spans about 89.8°. The test therefore checks real rotation as
 well as standstill.
 
-Use an unused SocketCAN channel. The script refuses existing CAN traffic and
-output directories, uses wheel IDs 17/29 and bounded startup, motion and
-shutdown waits. It does not configure the host network. Each run takes about
+The script requires a fresh output directory and bounds startup, motion
+and shutdown waits. Each run takes about
 50 wall seconds on this host and records a SQLite bag, process logs, heading
 error CSVs and metrics. Two fixed seeds exercise different injected offsets.
 

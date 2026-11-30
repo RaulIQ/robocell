@@ -469,6 +469,6 @@ ros2 bag record -o log/lidar-uart /scan /clock /tf /tf_static
 ```
 
 The full GUI workshop was not run in the validation environment: it had no
-display and no `vcan0` interface. A visual RViz check while driving remains
+display. A visual RViz check while driving remains
 necessary on the configured development host. The headless scene comparison
 and `LaserProjection` check do not substitute for that visual check.

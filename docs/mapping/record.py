@@ -12,7 +12,7 @@ import subprocess
 import time
 from pathlib import Path
 
-import can
+import numpy as np
 import rclpy
 import rosbag2_py
 import yaml
@@ -22,23 +22,21 @@ from lifecycle_msgs.srv import ChangeState
 from nav_msgs.msg import OccupancyGrid, Odometry
 from nav_msgs.srv import GetMap
 from PIL import Image
-import numpy as np
 from rcl_interfaces.msg import Log
 from rclpy.qos import qos_profile_action_status_default, qos_profile_sensor_data
 from rclpy.serialization import serialize_message
 from rclpy.time import Time
 from rosgraph_msgs.msg import Clock
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import JointState, LaserScan
 from slam_toolbox.srv import SerializePoseGraph
 from std_msgs.msg import String
-from std_srvs.srv import SetBool, Trigger
+from std_srvs.srv import SetBool
 from tf2_msgs.msg import TFMessage
 from visualization_msgs.msg import MarkerArray
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
 parser.add_argument("--domain", type=int, default=91)
-parser.add_argument("--channel", default="vcan0")
 parser.add_argument("--scan-source", choices=("lidar", "depth"), default="lidar")
 parser.add_argument(
     "--route", type=Path, default=Path(__file__).with_name("route.json")
@@ -48,9 +46,6 @@ args.output = args.output.resolve()
 args.output.mkdir(parents=True, exist_ok=False)
 route = json.loads(args.route.read_text())
 (args.output / "route.json").write_text(json.dumps(route, indent=2))
-with can.Bus(interface="socketcan", channel=args.channel) as bus:
-    if bus.recv(0.3) is not None:
-        raise RuntimeError("The selected CAN channel already carries traffic")
 root = Path(__file__).resolve().parents[2]
 config = yaml.safe_load(
     (
@@ -90,7 +85,7 @@ types = {
     ),
     "/rosout": ("rcl_interfaces/msg/Log", Log),
     "/cmd_vel": ("geometry_msgs/msg/Twist", Twist),
-    "/motor_driver/state": ("std_msgs/msg/String", String),
+    "/joint_states": ("sensor_msgs/msg/JointState", JointState),
     "/gyro/state": ("std_msgs/msg/String", String),
     "/verification/map": ("nav_msgs/msg/OccupancyGrid", OccupancyGrid),
 }
@@ -131,14 +126,12 @@ for index, (topic, (typename, cls)) in enumerate(types.items()):
             "/map",
             "/tf_static",
             "/verification/map",
-            "/motor_driver/state",
             "/gyro/state",
         }
         else qos_profile_sensor_data,
     )
 command = node.create_publisher(Twist, "/cmd_vel", 10)
 pause = node.create_client(SetBool, "/sim/pause")
-motor = node.create_client(Trigger, "/motor_driver/retry")
 
 
 def launch(name, command):
@@ -210,10 +203,6 @@ def yaw(orientation):
 def position():
     pose = latest["/odometry/filtered"].pose.pose
     return pose.position.x, pose.position.y, yaw(pose.orientation)
-
-
-def motor_state():
-    return latest.get("/motor_driver/state", String()).data.partition(":")[0]
 
 
 def drive(goal, heading=False):
@@ -302,9 +291,6 @@ launch(
         "teleop:=false",
         f"scan_source:={args.scan_source}",
         f"seed:={route['seed']}",
-        f"can_channel:={args.channel}",
-        "left_node:=17",
-        "right_node:=29",
         f"lidar_port:={args.output / 'lidar'}",
         f"slam_params_file:={args.output / 'slam.yaml'}",
     ],
@@ -316,16 +302,10 @@ try:
             and "/map" in latest
             and "/odometry/filtered" in latest
             and latest.get("/gyro/state", String()).data == "ready"
-            and motor_state() in {"enabled", "stopped"}
+            and "/joint_states" in latest
         ),
         45,
     )
-    if motor_state() == "stopped":
-        check("motor_startup_retry", call(motor, Trigger.Request()).success)
-        until(
-            lambda: latest.get("/motor_driver/state", String()).data == "enabled",
-            10,
-        )
     check("bounded_startup", True, seconds=time.monotonic() - started)
     advance(2)
     for goal in route["waypoints"]:

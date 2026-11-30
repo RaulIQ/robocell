@@ -37,9 +37,8 @@ python -m pytest --eo
 ```
 
 `record.py` launches the actual headless workshop in a separate ROS domain
-and records `/scan`, `/clock` and the motor and gyro readiness states in a
-SQLite bag. Use an unused SocketCAN channel; it refuses existing traffic
-and output directories. It waits for stationary gyro calibration, pauses
+and records `/scan`, `/clock` and wheel feedback and gyro readiness in a
+SQLite bag. Use a fresh output directory. It waits for stationary gyro calibration, pauses
 and resumes the simulator three times, and stops the lidar process for
 1.1 wall seconds before the second pause so UART bytes accumulate. The
 reader resumes while the simulation clock stays frozen. Every startup,
@@ -134,8 +133,7 @@ python docs/lidar/isolated.py log/lidar-148/isolated --domain 86
 python docs/lidar/compatibility.py log/lidar-148/mapping --domain 90
 ```
 
-Use fresh output directories and an unused SocketCAN channel (`--channel`
-selects it). The isolated test exercises the installed adapter using actual
+Use fresh output directories. The isolated test exercises the installed adapter using actual
 ROS topics and TF: alternating 381/382-point scans, shifted first angles,
 delayed transforms, expiration with a frozen `/clock`, and fresh recovery.
 The full test launches the installed mapping stack, waits for readiness,

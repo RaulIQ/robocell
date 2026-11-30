@@ -4,8 +4,8 @@ from dataclasses import dataclass, replace
 from typing import final, override
 
 from robocell_sim.robot.interfaces.command import Command
+from robocell_sim.robot.interfaces.control import Command as Request
 from robocell_sim.robot.interfaces.control import Control
-from robocell_sim.robot.interfaces.pilot import Command as Request
 
 
 @final

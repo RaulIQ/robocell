@@ -24,7 +24,7 @@ class Jointed(Report):
     whose encoder measures it, and the topic carries the angles as
     sensor_msgs/JointState stamped with the simulated time. The angles come
     from whole encoder ticks rather than the exact MuJoCo joints, so the
-    message matches what the motor driver will later send over CAN.
+    message uses the same joint conventions as the workshop.
     """
 
     _data: mujoco.MjData

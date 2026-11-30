@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ros-jazzy-image-proc ros-jazzy-depth-image-proc \
       ros-jazzy-ament-cmake ros-jazzy-laser-geometry g++ cmake \
       python3-pip python3-venv python3-opencv python3-numpy python3-colcon-common-extensions python3-tk \
-      can-utils socat iproute2 gh git \
+      socat iproute2 gh git \
       libgl1 libegl1 libglfw3 libosmesa6 \
     && rm -rf /var/lib/apt/lists/*
 
@@ -24,7 +24,7 @@ RUN python3 -m venv --system-site-packages /opt/venv \
 ENV PATH=/opt/venv/bin:$PATH
 
 RUN pip install --no-cache-dir \
-      "numpy<2" mujoco==3.16.0 matplotlib==3.10.8 opencv-python==4.10.0.84 pymodbus pyserial python-can canopen==2.4.1 transitions py_trees
+      "numpy<2" mujoco==3.16.0 matplotlib==3.10.8 opencv-python==4.10.0.84 pymodbus pyserial transitions py_trees
 
 COPY pyproject.toml /opt/robocell/pyproject.toml
 RUN pip install --no-cache-dir --group /opt/robocell/pyproject.toml:dev
