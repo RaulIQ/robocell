@@ -614,3 +614,23 @@ def test_home_tracks_the_plan_until_the_controller_finishes() -> None:
         equal_to(["RateController", "FollowPath"]),
         "home restarts a turn or path tracking while following the plan",
     )
+
+
+def test_home_plans_against_the_accumulated_slam_map() -> None:
+    """Home uses the SLAM planner while Follow retains the default planner."""
+    root = Path(__file__).parents[1]
+    home = ElementTree.parse(root / "config/home.xml")
+    follow = ElementTree.parse(root / "config/follow.xml")
+    config = yaml.safe_load((root / "config/home.yaml").read_text())
+    grid = config["/home/global_costmap/global_costmap"]["ros__parameters"]
+    assert_that(
+        (
+            home.find(".//ComputePathToPose").get("server_name"),
+            follow.find(".//ComputePathToPose").get("server_name"),
+            grid["global_frame"],
+            grid["rolling_window"],
+            grid["static_layer"]["map_topic"],
+        ),
+        equal_to(("/home/compute_path_to_pose", None, "map", False, "/home/map")),
+        "home and follow do not use independent planners",
+    )

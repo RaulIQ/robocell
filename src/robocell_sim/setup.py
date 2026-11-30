@@ -44,6 +44,7 @@ setup(
         "robocell_sim/main.py",
         "robocell_sim/panel.py",
         "robocell_sim/approached.py",
+        "robocell_sim/charted.py",
         "robocell_sim/aruco.py",
         "robocell_sim/gyro.py",
         "robocell_sim/lidar.py",

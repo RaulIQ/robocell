@@ -1,0 +1,34 @@
+/home/planner_server:
+  ros__parameters:
+    use_sim_time: true
+    planner_plugins: [GridBased]
+    GridBased:
+      plugin: nav2_navfn_planner::NavfnPlanner
+      allow_unknown: false
+      tolerance: 0.1
+
+/home/global_costmap/global_costmap:
+  ros__parameters:
+    use_sim_time: true
+    global_frame: map
+    robot_base_frame: base_footprint
+    track_unknown_space: true
+    rolling_window: false
+    footprint: '[[0.134, 0.141], [0.134, -0.141], [-0.166, -0.141], [-0.166, 0.141]]'
+    plugins: [static_layer, inflation_layer]
+    static_layer:
+      plugin: nav2_costmap_2d::StaticLayer
+      map_topic: /home/map
+      map_subscribe_transient_local: true
+    inflation_layer:
+      plugin: nav2_costmap_2d::InflationLayer
+      inflation_radius: 0.25
+      cost_scaling_factor: 5.0
+    update_frequency: 2.0
+    publish_frequency: 1.0
+
+/home/lifecycle_manager:
+  ros__parameters:
+    use_sim_time: true
+    autostart: true
+    node_names: [planner_server]

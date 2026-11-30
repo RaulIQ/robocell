@@ -3,7 +3,7 @@
     <RecoveryNode number_of_retries="120" name="AwaitHomePath">
       <PipelineSequence name="ReturnHome">
         <RateController hz="1.0">
-          <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased" error_code_id="{compute_path_error_code}"/>
+          <ComputePathToPose server_name="/home/compute_path_to_pose" goal="{goal}" path="{path}" planner_id="GridBased" error_code_id="{compute_path_error_code}"/>
         </RateController>
         <FollowPath path="{path}" controller_id="HomePath" error_code_id="{follow_path_error_code}"/>
       </PipelineSequence>

@@ -1,4 +1,4 @@
-"""Home goals expressed in the latest SLAM map transform."""
+"""Home goals anchored to the SLAM map."""
 
 import math
 from collections.abc import Callable
@@ -7,7 +7,6 @@ from typing import final, override
 
 from ament_index_python.packages import get_package_share_directory
 from rclpy.time import Time
-from tf2_geometry_msgs import do_transform_pose_stamped  # type: ignore[import-untyped]
 
 from robocell_sim.display.interfaces.follow_view import FollowView
 from robocell_sim.ros.interfaces.home import Home
@@ -33,7 +32,7 @@ def origin(yaw: float) -> PoseStamped:
 @final
 @dataclass(frozen=True)
 class Homed(Home):
-    """Transform the initial map pose into the rolling navigation frame."""
+    """Retain the initial map pose during replanning."""
 
     _buffer: Buffer
     _topic: Callable[[PoseStamped], None]
@@ -45,9 +44,9 @@ class Homed(Home):
         """Send the map origin as a goal only with a valid transform."""
         pose = origin(self._yaw)
         try:
-            transform = self._buffer.lookup_transform("odom", "map", Time())
+            self._buffer.lookup_transform("map", "odom", Time())
         except TransformException:
             self._view.status("Home map unavailable")
             return
-        self._topic(do_transform_pose_stamped(pose, transform))
+        self._topic(pose)
         self._view.status("Returning home")

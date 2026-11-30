@@ -647,9 +647,11 @@ matching and loop closure disabled. The RPLIDAR driver and its `/scan` stream
 remain disabled in this mode.
 
 With SLAM enabled, **Home** ends target following and returns to the initial
-map pose. The robot turns toward the planned path as needed. Use **Cancel
-home**, **STOP**, or a stop shortcut to interrupt the return. Once Nav2 confirms
-the cancellation, you can drive manually or press **Follow cube** again.
+map pose. Home plans on the accumulated SLAM map and uses measured robot
+coverage to fill gaps left by the forward-facing sensor along the driven path.
+The local costmap still checks obstacles along the route. Use **Cancel home**,
+**STOP**, or a stop shortcut to interrupt the return. Once Nav2 confirms the
+cancellation, you can drive manually or press **Follow cube** again.
 
 ### Follow a simulated cube
 

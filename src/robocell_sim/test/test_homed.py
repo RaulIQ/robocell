@@ -34,8 +34,8 @@ class View(FollowView):
         """Accept the enabled state."""
 
 
-def test_homed_transforms_the_map_origin_into_odometry() -> None:
-    """The home action uses the current map-to-odometry correction."""
+def test_homed_keeps_the_goal_anchored_in_the_slam_map() -> None:
+    """Replanning can still use the Home goal after the transform changes."""
     buffer = Buffer()
     transform = TransformStamped(
         header=Header(frame_id="map"), child_frame_id="odom"
@@ -52,8 +52,8 @@ def test_homed_transforms_the_map_origin_into_odometry() -> None:
             poses[0].pose.position.x,
             poses[0].pose.position.y,
         ),
-        equal_to(("odom", -1.0, -2.0)),
-        "the home goal did not use the current map transform",
+        equal_to(("map", 0.0, 0.0)),
+        "the home goal was fixed in the odometry frame",
     )
 
 
