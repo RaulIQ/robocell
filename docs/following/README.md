@@ -56,6 +56,24 @@ See the [machine-readable summary](results/summary.json),
 CSV samples and event timestamps remain in `log/follow-174-ros` and are not
 versioned.
 
+## Map expansion
+
+The separate `map_expansion` scenario runs for 40 seconds with depth-only
+sensing. It checks that the robot keeps following the ArUco target through
+rolling costmaps while the background SLAM map gains known free cells. It
+does not use the SLAM map to choose goals and does not require a frontier.
+
+```bash
+python -m docs.following.validate \
+  --scenario map_expansion --seed 174 --output log/map-expansion-166
+```
+
+Seed 174 passed with a 1.164 m following distance, zero contacts and 2124
+new known free cells. See the [summary](results/map-expansion-summary.json),
+[report](results/map-expansion-report.md),
+[trajectories](results/map-expansion-trajectories.png) and the
+[final occupancy map](results/map-expansion.png).
+
 ## Reproduce
 
 Build the development image and run the suite from the repository root:
@@ -86,7 +104,8 @@ python -m docs.following.validate \
   --scenario loss_recovery --seed 174 --output log/follow-174-loss
 ```
 
-Add `--show` to run that scenario with the MuJoCo viewer and RViz. The
+Add `--slam` to build a global map with D415 while preserving rolling-costmap
+navigation. Add `--show` to run that scenario with the MuJoCo viewer and RViz. The
 report is written to `report.md`, `summary.json`, scenario CSV files and
 PNG plots in the selected output directory. Existing output directories
 are refused.

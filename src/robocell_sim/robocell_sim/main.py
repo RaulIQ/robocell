@@ -243,7 +243,8 @@ with (
     origin = (float(data.qpos[0]), float(data.qpos[1]), odometry.heading())
     buffer = Buffer(node=node)
     listener = TransformListener(buffer, node)
-    if settings.flag("fake_target", default=False):
+    fake = settings.flag("fake_target", default=False)
+    if fake:
         cube = Cube(
             data,
             model.body("follow_cube").mocapid.item(),
@@ -408,7 +409,7 @@ with (
             depth,
             harness.picture(),
             harness.picture(
-                stream="depth", reliable=options.scan_source == "depth"
+                stream="depth", reliable=fake or options.scan_source == "depth"
             ),
         ).streaming()
     )

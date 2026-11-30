@@ -1,6 +1,8 @@
 <launch>
   <arg name="following_distance" default="1.0" description="Distance in meters between the approach point and target"/>
   <arg name="scan_source" default="depth" description="Source of Nav2 obstacle scans: lidar or depth"/>
+  <arg name="slam" default="false" description="Build an occupancy map while following"/>
+  <arg name="slam_params_file" default="$(eval &quot;'$(find-pkg-share robocell_sim)/config/slam_follow.yaml' if '$(var scan_source)' == 'depth' else '$(find-pkg-share robocell_sim)/config/slam.yaml'&quot;)" description="SLAM configuration for follow mode"/>
   <let name="nav_scan" value="$(eval &quot;'/scan/navigation' if '$(var scan_source)' == 'depth' else '/scan'&quot;)"/>
   <arg name="fake_target" default="false" description="Enable the movable follow cube"/>
   <arg name="fake_obstacle" default="false" description="Enable the movable validation obstacle"/>
@@ -45,6 +47,12 @@
     <param name="capacity" value="$(eval &quot;32 if '$(var scan_source)' == 'depth' else 8&quot;)"/>
     <param name="transform_timeout" value="$(eval &quot;1.5 if '$(var scan_source)' == 'depth' else 0.5&quot;)"/>
   </node>
+  <group if="$(var slam)">
+    <set_remap from="/scan/slam" to="/scan/navigation"/>
+    <include file="$(find-pkg-share robocell_sim)/launch/follow_slam.launch.xml">
+      <arg name="slam_params_file" value="$(var slam_params_file)"/>
+    </include>
+  </group>
   <node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="depthimage_to_laserscan" exec="depthimage_to_laserscan_node" output="screen">
     <param name="use_sim_time" value="true"/>
     <param name="output_frame" value="camera_depth_frame"/>
@@ -89,6 +97,7 @@
   </node>
   <node pkg="nav2_planner" exec="planner_server" name="planner_server" output="screen">
     <param from="$(var nav_params)"/>
+    <param from="$(var nav_params)"/>
     <remap from="/scan" to="$(var nav_scan)"/>
   </node>
   <node pkg="nav2_controller" exec="controller_server" name="controller_server" output="screen">
@@ -102,6 +111,7 @@
     <param from="$(var nav_params)"/>
   </node>
   <node pkg="nav2_bt_navigator" exec="bt_navigator" name="bt_navigator" output="screen">
+    <param from="$(var nav_params)"/>
     <param from="$(var nav_params)"/>
     <param name="default_nav_to_pose_bt_xml" value="$(var follow_tree)"/>
   </node>

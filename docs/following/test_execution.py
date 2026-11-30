@@ -1,9 +1,11 @@
 """Tests for placing and observing scenario evidence in one frame."""
 
 from hamcrest import assert_that, close_to, equal_to
+from nav_msgs.msg import OccupancyGrid  # type: ignore[import-untyped]
 
-from docs.following.execution import align, exposed, world
+from docs.following.execution import align, exposed, launch, save_map, world
 from docs.following.metrics import Pose, Sample, State
+from docs.following.scenarios import expansion
 
 
 def test_world_restores_the_simulated_target_to_mujoco_coordinates() -> None:
@@ -37,6 +39,34 @@ def test_align_removes_startup_and_rebases_evidence_time() -> None:
         ),
         equal_to(([0.4], {"detection": [0.2]})),
         "startup discovery leaked into the scenario timeline",
+    )
+
+
+def test_slam_launch_uses_only_the_depth_camera() -> None:
+    """Map expansion never re-enables the RPLIDAR scan path."""
+    commandline = launch(expansion(), 174, False, slam=True)
+    assert_that(
+        (
+            "scan_source:=depth" in commandline,
+            any("scan_source:=lidar" in argument for argument in commandline),
+        ),
+        equal_to((True, False)),
+        "the SLAM scenario did not preserve depth-only sensing",
+    )
+
+
+def test_save_map_preserves_the_occupancy_image(tmp_path) -> None:
+    """The final SLAM grid is visible as an image and JSON metadata."""
+    grid = OccupancyGrid()
+    grid.info.resolution = 0.5
+    grid.info.width = 2
+    grid.info.height = 1
+    grid.data = [0, 100]
+    save_map(tmp_path, grid)
+    assert_that(
+        (tmp_path / "map_expansion.png").is_file(),
+        equal_to(True),
+        "the final occupancy map was not saved",
     )
 
 

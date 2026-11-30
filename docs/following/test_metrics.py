@@ -90,6 +90,20 @@ def test_unreachable_requires_a_stop_without_requiring_target_loss() -> None:
     )
 
 
+def test_map_expansion_requires_map_growth_and_normal_following() -> None:
+    """The robot follows normally while the background map grows."""
+    scenario = Scenario("map_expansion", 40.0, (), (30.0, 38.0))
+    assert_that(
+        gates(
+            scenario,
+            {"contacts": 0.0, "distance_m": 1.0, "map_growth_cells": 42.0},
+            Limits((0.7, 1.3), 1.0, 1.5, 3.0),
+        ),
+        equal_to([]),
+        "the map expansion gates accepted incomplete evidence",
+    )
+
+
 def test_gates_reject_any_robot_contact() -> None:
     """A scenario cannot pass after touching an obstacle."""
     scenario = Scenario("moving_stop", 24.0, (), (1.0, 3.0))

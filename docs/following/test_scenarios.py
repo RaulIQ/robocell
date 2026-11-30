@@ -2,7 +2,7 @@
 
 from hamcrest import assert_that, equal_to
 
-from docs.following.scenarios import command, scenarios
+from docs.following.scenarios import command, expansion, scenarios
 
 
 def test_scenarios_cover_only_the_four_acceptance_behaviors() -> None:
@@ -18,6 +18,15 @@ def test_scenarios_cover_only_the_four_acceptance_behaviors() -> None:
             ]
         ),
         "the minimal suite did not retain exactly four bounded scenarios",
+    )
+
+
+def test_expansion_moves_the_target_beyond_the_initial_map() -> None:
+    """The expansion fixture moves the target at the robot's maximum speed."""
+    assert_that(
+        (expansion().duration, command(expansion(), 0.0)),
+        equal_to((40.0, ((0.18, 0.0), (0.0, 0.0)))),
+        "the expansion fixture did not force continued map growth",
     )
 
 

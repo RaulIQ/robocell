@@ -83,6 +83,11 @@ def measure(
         result["recovery_s"] = recovery(samples, detections, losses)
     if scenario.name == "crossing_obstacle":
         result["reaction_s"] = reaction(samples, events.get("visible", []))
+    if scenario.name == "map_expansion":
+        cells = events.get("free_cells", [])
+        result["map_growth_cells"] = (
+            cells[-1] - cells[0] if len(cells) > 1 else 0.0
+        )
     return result
 
 
@@ -129,7 +134,7 @@ def gates(
         failures.append(
             f"robot contacts: {int(metrics['contacts'])}, expected 0"
         )
-    if scenario.name == "moving_stop":
+    if scenario.name in {"moving_stop", "map_expansion"}:
         distance = metrics.get("distance_m", math.inf)
         if not limits.distance[0] <= distance <= limits.distance[1]:
             failures.append(
@@ -151,4 +156,6 @@ def gates(
             failures.append(
                 f"{name}: {value:.3f} s, expected at most {limit:.3f} s"
             )
+    if scenario.name == "map_expansion" and not metrics.get("map_growth_cells"):
+        failures.append("map_growth_cells: missing expansion evidence")
     return failures

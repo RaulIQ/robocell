@@ -629,6 +629,22 @@ including before switching back to manual-only driving. The panel's STOP
 button clears manual input. The motor driver checks command
 freshness for both sources.
 
+### Build a map while following ArUco
+
+Enable online SLAM with the D415 depth profile:
+
+```console
+ros2 launch robocell_sim follow.launch.xml slam:=true scan_source:=depth
+```
+
+SLAM Toolbox publishes `/map` and the `map → odom` transform. Add a Map
+display for `/map` in RViz and set the fixed frame to `map` to view the map
+as it grows. This map is only a global record and visualization: the planner
+and MPPI controller keep using rolling costmaps in `odom` and the same ArUco
+approach goal as without SLAM. The depth profile builds the global map using
+filtered odometry, with scan matching and loop closure disabled. The RPLIDAR
+driver and its `/scan` stream remain disabled in this mode.
+
 ### Follow a simulated cube
 
 ```sh

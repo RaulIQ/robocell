@@ -9,7 +9,6 @@ from rclpy.time import Time
 
 from robocell_sim.hardware.interfaces.report import Report
 from robocell_sim.ros.implementations.pose.goal import Goal
-from robocell_sim.ros.interfaces.topic import Topic
 from robocell_sim.ros.messages import Buffer, PoseStamped, TransformException
 
 
@@ -21,7 +20,11 @@ class Offered(Report):
     _observations: deque[PoseStamped]
     _buffer: Buffer
     _goal: Goal
-    _output: tuple[Topic, Callable[[int], bool], Callable[[str], None]]
+    _output: tuple[
+        Callable[[PoseStamped], None],
+        Callable[[int], bool],
+        Callable[[str], None],
+    ]
 
     @override
     def publish(self) -> None:
@@ -38,4 +41,4 @@ class Offered(Report):
                 ).transform.translation
             except TransformException:
                 return
-            topic.publish(self._goal(observation, (robot.x, robot.y)))
+            topic(self._goal(observation, (robot.x, robot.y)))

@@ -8,15 +8,22 @@ import shlex
 import signal
 import subprocess
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import final
 
+import matplotlib
+import numpy as np
 import rclpy
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 from geometry_msgs.msg import PoseStamped, Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
-from nav_msgs.msg import Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
+from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
 from rclpy.action.client import ActionClient, ClientGoalHandle
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.utilities import try_shutdown
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.ros.implementations.command.navigated import Navigated
@@ -138,6 +145,10 @@ class Collector:
         """Record a named physical contact reported by MuJoCo."""
         self._events["contact"].append(self.moment())
 
+    def mapping(self, message: OccupancyGrid) -> None:
+        """Count known free cells without feeding the map to scenario control."""
+        self._events["free_cells"].append(float(message.data.count(0)))
+
 
 def stamp(message: Odometry | PoseStamped) -> float:
     """Read a ROS header timestamp as simulation seconds."""
@@ -184,7 +195,13 @@ def collector(scenario: Scenario) -> Collector:
     """Create evidence with the documented initial world state."""
     return Collector(
         [],
-        {"detection": [], "loss": [], "visible": [], "contact": []},
+        {
+            "detection": [],
+            "loss": [],
+            "visible": [],
+            "contact": [],
+            "free_cells": [],
+        },
         [
             State(
                 Pose(-2.1, -2.5, 0.0),
@@ -196,7 +213,9 @@ def collector(scenario: Scenario) -> Collector:
     )
 
 
-def launch(scenario: Scenario, seed: int, show: bool) -> list[str]:
+def launch(
+    scenario: Scenario, seed: int, show: bool, *, slam: bool = False
+) -> list[str]:
     """Build the bounded production launch command for one scenario."""
     obstacle = obstacle_origin(scenario)
     return [
@@ -209,6 +228,7 @@ def launch(scenario: Scenario, seed: int, show: bool) -> list[str]:
         f"headless:={'false' if show else 'true'}",
         f"rviz:={'true' if show else 'false'}",
         "teleop:=false",
+        f"slam:={str(slam).lower()}",
         "scan_source:=depth",
         "target_spawn:=[-1.1, -2.5, 0.0]",
         "target_height:=0.2",
@@ -220,11 +240,17 @@ def launch(scenario: Scenario, seed: int, show: bool) -> list[str]:
 
 
 def execute(
-    scenario: Scenario, output: Path, seed: int, domain: int, show: bool
+    scenario: Scenario,
+    output: Path,
+    seed: int,
+    domain: int,
+    show: bool,
+    *,
+    slam: bool = False,
 ) -> Record:
     """Run one scenario and save raw evidence beside its computed outcome."""
     output.mkdir(parents=True, exist_ok=False)
-    commandline = launch(scenario, seed, show)
+    commandline = launch(scenario, seed, show, slam=slam)
     (output / "command.txt").write_text(shlex.join(commandline) + "\n")
     environment = {**os.environ, "ROS_DOMAIN_ID": str(domain)}
     evidence = collector(scenario)
@@ -236,6 +262,7 @@ def execute(
         node.create_publisher(Twist, "/obstacle/cmd_vel", 1),
         node.create_publisher(Twist, "/cmd_vel_manual", 1),
     )
+    maps: deque[OccupancyGrid] = deque(maxlen=1)
     subscriptions = [
         node.create_subscription(
             Odometry, "/ground_truth/odom", evidence.robot, 10
@@ -258,6 +285,12 @@ def execute(
                 scan.__setitem__(0, evidence.moment()) if scan[0] < 0 else None
             ),
             10,
+        ),
+        node.create_subscription(
+            OccupancyGrid,
+            "/map",
+            lambda message: (evidence.mapping(message), maps.append(message)),
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         ),
     ]
     navigation = ActionClient(node, NavigateToPose, "/navigate_to_pose")  # type: ignore[no-untyped-call]
@@ -378,6 +411,8 @@ def execute(
     samples, events = align(
         evidence._samples, evidence._events, beginning or 0.0
     )
+    if maps:
+        save_map(output, maps[-1])
     save(output, samples, events)
     metrics = measure(scenario, samples, events)
     failures = gates(scenario, metrics, LIMITS)
@@ -406,9 +441,15 @@ def align(
             if sample.moment >= beginning
         ],
         {
-            name: [
-                moment - beginning for moment in moments if moment >= beginning
-            ]
+            name: (
+                moments
+                if name == "free_cells"
+                else [
+                    moment - beginning
+                    for moment in moments
+                    if moment >= beginning
+                ]
+            )
             for name, moments in events.items()
         },
     )
@@ -420,6 +461,40 @@ def velocity(linear: float, angular: float) -> Twist:
     message.linear.x = linear
     message.angular.z = angular
     return message
+
+
+def save_map(output: Path, grid: OccupancyGrid) -> None:
+    """Save the final occupancy grid as metadata and a grayscale image."""
+    info = grid.info
+    pixels = np.array(
+        [127 if value < 0 else 255 - value * 2.55 for value in grid.data],
+        dtype=np.uint8,
+    ).reshape((info.height, info.width))
+    figure, axis = plt.subplots(figsize=(8, 5))
+    axis.imshow(pixels, cmap="gray", origin="lower", interpolation="nearest")
+    axis.set_xlabel("map x [cells]")
+    axis.set_ylabel("map y [cells]")
+    axis.set_title("Final D415 SLAM occupancy map")
+    figure.tight_layout()
+    figure.savefig(output / "map_expansion.png", dpi=160)
+    plt.close(figure)
+    (output / "map.json").write_text(
+        json.dumps(
+            {
+                "frame_id": grid.header.frame_id,
+                "resolution": info.resolution,
+                "width": info.width,
+                "height": info.height,
+                "origin": {
+                    "x": info.origin.position.x,
+                    "y": info.origin.position.y,
+                    "z": info.origin.position.z,
+                },
+            },
+            indent=2,
+        )
+        + "\n"
+    )
 
 
 def save(

@@ -79,6 +79,16 @@ def scenarios() -> tuple[Scenario, ...]:
     )
 
 
+def expansion() -> Scenario:
+    """Move the target through space discovered during continued following."""
+    return Scenario(
+        "map_expansion",
+        40.0,
+        (Phase(0.0, 18.0, (0.18, 0.0), (0.0, 0.0)),),
+        (30.0, 38.0),
+    )
+
+
 def command(scenario: Scenario, moment: float) -> tuple[Velocity, Velocity]:
     """Select the deterministic prop commands at a simulation timestamp."""
     for phase in scenario.phases:

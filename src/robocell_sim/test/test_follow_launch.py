@@ -85,7 +85,7 @@ def test_follow_forwards_the_cube_option_to_the_workshop() -> None:
 
 
 def test_follow_forwards_reproducible_scenario_options() -> None:
-    """The follow launch forwards noise, target and obstacle poses and time bounds."""
+    """Forward noise, target poses, obstacle poses and time bounds."""
     launch = ElementTree.parse(
         Path(__file__).parents[1] / "launch/follow.launch.xml"
     )
@@ -438,4 +438,53 @@ def test_follow_displays_camera_detection_beside_ground_truth() -> None:
             )
         ),
         "RViz did not display the camera detection beside ground truth",
+    )
+
+
+def test_follow_slam_does_not_change_navigation_frames() -> None:
+    """SLAM maps in the background while Nav2 keeps rolling odometry frames."""
+    root = Path(__file__).parents[1]
+    launch = (root / "launch/follow.launch.xml").read_text()
+    config = yaml.safe_load((root / "config/follow.yaml").read_text())
+    assert_that(
+        (
+            "follow_slam.yaml" in launch,
+            [
+                (
+                    config[name][name]["ros__parameters"]["global_frame"],
+                    config[name][name]["ros__parameters"]["rolling_window"],
+                )
+                for name in ("global_costmap", "local_costmap")
+            ],
+        ),
+        equal_to((False, [("odom", True), ("odom", True)])),
+        "background SLAM changed the rolling navigation frames",
+    )
+
+
+def test_follow_can_start_slam_on_the_adapted_scan() -> None:
+    """Optional SLAM consumes the existing time-aligned scan stream."""
+    launch = ElementTree.parse(
+        Path(__file__).parents[1] / "launch/follow.launch.xml"
+    )
+    assert_that(
+        [
+            (group.get("if"), remap.attrib, include.get("file"))
+            for group in launch.findall("./group")
+            for remap in group.findall("./set_remap")
+            for include in group.findall("./include")
+        ],
+        equal_to(
+            [
+                (
+                    "$(var slam)",
+                    {"from": "/scan/slam", "to": "/scan/navigation"},
+                    (
+                        "$(find-pkg-share robocell_sim)/launch/"
+                        "follow_slam.launch.xml"
+                    ),
+                )
+            ]
+        ),
+        "follow did not wire optional SLAM to the adapted scan",
     )

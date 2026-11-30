@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert observed target positions into Nav2 approach goals in odometry."""
+"""Convert observed target positions into Nav2 follow goals."""
 
 import math
 from collections import deque
@@ -33,7 +33,9 @@ if not math.isfinite(distance) or distance <= 0:
 buffer = Buffer(node=node)
 listener = TransformListener(buffer, node)
 observations: deque[PoseStamped] = deque(maxlen=1)
-output = node.create_publisher(PoseStamped, "/goal_update", 1)
+output: Callable[[PoseStamped], None] = node.create_publisher(
+    PoseStamped, "/goal_update", 1
+).publish
 
 
 def remember(observation: PoseStamped) -> None:
