@@ -25,7 +25,11 @@ class Progressed:
 
     def __call__(self, pilot: Pilot, moment: float, simulation: int) -> None:
         """Poll the pilot and publish each newly measured sample."""
-        condition, measurements = pilot.advance(moment, simulation)
+        condition, measurements = (
+            pilot.advance(moment, simulation)
+            if simulation >= 0
+            else (self._state[0][0], ())
+        )
         status, stamp = self._state[0]
         if condition != status:
             self._log.info("CANopen host is %s", condition)

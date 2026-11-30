@@ -97,7 +97,8 @@ def test_workshop_launch_passes_window_flags_to_the_simulator() -> None:
                     "--route=$(var route) --camera=$(var camera) "
                     "--radar=$(var radar) --survey=$(var survey) "
                     "--lidar-range-max=$(var lidar_range_max) "
-                    "--scan-source=$(var scan_source)"
+                    "--scan-source=$(var scan_source) "
+                    "--robot-yaw=$(var robot_yaw)"
                 )
             ]
         ),
@@ -147,18 +148,25 @@ def test_workshop_launch_starts_odom_where_the_robot_starts() -> None:
             if key.get("name") == "start"
         ).split()
     ]
+    launch = ElementTree.parse(
+        Path(__file__).parents[1] / "launch/workshop.launch.xml"
+    )
     args = next(
         node.get("args", "").split()
-        for node in ElementTree.parse(
-            Path(__file__).parents[1] / "launch/workshop.launch.xml"
-        ).iter("node")
+        for node in launch.iter("node")
         if node.get("exec") == "static_transform_publisher"
     )
+    defaults = {
+        argument.get("name"): argument.get("default")
+        for argument in launch.iter("arg")
+    }
+    args[args.index("--yaw") + 1] = defaults["robot_yaw"]
     assert_that(
         math.dist(
             [
-                float(args[args.index(flag) + 1])
+                float(defaults.get(value, value))
                 for flag in ("--x", "--y", "--yaw")
+                for value in [args[args.index(flag) + 1]]
             ],
             (qpos[0], qpos[1], 2 * math.atan2(qpos[6], qpos[3])),
         ),
@@ -237,6 +245,10 @@ def test_workshop_launch_passes_the_noise_to_the_simulator() -> None:
                     "target_topic": "$(var target_topic)",
                     "target_frame": "$(var target_frame)",
                     "fake_target": "$(var fake_target)",
+                    "fake_obstacle": "$(var fake_obstacle)",
+                    "target_spawn": "$(var target_spawn)",
+                    "target_height": "$(var target_height)",
+                    "obstacle_spawn": "$(var obstacle_spawn)",
                     "lidar_port": "$(var lidar_port)",
                     "gyro_bias": "$(var gyro_bias)",
                     "gyro_noise": "$(var gyro_noise)",

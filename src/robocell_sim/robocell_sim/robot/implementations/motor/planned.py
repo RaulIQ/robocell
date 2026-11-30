@@ -1,5 +1,6 @@
 """The exact configuration checks required by profile revision one."""
 
+import os
 import struct
 from dataclasses import dataclass
 from typing import final, override
@@ -7,6 +8,11 @@ from typing import final, override
 from robocell_sim.robot.implementations.motor.negotiated import Negotiated
 from robocell_sim.robot.interfaces.negotiation import Exchange, Negotiation
 from robocell_sim.robot.interfaces.plan import Plan
+
+
+def heartbeat() -> int:
+    """Read the heartbeat timeout shared with drive verification."""
+    return int(os.environ.get("ROBOCELL_CAN_HEARTBEAT", "300"))
 
 
 @final
@@ -28,7 +34,12 @@ class Planned(Plan):
             (0x608F, 1, 4, 4096),
             (0x608F, 2, 4, 1),
             (0x1016, 0, 1, 1),
-            (0x1016, 1, 4, 0x7F012C),
+            (
+                0x1016,
+                1,
+                4,
+                0x7F000000 | heartbeat(),
+            ),
             (0x1017, 0, 2, 100),
             (0x2002, 0, 2, 200),
             (0x1400, 0, 1, 2),

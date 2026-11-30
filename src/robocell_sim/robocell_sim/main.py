@@ -25,8 +25,9 @@ import rclpy
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import PoseStamped, Twist  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
 from rclpy.utilities import remove_ros_args, try_shutdown
-from std_msgs.msg import Header  # type: ignore[import-untyped]  # ROS generates message modules without types
+from std_msgs.msg import Header, String  # type: ignore[import-untyped]  # ROS generates message modules without types
 from tf2_ros import Buffer, TransformListener  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from visualization_msgs.msg import Marker  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 
@@ -75,6 +76,7 @@ from robocell_sim.ros.implementations.camera.calibrated import Calibrated
 from robocell_sim.ros.implementations.camera.streamed import Streamed
 from robocell_sim.ros.implementations.clock.clocked import Clocked
 from robocell_sim.ros.implementations.clock.frozen import Frozen, SetBool
+from robocell_sim.ros.implementations.physics.contacts import Contacts
 from robocell_sim.ros.implementations.pose.target import Target
 from robocell_sim.ros.implementations.pose.tracked import Tracked
 from robocell_sim.ros.implementations.settings.declared import Declared
@@ -83,6 +85,23 @@ from robocell_sim.ros.implementations.wiring.geared import Geared
 from robocell_sim.ros.implementations.wiring.wired import Wired
 
 _HOST = 127
+
+
+def spawn(
+    node: Node, name: str, default: tuple[float, float, float]
+) -> tuple[float, float, float]:
+    """Read a finite planar spawn pose from ROS parameters."""
+    values = tuple(
+        float(value)
+        for value in node.declare_parameter(name, list(default)).value
+    )
+    if len(values) != len(default) or not all(
+        math.isfinite(value) for value in values
+    ):
+        error = f"{name} must contain finite x, y and yaw values"
+        raise ValueError(error)
+    return values[0], values[1], values[2]
+
 
 arguments = ArgumentParser(description="Run the workshop simulator")
 for name, description in (
@@ -112,9 +131,12 @@ arguments.add_argument("--lidar-range-max", type=float, default=_MAX_RANGE)
 arguments.add_argument(
     "--scan-source", choices=("lidar", "depth"), default="lidar"
 )
+arguments.add_argument("--robot-yaw", type=float, default=math.pi / 2)
 options = arguments.parse_args(remove_ros_args()[1:])
 if not math.isfinite(options.duration) or options.duration < 0:
     arguments.error("Duration must be finite and nonnegative")
+if not math.isfinite(options.robot_yaw):
+    arguments.error("Robot yaw must be finite")
 if not _MIN_RANGE < options.lidar_range_max <= _MAX_RANGE:
     arguments.error("Maximum lidar range must be above 0.15 m and at most 12 m")
 model = mujoco.MjModel.from_xml_path(
@@ -122,6 +144,13 @@ model = mujoco.MjModel.from_xml_path(
 )
 data = mujoco.MjData(model)
 mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
+data.qpos[3:7] = (
+    math.cos(options.robot_yaw / 2),
+    0,
+    0,
+    math.sin(options.robot_yaw / 2),
+)
+mujoco.mj_forward(model, data)
 pause = threading.Event()
 beams = threading.Event()
 
@@ -211,17 +240,23 @@ with (
     bridge = Advertised(node)
     harness = Wired(node)
     settings = Declared(node)
-    target = None
+    targets = []
     update = 0.0
+    origin = (float(data.qpos[0]), float(data.qpos[1]), odometry.heading())
+    buffer = Buffer(node=node)
+    listener = TransformListener(buffer, node)
     if settings.flag("fake_target", default=False):
-        cube = Cube(data, model.body("follow_cube").mocapid.item())
+        cube = Cube(
+            data,
+            model.body("follow_cube").mocapid.item(),
+            settings.number("target_height", 0.05),
+            spawn(node, "target_spawn", (-0.5, -2.5, math.pi / 2)),
+        )
         cube.place()
         mujoco.mj_forward(model, data)
-        buffer = Buffer(node=node)
-        listener = TransformListener(buffer, node)
         target = Target(
             cube,
-            (float(data.qpos[0]), float(data.qpos[1]), odometry.heading()),
+            origin,
             (
                 buffer,
                 settings.text("target_frame", "map"),
@@ -234,7 +269,30 @@ with (
             ),
             deque(maxlen=1),
         )
+        targets.append(target)
         node.create_subscription(Twist, "/cube/cmd_vel", target.accept, 1)
+    if settings.flag("fake_obstacle", default=False):
+        obstacle = Cube(
+            data,
+            model.body("follow_obstacle").mocapid.item(),
+            0.15,
+            spawn(node, "obstacle_spawn", (-0.8, -0.8, math.pi)),
+        )
+        obstacle.place()
+        mujoco.mj_forward(model, data)
+        moving = Target(
+            obstacle,
+            origin,
+            (
+                buffer,
+                "odom",
+                node.create_publisher(PoseStamped, "/obstacle/ground_truth", 1),
+                node.create_publisher(Marker, "/obstacle/marker", 1),
+            ),
+            deque(maxlen=1),
+        )
+        targets.append(moving)
+        node.create_subscription(Twist, "/obstacle/cmd_vel", moving.accept, 1)
     transport = (
         settings.text("interface", "socketcan"),
         settings.text("channel", "vcan0"),
@@ -389,6 +447,16 @@ with (
                         1 / 50,
                         Tracked(data, "base_link", bridge.truth()),
                     ),
+                    Periodic(
+                        data,
+                        1 / 50,
+                        Contacts(
+                            model,
+                            data,
+                            node.create_publisher(String, "/contacts", 1),
+                            set(),
+                        ),
+                    ),
                     Periodic(data, 1 / 30, images),
                     Periodic(
                         data,
@@ -446,10 +514,12 @@ with (
         clock = data.time if pause.is_set() else clock + now - frame
         previous = data.time
         physics.advance(clock)
-        if target is not None and data.time > previous:
-            target.advance(data.time - previous)
+        if data.time > previous:
+            for target in targets:
+                target.advance(data.time - previous)
             if data.time >= update:
-                target.publish(data.time)
+                for target in targets:
+                    target.publish(data.time)
                 update = data.time + 0.2
         if not pause.is_set():
             if data.time >= sample:

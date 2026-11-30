@@ -16,7 +16,7 @@ def test_cube_moves_forward_along_its_heading() -> None:
     )
     data = mujoco.MjData(model)
     index = model.body("follow_cube").mocapid.item()
-    cube = Cube(data, index)
+    cube = Cube(data, index, 0.05, (-0.5, -2.5, 1.5707963267948966))
     cube.place()
     start = float(data.mocap_pos[index, 1])
     cube.move((0.19, 0.0), 0.23)
@@ -24,6 +24,53 @@ def test_cube_moves_forward_along_its_heading() -> None:
         float(data.mocap_pos[index, 1]) - start,
         close_to(0.0437, 1e-8),
         "the cube did not move forward along its heading",
+    )
+
+
+def test_cube_places_the_obstacle_at_its_own_height() -> None:
+    """A taller dynamic obstacle rises by its configured center height."""
+    model = mujoco.MjModel.from_xml_path(
+        str(Path(__file__).parents[1] / "models/waffle_pi/workshop.xml")
+    )
+    data = mujoco.MjData(model)
+    index = model.body("follow_cube").mocapid.item()
+    Cube(data, index, 0.17, (-0.5, -2.5, 1.5707963267948966)).place()
+    assert_that(
+        float(data.mocap_pos[index, 2]),
+        close_to(0.17, 1e-12),
+        "the cube did not use its configured center height",
+    )
+
+
+def test_cube_uses_its_configured_spawn() -> None:
+    """Place the target deterministically before physics starts."""
+    model = mujoco.MjModel.from_xml_path(
+        str(Path(__file__).parents[1] / "models/waffle_pi/workshop.xml")
+    )
+    data = mujoco.MjData(model)
+    index = model.body("follow_cube").mocapid.item()
+    Cube(data, index, 0.05, (-0.9, 0.0, 1.5707963267948966)).place()
+    assert_that(
+        (float(data.mocap_pos[index, 0]), float(data.mocap_pos[index, 1])),
+        equal_to((-0.9, 0.0)),
+        "the cube did not use its configured spawn position",
+    )
+
+
+def test_cube_can_cross_a_wall_for_the_unreachable_scenario() -> None:
+    """Let the validation target leave the workshop."""
+    model = mujoco.MjModel.from_xml_path(
+        str(Path(__file__).parents[1] / "models/waffle_pi/workshop.xml")
+    )
+    data = mujoco.MjData(model)
+    index = model.body("follow_cube").mocapid.item()
+    cube = Cube(data, index, 0.2, (2.85, -2.5, 0.0))
+    cube.place()
+    cube.move((0.26, 0.0), 1.0)
+    assert_that(
+        float(data.mocap_pos[index, 0]),
+        close_to(3.11, 1e-8),
+        "the target could not cross the workshop wall",
     )
 
 

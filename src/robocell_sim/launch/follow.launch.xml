@@ -3,6 +3,16 @@
   <arg name="scan_source" default="depth" description="Source of Nav2 obstacle scans: lidar or depth"/>
   <let name="nav_scan" value="$(eval &quot;'/scan/navigation' if '$(var scan_source)' == 'depth' else '/scan'&quot;)"/>
   <arg name="fake_target" default="false" description="Enable the movable follow cube"/>
+  <arg name="fake_obstacle" default="false" description="Enable the movable validation obstacle"/>
+  <arg name="target_spawn" default="[-0.5, -2.5, 1.5707963267948966]" description="Initial target x, y and yaw in the world frame"/>
+  <arg name="target_height" default="0.05" description="Initial target center height in the world frame"/>
+  <arg name="obstacle_spawn" default="[-0.8, -0.8, 3.141592653589793]" description="Initial obstacle x, y and yaw in the world frame"/>
+  <arg name="can_interface" default="socketcan" description="Shared python-can backend"/>
+  <arg name="can_start_delay" default="0" description="Delay before starting CAN drivers in wall seconds"/>
+  <arg name="can_heartbeat" default="300" description="CAN heartbeat timeout in milliseconds"/>
+  <arg name="seed" default="-1" description="Seed of the simulated noise generator"/>
+  <arg name="duration" default="0" description="Wall duration in seconds, zero runs until interrupted"/>
+  <arg name="robot_yaw" default="1.5707963267948966" description="Initial robot heading in the world frame"/>
   <arg name="marker_id" default="0" description="ArUco marker ID to follow from DICT_4X4_50"/>
   <arg name="rviz" default="true" description="Open the follow view"/>
   <arg name="headless" default="false" description="Run without the MuJoCo viewer"/>
@@ -17,6 +27,16 @@
     <arg name="target_frame" value="odom"/>
     <arg name="scan_source" value="$(var scan_source)"/>
     <arg name="fake_target" value="$(var fake_target)"/>
+    <arg name="fake_obstacle" value="$(var fake_obstacle)"/>
+    <arg name="target_spawn" value="$(var target_spawn)"/>
+    <arg name="target_height" value="$(var target_height)"/>
+    <arg name="obstacle_spawn" value="$(var obstacle_spawn)"/>
+    <arg name="can_interface" value="$(var can_interface)"/>
+    <arg name="can_start_delay" value="$(var can_start_delay)"/>
+    <arg name="can_heartbeat" value="$(var can_heartbeat)"/>
+    <arg name="seed" value="$(var seed)"/>
+    <arg name="duration" value="$(var duration)"/>
+    <arg name="robot_yaw" value="$(var robot_yaw)"/>
     <arg name="rviz" value="$(var rviz)"/>
     <arg name="headless" value="$(var headless)"/>
     <arg name="teleop" value="$(var teleop)"/>

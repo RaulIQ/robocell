@@ -1,0 +1,70 @@
+{
+  "profile": {
+    "seed": 174,
+    "revision": "93a568de1b5afc31681e8775c35e1c39444447c8",
+    "changes_sha256": "8cfec828b8519069ebed5e08c1d6e3922c7462c09a17fbe6956f678ed3c0f81f",
+    "limits": {
+      "distance": [
+        0.7,
+        1.3
+      ],
+      "reaction": 1.0,
+      "stopping": 1.5,
+      "recovery": 3.0
+    },
+    "can_heartbeat_ms": 1000,
+    "robot_spawn": [
+      -2.1,
+      -2.5,
+      0.0
+    ],
+    "target_spawn": [
+      -1.1,
+      -2.5,
+      0.2,
+      0.0
+    ],
+    "can_interface": "socketcan",
+    "can_channel": "vcan0",
+    "show": false
+  },
+  "scenarios": {
+    "moving_stop": {
+      "passed": true,
+      "duration_s": 24.0,
+      "metrics": {
+        "contacts": 0.0,
+        "distance_m": 1.159105571725373
+      },
+      "failures": []
+    },
+    "crossing_obstacle": {
+      "passed": true,
+      "duration_s": 26.0,
+      "metrics": {
+        "contacts": 0.0,
+        "reaction_s": 0.0
+      },
+      "failures": []
+    },
+    "loss_recovery": {
+      "passed": true,
+      "duration_s": 30.0,
+      "metrics": {
+        "contacts": 0.0,
+        "stop_s": 0.129999999999999,
+        "recovery_s": 0.7019999999999982
+      },
+      "failures": []
+    },
+    "unreachable": {
+      "passed": true,
+      "duration_s": 32.0,
+      "metrics": {
+        "contacts": 0.0,
+        "stopped": 1.0
+      },
+      "failures": []
+    }
+  }
+}

@@ -1,0 +1,105 @@
+"""Tests for safety and following metrics derived from recorded evidence."""
+
+from hamcrest import assert_that, close_to, equal_to
+
+from docs.following.metrics import (
+    Pose,
+    Sample,
+    State,
+    gates,
+    measure,
+    reaction,
+    stopping,
+)
+from docs.following.scenarios import Limits, Scenario
+
+
+def sample(moment: float, speed: float, separation: float = 1.0) -> Sample:
+    """Create one irregular evidence sample."""
+    return Sample(
+        moment,
+        State(
+            Pose(0.0, 0.0, 0.0), Pose(0.0, separation, 0.0), Pose(2.0, 2.0, 0.0)
+        ),
+        speed,
+        (speed, 0.0),
+    )
+
+
+def test_metrics_measure_the_median_steady_following_distance() -> None:
+    """A transient distance outside the window does not change the result."""
+    scenario = Scenario("moving_stop", 24.0, (), (1.0, 3.0))
+    samples = [
+        sample(0.0, 0.1, 3.0),
+        sample(1.0, 0.1, 0.93),
+        sample(2.0, 0.1, 1.07),
+        sample(3.0, 0.0, 0.97),
+    ]
+    assert_that(
+        measure(scenario, samples, {})["distance_m"],
+        close_to(0.97, 1e-12),
+        "the steady following distance was not the final median",
+    )
+
+
+def test_stopping_includes_the_detection_stale_interval() -> None:
+    """Stopping latency starts at the last valid camera observation."""
+    samples = [sample(1.0, 0.2), sample(1.4, 0.1), sample(1.8, 0.0)]
+    assert_that(
+        stopping(samples, [0.7, 1.0], [1.5]),
+        close_to(0.8, 1e-12),
+        "the stopping latency omitted the stale-observation interval",
+    )
+
+
+def test_metrics_measure_recovery_from_a_fresh_observation_to_motion() -> None:
+    """Recovery ends only when the robot really moves again."""
+    scenario = Scenario("loss_recovery", 30.0, (), None)
+    events = {"detection": [1.0, 3.2], "loss": [1.5]}
+    samples = [sample(3.1, 0.0), sample(3.3, 0.0), sample(4.1, 0.04)]
+    assert_that(
+        measure(scenario, samples, events)["recovery_s"],
+        close_to(0.9, 1e-12),
+        "the recovery metric did not wait for physical motion",
+    )
+
+
+def test_reaction_includes_braking_already_started_when_obstacle_appears() -> (
+    None
+):
+    """Early braking counts as an immediate reaction, not a late command change."""
+    samples = [sample(1.0, 0.18), sample(2.0, 0.06), sample(3.0, 0.07)]
+    assert_that(
+        reaction(samples, [3.0]),
+        close_to(0.0, 1e-12),
+        "the reaction metric ignored braking already in progress",
+    )
+
+
+def test_unreachable_requires_a_stop_without_requiring_target_loss() -> None:
+    """An unreachable visible target is safe when the robot stops without contact."""
+    scenario = Scenario("unreachable", 32.0, (), None)
+    assert_that(
+        gates(
+            scenario,
+            {"contacts": 0.0, "stopped": 1.0},
+            Limits((0.7, 1.3), 1.0, 1.5, 3.0),
+        ),
+        equal_to([]),
+        "the unreachable scenario incorrectly required target loss",
+    )
+
+
+def test_gates_reject_any_robot_contact() -> None:
+    """A scenario cannot pass after touching an obstacle."""
+    scenario = Scenario("moving_stop", 24.0, (), (1.0, 3.0))
+    failures = gates(
+        scenario,
+        {"distance_m": 1.0, "contacts": 1.0},
+        Limits((0.7, 1.3), 1.0, 1.5, 3.0),
+    )
+    assert_that(
+        failures,
+        equal_to(["robot contacts: 1, expected 0"]),
+        "the acceptance gates allowed a robot contact",
+    )

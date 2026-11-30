@@ -84,6 +84,41 @@ def test_follow_forwards_the_cube_option_to_the_workshop() -> None:
     )
 
 
+def test_follow_forwards_reproducible_scenario_options() -> None:
+    """The follow launch forwards noise, transport, obstacle and time bounds."""
+    launch = ElementTree.parse(
+        Path(__file__).parents[1] / "launch/follow.launch.xml"
+    )
+    assert_that(
+        {
+            arg.get("name"): arg.get("value")
+            for arg in launch.findall("./include/arg")
+            if arg.get("name")
+            in {
+                "fake_obstacle",
+                "can_interface",
+                "can_start_delay",
+                "seed",
+                "duration",
+                "target_spawn",
+                "robot_yaw",
+            }
+        },
+        equal_to(
+            {
+                "fake_obstacle": "$(var fake_obstacle)",
+                "can_interface": "$(var can_interface)",
+                "can_start_delay": "$(var can_start_delay)",
+                "seed": "$(var seed)",
+                "duration": "$(var duration)",
+                "target_spawn": "$(var target_spawn)",
+                "robot_yaw": "$(var robot_yaw)",
+            }
+        ),
+        "the follow launch did not forward reproducible scenario options",
+    )
+
+
 def test_follow_view_displays_the_cube_marker() -> None:
     """The map displays the simulated cube whenever its marker arrives."""
     config = yaml.safe_load(

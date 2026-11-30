@@ -1,5 +1,6 @@
 """Tests for the synthetic drive object dictionary."""
 
+import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.hardware.implementations.motor.described import Described
 
@@ -14,6 +15,18 @@ def test_described_maps_the_controlword_before_the_signed_velocity() -> None:
         ),
         equal_to((0x60400010, 0x60FF0020)),
         "dictionary did not describe the command PDO",
+    )
+
+
+def test_described_uses_the_configured_heartbeat_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The validation profile can bound scheduling stalls explicitly."""
+    monkeypatch.setenv("ROBOCELL_CAN_HEARTBEAT", "1000")
+    assert_that(
+        int.from_bytes(Described(37).node().get_data(0x1016, 1), "little"),
+        equal_to(0x7F0003E8),
+        "the drive did not use its configured heartbeat timeout",
     )
 
 

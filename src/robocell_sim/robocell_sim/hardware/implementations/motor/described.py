@@ -1,5 +1,6 @@
 """Object dictionary for the bounded wheel drive profile."""
 
+import os
 from dataclasses import dataclass
 from typing import final, override
 
@@ -54,7 +55,18 @@ class Described(Dictionary):
                 Defined((index, 0), (datatype, value, access)).object()
             )
         for index, values in (
-            (0x1016, ((1, UNSIGNED32, 0x7F012C, "rw"),)),
+            (
+                0x1016,
+                (
+                    (
+                        1,
+                        UNSIGNED32,
+                        0x7F000000
+                        | int(os.environ.get("ROBOCELL_CAN_HEARTBEAT", "300")),
+                        "rw",
+                    ),
+                ),
+            ),
             (
                 0x1400,
                 (
