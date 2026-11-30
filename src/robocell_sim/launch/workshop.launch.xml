@@ -2,6 +2,7 @@
   <arg name="target_topic" default="/goal_update" description="Topic for the simulated target position"/>
   <arg name="target_frame" default="map" description="Frame used by the simulated target"/>
   <arg name="scan_source" default="lidar" description="Source of range scans: lidar or depth"/>
+  <arg name="slam" default="false" description="Build a global map in the background"/>
   <arg name="fake_target" default="false" description="Enable the movable follow cube"/>
   <arg name="fake_obstacle" default="false" description="Enable the movable validation obstacle"/>
   <arg name="target_spawn" default="[-0.5, -2.5, 1.5707963267948966]" description="Initial target x, y and yaw in the world frame"/>
@@ -49,6 +50,8 @@
   <node if="$(var teleop)" pkg="robocell_sim" exec="panel.py">
     <remap from="/cmd_vel" to="$(var panel_topic)"/>
     <param name="fake_target" value="$(var fake_target)"/>
+    <param name="slam" value="$(var slam)"/>
+    <param name="home_yaw" value="$(var robot_yaw)"/>
     <param name="speed" value="$(var speed)"/>
     <param name="turn" value="$(var turn)"/>
   </node>

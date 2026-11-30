@@ -83,10 +83,15 @@ def measure(
         result["recovery_s"] = recovery(samples, detections, losses)
     if scenario.name == "crossing_obstacle":
         result["reaction_s"] = reaction(samples, events.get("visible", []))
-    if scenario.name == "map_expansion":
+    if scenario.name in {"map_expansion", "home_return"}:
         cells = events.get("free_cells", [])
         result["map_growth_cells"] = (
             cells[-1] - cells[0] if len(cells) > 1 else 0.0
+        )
+    if scenario.name == "home_return" and samples:
+        result["home_error_m"] = math.hypot(
+            samples[-1].state.robot.x + 2.1,
+            samples[-1].state.robot.y + 2.5,
         )
     return result
 
@@ -156,6 +161,13 @@ def gates(
             failures.append(
                 f"{name}: {value:.3f} s, expected at most {limit:.3f} s"
             )
-    if scenario.name == "map_expansion" and not metrics.get("map_growth_cells"):
+    if scenario.name in {"map_expansion", "home_return"} and not metrics.get(
+        "map_growth_cells"
+    ):
         failures.append("map_growth_cells: missing expansion evidence")
+    if (
+        scenario.name == "home_return"
+        and metrics.get("home_error_m", math.inf) > 0.25
+    ):
+        failures.append("robot did not return within 0.25 m of home")
     return failures

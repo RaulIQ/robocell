@@ -2,7 +2,7 @@
 
 from hamcrest import assert_that, equal_to
 
-from docs.following.scenarios import command, expansion, scenarios
+from docs.following.scenarios import command, expansion, home_return, scenarios
 
 
 def test_scenarios_cover_only_the_four_acceptance_behaviors() -> None:
@@ -27,6 +27,15 @@ def test_expansion_moves_the_target_beyond_the_initial_map() -> None:
         (expansion().duration, command(expansion(), 0.0)),
         equal_to((40.0, ((0.18, 0.0), (0.0, 0.0)))),
         "the expansion fixture did not force continued map growth",
+    )
+
+
+def test_home_return_drives_away_before_requesting_home() -> None:
+    """The home fixture first leaves the initial area for twelve seconds."""
+    assert_that(
+        (home_return().duration, command(home_return(), 0.0)),
+        equal_to((45.0, ((0.18, 0.0), (0.0, 0.0)))),
+        "the home fixture did not leave the initial area first",
     )
 
 

@@ -12,6 +12,7 @@ from tkinter import ttk
 from typing import TYPE_CHECKING
 
 import rclpy
+from action_msgs.msg import GoalStatus  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from rclpy.action.client import ActionClient, ClientGoalHandle
 from rclpy.executors import ExternalShutdownException
@@ -24,14 +25,25 @@ from robocell_sim.display.implementations.control.layout import Layout, controls
 from robocell_sim.display.implementations.control.readings import Readings
 from robocell_sim.robot.implementations.command.held import Held
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
+from robocell_sim.ros.implementations.command.homed import (
+    HOME_CONTROLLER,
+    HOME_TREE,
+    Homed,
+)
 from robocell_sim.ros.implementations.command.manual import Manual, Twist
 from robocell_sim.ros.implementations.command.navigated import Navigated
 from robocell_sim.ros.implementations.command.requested import Requested
 from robocell_sim.ros.implementations.settings.declared import Declared
 from robocell_sim.ros.interfaces.follow_request import String
-from robocell_sim.ros.messages import PoseStamped
+from robocell_sim.ros.messages import (
+    Buffer,
+    PoseStamped,
+    TransformListener,
+)
 
 if TYPE_CHECKING:
+    from rclpy.task import Future
+
     from robocell_sim.ros.interfaces.topic import Topic
 
 
@@ -62,6 +74,12 @@ navigation = (
     ActionClient(node, NavigateToPose, "/navigate_to_pose")  # type: ignore[no-untyped-call]  # Jazzy action client lacks annotations
     if cube is not None
     else None
+)
+home_buffer = (
+    Buffer(node=node) if settings.flag("slam", default=False) else None
+)
+home_listener = (
+    TransformListener(home_buffer, node) if home_buffer is not None else None
 )
 window = tk.Tk()
 frame, linear, angular, status = Layout(window)()
@@ -167,6 +185,59 @@ if cube is not None:
         )
     follow_button.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(8, 0))
     following.grid(row=9, column=0, columnspan=2, sticky="w")
+if home_buffer is not None and navigation is not None:
+    home_button = ttk.Button(frame, text="Home")
+    home_view = Labeled(following, home_button)
+
+    def accepted_home(future: Future) -> None:
+        """Start watching the accepted home action or restore the button."""
+        goal = future.result()  # type: ignore[no-untyped-call]
+        if goal is None or not goal.accepted:
+            home_view.enabled(value=True)
+            home_view.status("Home goal rejected")
+            return
+        goal.get_result_async().add_done_callback(finished_home)
+
+    def finished_home(future: Future) -> None:
+        """Report the home action result and restore the button."""
+        response = future.result()  # type: ignore[no-untyped-call]
+        home_view.enabled(value=True)
+        home_view.status(
+            "Home reached"
+            if response is not None
+            and response.status == GoalStatus.STATUS_SUCCEEDED
+            else "Home navigation ended"
+        )
+
+    def send_home(pose: PoseStamped) -> None:
+        """Stop following and send the independent home action."""
+        if navigation is None:
+            home_view.status("Nav2 unavailable")
+            return
+        keys.stop()
+        if pursuit[0].requested():
+            requests[0].toggle()
+        if not navigation.server_is_ready():  # type: ignore[no-untyped-call]
+            home_view.status("Nav2 unavailable")
+            return
+        home_view.enabled(value=False)
+        navigation.send_goal_async(
+            NavigateToPose.Goal(
+                pose=pose,
+                controller_id=HOME_CONTROLLER,
+                behavior_tree=HOME_TREE,
+            )
+        ).add_done_callback(accepted_home)
+
+    home_button.configure(
+        command=Homed(
+            home_buffer,
+            send_home,
+            home_view,
+            settings.number("home_yaw", math.pi / 2),
+        ).home
+    )
+    home_button.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(8, 0))
 window.bind("<KeyPress>", keys.press)
 window.bind("<KeyRelease>", keys.release)
 window.bind("<FocusIn>", focus)

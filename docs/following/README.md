@@ -74,6 +74,27 @@ new known free cells. See the [summary](results/map-expansion-summary.json),
 [trajectories](results/map-expansion-trajectories.png) and the
 [final occupancy map](results/map-expansion.png).
 
+## Return home
+
+The `home_return` scenario leaves the initial area for 12 seconds, requests
+Home and gives the robot the rest of a 45-second run to return. It passes
+only when the final position is within 0.25 m of the initial pose, the map
+keeps growing and no contact occurs. Seed 174 returned within 0.131 m with
+zero contacts and 1207 new known free cells.
+
+```bash
+python -m docs.following.validate \
+  --scenario home_return --seed 174 --output log/home-return
+```
+
+The Home button uses the independent `HomePath` MPPI controller with target
+scoring disabled. A dedicated behavior tree without `GoalUpdater` prevents
+ArUco observations from replacing the home goal. A preliminary spin reveals
+surrounding space before planning. See the [summary](results/home-return-summary.json),
+[report](results/home-return-report.md),
+[trajectory](results/home-return-trajectories.png) and
+[final map](results/home-return-map.png).
+
 ## Reproduce
 
 Build the development image and run the suite from the repository root:

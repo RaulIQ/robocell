@@ -89,6 +89,16 @@ def expansion() -> Scenario:
     )
 
 
+def home_return() -> Scenario:
+    """Leave the initial area and return home through the current map."""
+    return Scenario(
+        "home_return",
+        45.0,
+        (Phase(0.0, 12.0, (0.18, 0.0), (0.0, 0.0)),),
+        None,
+    )
+
+
 def command(scenario: Scenario, moment: float) -> tuple[Velocity, Velocity]:
     """Select the deterministic prop commands at a simulation timestamp."""
     for phase in scenario.phases:

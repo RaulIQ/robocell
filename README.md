@@ -639,11 +639,20 @@ ros2 launch robocell_sim follow.launch.xml slam:=true scan_source:=depth
 
 SLAM Toolbox publishes `/map` and the `map → odom` transform. Add a Map
 display for `/map` in RViz and set the fixed frame to `map` to view the map
-as it grows. This map is only a global record and visualization: the planner
-and MPPI controller keep using rolling costmaps in `odom` and the same ArUco
-approach goal as without SLAM. The depth profile builds the global map using
-filtered odometry, with scan matching and loop closure disabled. The RPLIDAR
-driver and its `/scan` stream remain disabled in this mode.
+as it grows. The planner and MPPI controller keep using rolling costmaps
+in `odom` and the same ArUco approach goal as without SLAM. A second RViz
+window opens with `mapping.rviz` and the global `/map` in its own `map` frame.
+The depth profile builds the global map using filtered odometry, with scan
+matching and loop closure disabled. The RPLIDAR driver and its `/scan` stream
+remain disabled in this mode.
+
+With SLAM enabled, the control panel also shows **Home**. The button cancels
+target following, transforms the initial map pose into `odom` and sends it to
+Nav2 with the independent `HomePath` controller. Its behavior tree does not
+use `GoalUpdater`, so fresh ArUco observations cannot replace the home goal.
+Before returning, the robot spins in place to reveal and clear surrounding
+space in the rolling costmap. Target following resumes only after a new
+explicit request.
 
 ### Follow a simulated cube
 

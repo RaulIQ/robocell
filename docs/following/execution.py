@@ -26,8 +26,14 @@ from rclpy.action.client import ActionClient, ClientGoalHandle
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.utilities import try_shutdown
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
+from robocell_sim.ros.implementations.command.homed import (
+    HOME_CONTROLLER,
+    HOME_TREE,
+    Homed,
+)
 from robocell_sim.ros.implementations.command.navigated import Navigated
 from robocell_sim.ros.implementations.command.requested import Requested
+from robocell_sim.ros.messages import Buffer, TransformListener
 from sensor_msgs.msg import JointState, LaserScan  # type: ignore[import-untyped]  # ROS generates message modules without types
 from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
 
@@ -294,6 +300,13 @@ def execute(
         ),
     ]
     navigation = ActionClient(node, NavigateToPose, "/navigate_to_pose")  # type: ignore[no-untyped-call]
+
+    home_buffer = Buffer(node=node) if scenario.name == "home_return" else None
+    home_listeners = (
+        [TransformListener(home_buffer, node)]
+        if home_buffer is not None
+        else []
+    )
     wheels = [False]
     subscriptions.append(
         node.create_subscription(
@@ -338,7 +351,24 @@ def execute(
             (stop, requested.lose),
         )
     )
+
+    def send_home(pose: PoseStamped) -> None:
+        print(
+            f"Home goal in {pose.header.frame_id}: "
+            f"({pose.pose.position.x:.3f}, {pose.pose.position.y:.3f})",
+            flush=True,
+        )
+        navigation.send_goal_async(
+            NavigateToPose.Goal(
+                pose=pose,
+                controller_id=HOME_CONTROLLER,
+                behavior_tree=HOME_TREE,
+            )
+        )
+
     completed = False
+    home_cancelled = False
+    home_sent = False
     beginning: float | None = None
     with (output / "launch.log").open("w") as stream:
         process = subprocess.Popen(
@@ -382,6 +412,27 @@ def execute(
                 )
                 if elapsed >= scenario.duration:
                     break
+                if (
+                    scenario.name == "home_return"
+                    and elapsed >= 12.0
+                    and not home_cancelled
+                ):
+                    if pursuit[0].requested():
+                        requested.toggle()
+                    home_cancelled = True
+                if (
+                    scenario.name == "home_return"
+                    and elapsed >= 14.0
+                    and not home_sent
+                    and home_buffer is not None
+                ):
+                    Homed(
+                        home_buffer,
+                        send_home,
+                        View({}),
+                        0.0,
+                    ).home()
+                    home_sent = True
                 velocities = command(scenario, elapsed)
                 for publisher, speeds in zip(
                     publishers[:2], velocities, strict=True
@@ -397,6 +448,7 @@ def execute(
                 publisher.publish(Twist())
             rclpy.spin_once(node, timeout_sec=0.05)
         finally:
+            home_listeners.clear()
             for subscription in subscriptions:
                 node.destroy_subscription(subscription)
             node.destroy_node()

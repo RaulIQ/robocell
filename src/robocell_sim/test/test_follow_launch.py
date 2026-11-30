@@ -462,6 +462,70 @@ def test_follow_slam_does_not_change_navigation_frames() -> None:
     )
 
 
+def test_follow_opens_a_separate_map_window_only_with_rviz() -> None:
+    """SLAM gets its own map view without changing the follow view."""
+    root = Path(__file__).parents[1]
+    launch = ElementTree.parse(root / "launch/follow.launch.xml")
+    config = yaml.safe_load((root / "rviz/mapping.rviz").read_text())
+    assert_that(
+        (
+            [
+                (
+                    node.get("name"),
+                    node.get("if"),
+                    node.get("args"),
+                )
+                for node in launch.findall("./group/node[@name='map_view']")
+            ],
+            config["Visualization Manager"]["Global Options"]["Fixed Frame"],
+        ),
+        equal_to(
+            (
+                [
+                    (
+                        "map_view",
+                        "$(var rviz)",
+                        "-d $(find-pkg-share robocell_sim)/rviz/mapping.rviz",
+                    )
+                ],
+                "map",
+            )
+        ),
+        "the SLAM map did not get a separate optional RViz window",
+    )
+
+
+def test_home_tree_does_not_replace_home_with_aruco() -> None:
+    """The home behavior tree plans only to the requested home pose."""
+    tree = ElementTree.parse(Path(__file__).parents[1] / "config/home.xml")
+    assert_that(
+        (
+            tree.find(".//GoalUpdater") is None,
+            tree.find(".//Spin") is not None,
+            tree.find(".//FollowPath").get("controller_id"),
+        ),
+        equal_to((True, True, "HomePath")),
+        "the home behavior tree replaced the home goal with ArUco",
+    )
+
+
+def test_home_controller_disables_target_scoring() -> None:
+    """HomePath keeps MPPI without letting ArUco replace the home goal."""
+    config = yaml.safe_load(
+        (Path(__file__).parents[1] / "config/follow.yaml").read_text()
+    )
+    controller = config["controller_server"]["ros__parameters"]
+    assert_that(
+        (
+            "HomePath" in controller["controller_plugins"],
+            controller["HomePath"]["plugin"],
+            controller["HomePath"]["TargetCritic"]["enabled"],
+        ),
+        equal_to((True, "nav2_mppi_controller::MPPIController", False)),
+        "HomePath did not preserve MPPI with target scoring disabled",
+    )
+
+
 def test_follow_can_start_slam_on_the_adapted_scan() -> None:
     """Optional SLAM consumes the existing time-aligned scan stream."""
     launch = ElementTree.parse(

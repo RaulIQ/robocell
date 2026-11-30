@@ -10,7 +10,7 @@ from pathlib import Path
 
 from docs.following.execution import execute
 from docs.following.report import write
-from docs.following.scenarios import LIMITS, expansion, scenarios
+from docs.following.scenarios import LIMITS, expansion, home_return, scenarios
 
 
 def main() -> int:
@@ -22,7 +22,7 @@ def main() -> int:
     parser.add_argument(
         "--scenario",
         choices=[scenario.name for scenario in scenarios()]
-        + [expansion().name],
+        + [expansion().name, home_return().name],
     )
     parser.add_argument("--show", action="store_true")
     parser.add_argument(
@@ -33,7 +33,7 @@ def main() -> int:
     arguments = parser.parse_args()
     selected = [
         scenario
-        for scenario in scenarios() + (expansion(),)
+        for scenario in scenarios() + (expansion(), home_return())
         if arguments.scenario == scenario.name
         or (arguments.scenario is None and scenario.name != expansion().name)
     ]
@@ -53,7 +53,8 @@ def main() -> int:
         "robot_spawn": [-2.1, -2.5, 0.0],
         "target_spawn": [-1.1, -2.5, 0.2, 0.0],
         "show": arguments.show,
-        "slam": arguments.slam or arguments.scenario == expansion().name,
+        "slam": arguments.slam
+        or arguments.scenario in {expansion().name, home_return().name},
     }
     (arguments.output / "scenarios.json").write_text(
         json.dumps([asdict(scenario) for scenario in selected], indent=2) + "\n"
@@ -70,7 +71,8 @@ def main() -> int:
             arguments.seed,
             arguments.domain + index,
             arguments.show,
-            slam=arguments.slam or scenario.name == expansion().name,
+            slam=arguments.slam
+            or scenario.name in {expansion().name, home_return().name},
         )
         records.append(record)
         failures = record.outcome["failures"]

@@ -104,6 +104,20 @@ def test_map_expansion_requires_map_growth_and_normal_following() -> None:
     )
 
 
+def test_home_return_requires_arrival_and_map_growth() -> None:
+    """The robot must reach its start while the background map grows."""
+    scenario = Scenario("home_return", 35.0, (), None)
+    assert_that(
+        gates(
+            scenario,
+            {"contacts": 0.0, "home_error_m": 0.2, "map_growth_cells": 30.0},
+            Limits((0.7, 1.3), 1.0, 1.5, 3.0),
+        ),
+        equal_to([]),
+        "the home scenario accepted an incomplete return",
+    )
+
+
 def test_gates_reject_any_robot_contact() -> None:
     """A scenario cannot pass after touching an obstacle."""
     scenario = Scenario("moving_stop", 24.0, (), (1.0, 3.0))
