@@ -130,6 +130,7 @@ arguments.add_argument(
     "--scan-source", choices=("lidar", "depth"), default="lidar"
 )
 arguments.add_argument("--robot-yaw", type=float, default=math.pi / 2)
+arguments.add_argument("--rgb-decimation", type=int, choices=(1, 2), default=1)
 options = arguments.parse_args(remove_ros_args()[1:])
 if not math.isfinite(options.duration) or options.duration < 0:
     arguments.error("Duration must be finite and nonnegative")
@@ -181,7 +182,9 @@ if route is not None:
 sample = 0.0
 width, height = model.cam_resolution[model.camera("camera_rgb").id]
 columns, rows = model.cam_resolution[model.camera("camera_depth").id]
-color = (int(width), int(height))
+color = (
+    int(width) // options.rgb_decimation, int(height) // options.rgb_decimation
+)
 depth = (int(columns), int(rows))
 camera = (
     Screen(

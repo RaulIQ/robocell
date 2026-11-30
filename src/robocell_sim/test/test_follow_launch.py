@@ -552,3 +552,50 @@ def test_follow_can_start_slam_on_the_adapted_scan() -> None:
         ),
         "follow did not wire optional SLAM to the adapted scan",
     )
+
+
+def test_follow_requests_a_smaller_rgb_stream() -> None:
+    """Reduce RGB transport and registration load in the interactive mode."""
+    launch = ElementTree.parse(
+        Path(__file__).parents[1] / "launch/follow.launch.xml"
+    )
+    assert_that(
+        [
+            arg.get("value")
+            for arg in launch.findall("./include/arg[@name='rgb_decimation']")
+        ],
+        equal_to(["2"]),
+        "interactive follow still streams full-resolution RGB",
+    )
+
+
+def test_follow_uses_observed_floor_to_clear_both_costmaps() -> None:
+    """Use floor returns for clearing without marking them as obstacles."""
+    config = yaml.safe_load(
+        (Path(__file__).parents[1] / "config/follow.yaml").read_text()
+    )
+    layers = [
+        config[name][name]["ros__parameters"]["obstacle_layer"]
+        for name in ("global_costmap", "local_costmap")
+    ]
+    assert_that(
+        [(layer.get("observation_sources"), layer.get("floor")) for layer in layers],
+        equal_to(
+            [
+                (
+                    "scan floor",
+                    {
+                        "topic": "/camera/depth/points",
+                        "data_type": "PointCloud2",
+                        "min_obstacle_height": -0.05,
+                        "max_obstacle_height": 0.05,
+                        "marking": False,
+                        "clearing": True,
+                        "raytrace_max_range": 4.25,
+                    },
+                )
+            ]
+            * 2
+        ),
+        "the rolling costmaps lack a clearing-only floor source",
+    )

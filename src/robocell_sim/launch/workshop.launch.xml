@@ -19,6 +19,7 @@
   <arg name="duration" default="0" description="Wall duration in seconds, zero runs until interrupted"/>
   <arg name="robot_yaw" default="1.5707963267948966" description="Initial robot heading in the world frame"/>
   <arg name="route" default="false" description="Show the robot route window"/>
+  <arg name="rgb_decimation" default="1" description="RGB resolution divisor"/>
   <arg name="camera" default="false" description="Show the robot camera in a separate window"/>
   <arg name="radar" default="false" description="Show the lidar scan window"/>
   <arg name="survey" default="false" description="Show the maps by true pose and odometry"/>
@@ -31,7 +32,7 @@
   <arg name="seed" default="-1" description="Seed of the noise generator of the IMU board, a fresh random one when negative"/>
   <arg name="gyro_variance" default="$(eval '$(var gyro_noise) ** 2')" description="Gyro variance the simulator reports, the square of the gyro noise unless set"/>
   <arg name="accelerometer_variance" default="$(eval '$(var accelerometer_noise) ** 2')" description="Accelerometer variance the simulator reports, the square of the accelerometer noise unless set"/>
-  <node pkg="robocell_sim" exec="main.py" args="--headless=$(var headless) --duration=$(var duration) --route=$(var route) --camera=$(var camera) --radar=$(var radar) --survey=$(var survey) --lidar-range-max=$(var lidar_range_max) --scan-source=$(var scan_source) --robot-yaw=$(var robot_yaw)" output="screen">
+  <node pkg="robocell_sim" exec="main.py" args="--headless=$(var headless) --duration=$(var duration) --route=$(var route) --camera=$(var camera) --rgb-decimation=$(var rgb_decimation) --radar=$(var radar) --survey=$(var survey) --lidar-range-max=$(var lidar_range_max) --scan-source=$(var scan_source) --robot-yaw=$(var robot_yaw)" output="screen">
     <param name="gyro_variance" value="$(var gyro_variance)"/>
     <param name="accelerometer_variance" value="$(var accelerometer_variance)"/>
     <param name="target_topic" value="$(var target_topic)"/>
