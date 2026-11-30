@@ -3,7 +3,6 @@
   <arg name="target_frame" default="map" description="Frame used by the simulated target"/>
   <arg name="scan_source" default="lidar" description="Source of range scans: lidar or depth"/>
   <arg name="fake_target" default="false" description="Enable the movable follow cube"/>
-  <!-- Simulator with its ROS 2 bridge, the CANopen motor, IMU and lidar drivers, the wheel odometry, the EKF, odom fixed where the robot starts, the URDF on simulated time, and RViz -->
   <arg name="fixed_odom" default="true" description="Attach odom to world when no map-based estimator owns it"/>
   <arg name="rviz_config" default="$(find-pkg-share robocell_sim)/rviz/workshop.rviz" description="RViz configuration"/>
   <arg name="rviz" default="true" description="Show the RViz view"/>
@@ -14,6 +13,7 @@
   <arg name="turn" default="1.8" description="Initial control panel angular speed in rad/s"/>
   <arg name="duration" default="0" description="Wall duration in seconds, zero runs until interrupted"/>
   <arg name="can_interface" default="socketcan" description="Shared python-can backend"/>
+  <arg name="control" default="ros" description="Wheel and IMU interface: ros or canopen"/>
   <arg name="can_channel" default="vcan0" description="Shared CAN channel"/>
   <arg name="left_node" default="1" description="CANopen left wheel node ID"/>
   <arg name="right_node" default="2" description="CANopen right wheel node ID"/>
@@ -31,6 +31,9 @@
   <arg name="gyro_variance" default="$(eval '$(var gyro_noise) ** 2')" description="Gyro variance the IMU driver reports, the square of the gyro noise unless set"/>
   <arg name="accelerometer_variance" default="$(eval '$(var accelerometer_noise) ** 2')" description="Accelerometer variance the IMU driver reports, the square of the accelerometer noise unless set"/>
   <node pkg="robocell_sim" exec="main.py" args="--headless=$(var headless) --duration=$(var duration) --route=$(var route) --camera=$(var camera) --radar=$(var radar) --survey=$(var survey) --lidar-range-max=$(var lidar_range_max) --scan-source=$(var scan_source)" output="screen">
+    <param name="control" value="$(var control)"/>
+    <param name="gyro_variance" value="$(var gyro_variance)"/>
+    <param name="accelerometer_variance" value="$(var accelerometer_variance)"/>
     <param name="interface" value="$(var can_interface)"/>
     <param name="channel" value="$(var can_channel)"/>
     <param name="left_node" value="$(var left_node)"/>
@@ -50,7 +53,7 @@
     <param name="speed" value="$(var speed)"/>
     <param name="turn" value="$(var turn)"/>
   </node>
-  <node pkg="robocell_sim" exec="motor_driver.py" output="screen">
+  <node if="$(eval &quot;'$(var control)' == 'canopen'&quot;)" pkg="robocell_sim" exec="motor_driver.py" output="screen">
     <param name="use_sim_time" value="true"/>
     <param name="interface" value="$(var can_interface)"/>
     <param name="channel" value="$(var can_channel)"/>
@@ -62,7 +65,7 @@
     <param name="port" value="$(var lidar_port)"/>
     <param name="range_max" value="$(var lidar_range_max)"/>
   </node>
-  <node pkg="robocell_sim" exec="imu.py" output="screen">
+  <node if="$(eval &quot;'$(var control)' == 'canopen'&quot;)" pkg="robocell_sim" exec="imu.py" output="screen">
     <param name="interface" value="$(var can_interface)"/>
     <param name="channel" value="$(var can_channel)"/>
     <param name="use_sim_time" value="true"/>

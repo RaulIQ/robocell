@@ -26,6 +26,7 @@ from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import PoseStamped, Twist  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from rclpy.executors import ExternalShutdownException
 from rclpy.utilities import remove_ros_args, try_shutdown
+from sensor_msgs.msg import JointState  # type: ignore[import-untyped]
 from std_msgs.msg import Header  # type: ignore[import-untyped]  # ROS generates message modules without types
 from tf2_ros import Buffer, TransformListener  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from visualization_msgs.msg import Marker  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
@@ -75,11 +76,15 @@ from robocell_sim.ros.implementations.camera.calibrated import Calibrated
 from robocell_sim.ros.implementations.camera.streamed import Streamed
 from robocell_sim.ros.implementations.clock.clocked import Clocked
 from robocell_sim.ros.implementations.clock.frozen import Frozen, SetBool
+from robocell_sim.ros.implementations.imu.sampled import Sampled
+from robocell_sim.ros.implementations.motor.direct import Direct
+from robocell_sim.ros.implementations.motor.measured import Measured
 from robocell_sim.ros.implementations.pose.target import Target
 from robocell_sim.ros.implementations.pose.tracked import Tracked
 from robocell_sim.ros.implementations.settings.declared import Declared
 from robocell_sim.ros.implementations.wiring.advertised import Advertised
 from robocell_sim.ros.implementations.wiring.geared import Geared
+from robocell_sim.ros.implementations.wiring.plugged import Plugged
 from robocell_sim.ros.implementations.wiring.wired import Wired
 
 _HOST = 127
@@ -235,25 +240,15 @@ with (
             deque(maxlen=1),
         )
         node.create_subscription(Twist, "/cube/cmd_vel", target.accept, 1)
-    transport = (
-        settings.text("interface", "socketcan"),
-        settings.text("channel", "vcan0"),
-    )
-    numbers = (settings.whole("left_node", 1), settings.whole("right_node", 2))
-    if numbers[0] == numbers[1] or not all(
-        1 <= number < _HOST for number in numbers
-    ):
-        error = "Wheel nodes must be distinct and between 1 and 126"
+    control = settings.text("control", "ros")
+    if control not in {"ros", "canopen"}:
+        error = "Control must be ros or canopen"
         raise ValueError(error)
-    bus = resources.enter_context(
-        can.Bus(interface=transport[0], channel=transport[1])
-    )
     counts: queue.SimpleQueue[tuple[int, int, float, Header]] = (
         queue.SimpleQueue()
     )
-    Geared(node, ("wheel_left_joint", "wheel_right_joint"), 4096, "odom").count(
-        counts
-    )
+    names = ("wheel_left_joint", "wheel_right_joint")
+    Geared(node, names, 4096, "odom").count(counts)
     node.create_service(SetBool, "~/pause", Frozen(pause))
     seed = settings.whole("seed", -1)
     if seed < 0:
@@ -338,19 +333,60 @@ with (
                 "Lidar lines",
             )
         )
-    devices = tuple(
-        resources.enter_context(
-            Attached(
-                resources.enter_context(
-                    can.Bus(interface=transport[0], channel=transport[1])
-                ),
-                number,
-                Actuated(data, f"wheel_{side}", f"wheel_{side}_joint", pause),
-            ).connection()
-        )
-        for side, number in zip(("left", "right"), numbers, strict=True)
+    shafts = (
+        Actuated(data, "wheel_left", names[0], pause),
+        Actuated(data, "wheel_right", names[1], pause),
     )
-    service = Polled(devices)
+    joints: Report = Joined(())
+    if control == "canopen":
+        transport = (
+            settings.text("interface", "socketcan"),
+            settings.text("channel", "vcan0"),
+        )
+        numbers = (
+            settings.whole("left_node", 1),
+            settings.whole("right_node", 2),
+        )
+        if numbers[0] == numbers[1] or not all(
+            1 <= number < _HOST for number in numbers
+        ):
+            error = "Wheel nodes must be distinct and between 1 and 126"
+            raise ValueError(error)
+        bus = resources.enter_context(
+            can.Bus(interface=transport[0], channel=transport[1])
+        )
+        devices = tuple(
+            resources.enter_context(
+                Attached(
+                    resources.enter_context(
+                        can.Bus(interface=transport[0], channel=transport[1])
+                    ),
+                    number,
+                    shaft,
+                ).connection()
+            )
+            for shaft, number in zip(shafts, numbers, strict=True)
+        )
+        service: Report = Polled(devices)
+        inertial: Report = Emulated(imu, data, 0.01, Transmitted(bus))
+    else:
+        direct = Direct(shafts, drive, deque(maxlen=1))
+        node.create_subscription(Twist, "/cmd_vel", direct.accept, 1)
+        service = direct
+        joints = Measured(
+            shafts,
+            names,
+            node.create_publisher(JointState, "/joint_states", 10),
+        )
+        inertial = Sampled(
+            imu,
+            data,
+            (
+                settings.number("gyro_variance", 0.001**2),
+                settings.number("accelerometer_variance", 0.02**2),
+            ),
+            Plugged(node).imu(),
+        )
     images = resources.enter_context(
         Streamed(
             data,
@@ -374,16 +410,8 @@ with (
                         serial,
                     ),
                     Periodic(data, 0.01, Clocked(data, bridge.clock())),
-                    Periodic(
-                        data,
-                        0.01,
-                        Emulated(
-                            imu,
-                            data,
-                            0.01,
-                            Transmitted(bus),
-                        ),
-                    ),
+                    Periodic(data, 0.01, inertial),
+                    Periodic(data, 0.02, joints),
                     Periodic(
                         data,
                         1 / 50,

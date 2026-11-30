@@ -107,8 +107,14 @@ sourced, run the style and type checks from the repository root:
 
 ## Run the simulation
 
-The simulator sends the readings of its IMU board on the virtual CAN bus
-`vcan0`, and stops at start if that bus is missing. Install the systemd unit
+The workshop and follow modes use ROS 2 directly by default. The simulator
+accepts `/cmd_vel`, publishes measured `/joint_states` and `/imu`, and
+zeros the wheel commands after 250 ms without a fresh command. No virtual
+CAN interface is required.
+
+For CANopen driver testing, pass `control:=canopen` to the launch file.
+That mode sends wheel commands and IMU readings over the configured CAN
+bus, which defaults to `vcan0`. To set it up on the host, install the systemd unit
 from `docker/vcan0.service` on the host once, from the workspace root, and it
 brings `vcan0` up on every boot:
 

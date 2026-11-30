@@ -230,6 +230,9 @@ def test_workshop_launch_passes_the_noise_to_the_simulator() -> None:
         equal_to(
             [
                 {
+                    "control": "$(var control)",
+                    "gyro_variance": "$(var gyro_variance)",
+                    "accelerometer_variance": "$(var accelerometer_variance)",
                     "interface": "$(var can_interface)",
                     "channel": "$(var can_channel)",
                     "left_node": "$(var left_node)",
@@ -380,4 +383,22 @@ def test_workshop_launch_starts_gyro_calibration_on_simulated_time() -> None:
             ]
         ),
         "workshop did not start gyro calibration on simulated time",
+    )
+
+
+def test_workshop_defaults_to_direct_ros_control() -> None:
+    """CAN setup is opt-in for the simulation."""
+    assert_that(
+        next(
+            (
+                arg.get("default")
+                for arg in ElementTree.parse(
+                    Path(__file__).parents[1] / "launch/workshop.launch.xml"
+                ).iter("arg")
+                if arg.get("name") == "control"
+            ),
+            "",
+        ),
+        equal_to("ros"),
+        "workshop did not default to direct ROS control",
     )

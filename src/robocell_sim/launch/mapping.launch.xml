@@ -9,6 +9,7 @@
   <arg name="teleop" default="true" description="Open the graphical control panel"/>
   <arg name="duration" default="0" description="Wall duration in seconds, zero runs until interrupted"/>
   <arg name="can_interface" default="socketcan" description="Shared python-can backend"/>
+  <arg name="control" default="ros" description="Wheel and IMU interface: ros or canopen"/>
   <arg name="can_channel" default="vcan0" description="Shared CAN channel"/>
   <arg name="left_node" default="1" description="CANopen left wheel node ID"/>
   <arg name="right_node" default="2" description="CANopen right wheel node ID"/>
@@ -25,6 +26,7 @@
     <arg name="teleop" value="$(var teleop)"/>
     <arg name="duration" value="$(var duration)"/>
     <arg name="can_interface" value="$(var can_interface)"/>
+    <arg name="control" value="$(var control)"/>
     <arg name="can_channel" value="$(var can_channel)"/>
     <arg name="left_node" value="$(var left_node)"/>
     <arg name="right_node" value="$(var right_node)"/>
