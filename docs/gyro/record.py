@@ -11,7 +11,6 @@ import subprocess
 import time
 from pathlib import Path
 
-import can
 import numpy as np
 import rclpy
 import rosbag2_py
@@ -20,22 +19,18 @@ from geometry_msgs.msg import Twist, Vector3
 from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_action_status_default, qos_profile_sensor_data
 from rclpy.serialization import deserialize_message, serialize_message
+from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Imu, JointState
 from std_msgs.msg import String
 from tf2_msgs.msg import TFMessage
-from rosgraph_msgs.msg import Clock
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
 parser.add_argument("--seed", type=int, default=422)
 parser.add_argument("--domain", type=int, default=96)
-parser.add_argument("--channel", default="vcan0")
 args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=False)
 root = Path(__file__).resolve().parents[2]
-with can.Bus(interface="socketcan", channel=args.channel) as bus:
-    if bus.recv(0.5) is not None:
-        raise RuntimeError("Selected CAN channel already carries traffic")
 parameters = yaml.safe_load(
     (root / "src/robocell_sim/config/ekf.yaml").read_text()
 )["ekf_filter_node"]["ros__parameters"]
@@ -108,9 +103,6 @@ commands = [
         "teleop:=false",
         "rviz:=false",
         f"seed:={args.seed}",
-        f"can_channel:={args.channel}",
-        "left_node:=17",
-        "right_node:=29",
         f"lidar_port:={args.output / 'lidar'}",
     ],
     [

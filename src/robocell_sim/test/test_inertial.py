@@ -2,17 +2,32 @@
 
 import math
 import secrets
-import struct
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, final, override
 
 from hamcrest import assert_that, close_to, equal_to
-from robocell_sim.robot.implementations.imu.received import Received
-from robocell_sim.robot.implementations.imu.scaled import Scaled
-from robocell_sim.robot.implementations.imu.whole import Whole
+from robocell_sim.robot.interfaces.reading import Reading
 from robocell_sim.ros.implementations.imu.inertial import Inertial
 from std_msgs.msg import Header  # type: ignore[import-untyped]  # ROS generates message modules without types
 
 from test.kept import Kept
+
+
+@final
+@dataclass(frozen=True)
+class _Reading(Reading):
+    """Independent accelerometer and gyroscope readings in SI units."""
+
+    _rate: tuple[float, float, float]
+    _acceleration: tuple[float, float, float]
+
+    @override
+    def rate(self) -> tuple[float, float, float]:
+        return self._rate
+
+    @override
+    def acceleration(self) -> tuple[float, float, float]:
+        return self._acceleration
 
 
 def test_inertial_keeps_the_frame_of_the_header() -> None:
@@ -20,7 +35,7 @@ def test_inertial_keeps_the_frame_of_the_header() -> None:
     frame = f"imu_{secrets.token_hex(4)}"
     messages: list[Any] = []
     Inertial(
-        Scaled(Whole(Received(0x101, bytes(8)), Received(0x102, bytes(8)))),
+        _Reading((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
         Header(frame_id=frame),
         (1e-6, 4e-4),
         Kept(messages),
@@ -36,7 +51,7 @@ def test_inertial_marks_the_orientation_as_unknown() -> None:
     """The board sends no orientation, so its covariance starts with -1."""
     messages: list[Any] = []
     Inertial(
-        Scaled(Whole(Received(0x101, bytes(8)), Received(0x102, bytes(8)))),
+        _Reading((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
         Header(frame_id="imu_link"),
         (1e-6, 4e-4),
         Kept(messages),
@@ -48,21 +63,16 @@ def test_inertial_marks_the_orientation_as_unknown() -> None:
     )
 
 
-def test_inertial_carries_the_scaled_angular_velocity() -> None:
+def test_inertial_carries_the_angular_velocity() -> None:
     """The angular velocity is the rate of the reading in rad/s."""
-    counts = (
-        secrets.SystemRandom().randint(-32768, 32767),
-        secrets.SystemRandom().randint(-32768, 32767),
-        secrets.SystemRandom().randint(-32768, 32767),
+    rates = (
+        secrets.SystemRandom().uniform(-25.0, 25.0),
+        secrets.SystemRandom().uniform(-25.0, 25.0),
+        secrets.SystemRandom().uniform(-25.0, 25.0),
     )
     messages: list[Any] = []
     Inertial(
-        Scaled(
-            Whole(
-                Received(0x101, struct.pack("<hhhBx", *counts, 3)),
-                Received(0x102, bytes(6) + bytes((3, 0))),
-            )
-        ),
+        _Reading(rates, (0.0, 0.0, 0.0)),
         Header(frame_id="imu_link"),
         (1e-6, 4e-4),
         Kept(messages),
@@ -74,28 +84,23 @@ def test_inertial_carries_the_scaled_angular_velocity() -> None:
                 messages[-1].angular_velocity.y,
                 messages[-1].angular_velocity.z,
             ),
-            tuple(count / 1000 for count in counts),
+            rates,
         ),
         close_to(0.0, 1e-9),
-        "message did not carry the scaled angular velocity",
+        "message did not carry the angular velocity",
     )
 
 
-def test_inertial_carries_the_scaled_linear_acceleration() -> None:
+def test_inertial_carries_the_linear_acceleration() -> None:
     """The linear acceleration is the acceleration of the reading in m/s²."""
-    counts = (
-        secrets.SystemRandom().randint(-32768, 32767),
-        secrets.SystemRandom().randint(-32768, 32767),
-        secrets.SystemRandom().randint(-32768, 32767),
+    rates = (
+        secrets.SystemRandom().uniform(-25.0, 25.0),
+        secrets.SystemRandom().uniform(-25.0, 25.0),
+        secrets.SystemRandom().uniform(-25.0, 25.0),
     )
     messages: list[Any] = []
     Inertial(
-        Scaled(
-            Whole(
-                Received(0x101, bytes(6) + bytes((5, 0))),
-                Received(0x102, struct.pack("<hhhBx", *counts, 5)),
-            )
-        ),
+        _Reading((0.0, 0.0, 0.0), rates),
         Header(frame_id="imu_link"),
         (1e-6, 4e-4),
         Kept(messages),
@@ -107,10 +112,10 @@ def test_inertial_carries_the_scaled_linear_acceleration() -> None:
                 messages[-1].linear_acceleration.y,
                 messages[-1].linear_acceleration.z,
             ),
-            tuple(count / 1000 for count in counts),
+            rates,
         ),
         close_to(0.0, 1e-9),
-        "message did not carry the scaled linear acceleration",
+        "message did not carry the linear acceleration",
     )
 
 
@@ -120,7 +125,7 @@ def test_inertial_puts_the_variances_on_the_diagonals() -> None:
     accelerometer = secrets.SystemRandom().uniform(1e-6, 1e-2)
     messages: list[Any] = []
     Inertial(
-        Scaled(Whole(Received(0x101, bytes(8)), Received(0x102, bytes(8)))),
+        _Reading((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
         Header(frame_id="imu_link"),
         (gyro, accelerometer),
         Kept(messages),

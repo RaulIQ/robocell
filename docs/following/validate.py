@@ -41,11 +41,9 @@ def main() -> int:
         ).strip(),
         "changes_sha256": hashlib.sha256(changes).hexdigest(),
         "limits": asdict(LIMITS),
-        "can_heartbeat_ms": 1000,
+        "control": "ros",
         "robot_spawn": [-2.1, -2.5, 0.0],
         "target_spawn": [-1.1, -2.5, 0.2, 0.0],
-        "can_interface": "socketcan",
-        "can_channel": "vcan0",
         "show": arguments.show,
     }
     (arguments.output / "scenarios.json").write_text(

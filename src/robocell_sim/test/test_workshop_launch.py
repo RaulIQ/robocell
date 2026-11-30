@@ -193,35 +193,6 @@ def test_workshop_launch_runs_the_odometry_on_simulated_time() -> None:
     )
 
 
-def test_workshop_launch_runs_the_imu_driver_on_simulated_time() -> None:
-    """The IMU driver starts with the simulator and stamps simulated time."""
-    assert_that(
-        [
-            {
-                param.get("name"): param.get("value")
-                for param in node.iter("param")
-            }
-            for node in ElementTree.parse(
-                Path(__file__).parents[1] / "launch/workshop.launch.xml"
-            ).iter("node")
-            if node.get("exec") == "imu.py"
-        ],
-        equal_to(
-            [
-                {
-                    "use_sim_time": "true",
-                    "interface": "$(var can_interface)",
-                    "channel": "$(var can_channel)",
-                    "gyro_variance": "$(var gyro_variance)",
-                    "accelerometer_variance": "$(var accelerometer_variance)",
-                }
-            ]
-        ),
-        "launch file did not run the IMU driver on simulated time "
-        "with the variances of its arguments",
-    )
-
-
 def test_workshop_launch_passes_the_noise_to_the_simulator() -> None:
     """The simulator gets the bias, both noises and the seed from arguments."""
     assert_that(
@@ -238,10 +209,8 @@ def test_workshop_launch_passes_the_noise_to_the_simulator() -> None:
         equal_to(
             [
                 {
-                    "interface": "$(var can_interface)",
-                    "channel": "$(var can_channel)",
-                    "left_node": "$(var left_node)",
-                    "right_node": "$(var right_node)",
+                    "gyro_variance": "$(var gyro_variance)",
+                    "accelerometer_variance": "$(var accelerometer_variance)",
                     "target_topic": "$(var target_topic)",
                     "target_frame": "$(var target_frame)",
                     "fake_target": "$(var fake_target)",
@@ -339,34 +308,6 @@ def test_workshop_launch_shares_the_named_lidar_endpoint() -> None:
             ]
         ),
         "launch did not share the named UART endpoint with the lidar driver",
-    )
-
-
-def test_workshop_opens_one_driver_without_lidar_input() -> None:
-    """The CAN driver receives wheel and transport settings only."""
-    assert_that(
-        [
-            {
-                param.get("name"): param.get("value")
-                for param in node.iter("param")
-            }
-            for node in ElementTree.parse(
-                Path(__file__).parents[1] / "launch/workshop.launch.xml"
-            ).iter("node")
-            if node.get("exec") == "motor_driver.py"
-        ],
-        equal_to(
-            [
-                {
-                    "use_sim_time": "true",
-                    "interface": "$(var can_interface)",
-                    "channel": "$(var can_channel)",
-                    "left_node": "$(var left_node)",
-                    "right_node": "$(var right_node)",
-                }
-            ]
-        ),
-        "workshop did not start one CANopen joint-feedback driver",
     )
 
 

@@ -22,14 +22,10 @@ from rclpy.serialization import serialize_message
 from rclpy.time import Time
 from robocell_sim.hardware.implementations.imu.gaussian import Gaussian
 from robocell_sim.hardware.implementations.imu.noisy import Noisy
-from robocell_sim.hardware.implementations.imu.packed import Packed
 from robocell_sim.hardware.implementations.imu.sensed import Sensed
 from robocell_sim.hardware.implementations.wheels.simulated import Simulated
 from robocell_sim.robot.implementations.drive.differential import Differential
-from robocell_sim.robot.implementations.imu.received import Received
-from robocell_sim.robot.implementations.imu.scaled import Scaled
-from robocell_sim.robot.implementations.imu.silent import Silent
-from robocell_sim.ros.implementations.imu.inertial import Inertial
+from robocell_sim.ros.implementations.imu.sampled import Sampled
 from robocell_sim.ros.implementations.pose.tracked import Tracked
 from robocell_sim.ros.implementations.wheels.jointed import Jointed
 from rosgraph_msgs.msg import Clock
@@ -229,7 +225,9 @@ try:
         "wheel_left_joint": Simulated(data, "wheel_left_encoder", 4096),
         "wheel_right_joint": Simulated(data, "wheel_right_encoder", 4096),
     }
-    pairing = Silent(0)
+    inertial = Sampled(
+        imu, data, (0.001**2, 0.02**2), publishers["/imu"]
+    )
     start = time.monotonic()
     count = 0
     contacts = set()
@@ -257,16 +255,7 @@ try:
             writer.write(
                 "/clock", serialize_message(clock), round(data.time * 1e9)
             )
-            for identifier, payload in Packed(
-                imu.rate(), imu.acceleration(), count // 5 % 256
-            ).frames():
-                pairing = pairing.read(Received(identifier, payload))
-            Inertial(
-                Scaled(pairing),
-                Header(stamp=stamp, frame_id="imu_link"),
-                (0.001**2, 0.02**2),
-                publishers["/imu"],
-            ).publish()
+            inertial.publish()
         if count % 10 == 0:
             Jointed(data, wheels, publishers["/joint_states"]).publish()
             Tracked(

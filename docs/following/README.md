@@ -2,7 +2,7 @@
 
 The suite validates the production RGB-D, ArUco, approach-goal and
 Nav2/MPPI chain in MuJoCo without SLAM. It starts following only after the
-motor is enabled, Nav2 is ready and one second of navigation scans has
+wheel feedback is available, Nav2 is ready and one second of navigation scans has
 arrived. Scenario time starts after prop command discovery, and every run
 has simulation and wall-clock bounds. Ground truth is used only for
 metrics, never for robot control.
@@ -66,25 +66,20 @@ docker compose build dev
 docker run --rm \
   -v "$PWD:/ws" \
   --user ubuntu \
-  --cap-add NET_ADMIN \
-  --security-opt seccomp=unconfined \
   --device /dev/dri:/dev/dri \
   --group-add "$(getent group render | cut -d: -f3)" \
   -e MUJOCO_GL=egl \
   robocell-dev \
-  unshare -Urn bash -c '
-    ip link set up lo &&
-    ip link add dev vcan0 type vcan &&
-    ip link set up vcan0 &&
+  bash -c '
     source /opt/ros/jazzy/setup.bash &&
+    python -m colcon build --symlink-install --packages-up-to robocell_sim &&
     source install/setup.bash &&
     export PYTHONPATH=/ws:/ws/src/robocell_sim:$PYTHONPATH &&
-    python -m docs.following.validate --seed 174 --output log/follow-174
+    python -m docs.following.validate --seed 174 --output log/follow-174-ros
   '
 ```
 
-The user and network namespaces are removed with the container. They do
-not create `vcan0` on the host or require `sudo`. Select one scenario and a
+Select one scenario and a
 fresh output directory with:
 
 ```bash
@@ -112,8 +107,3 @@ occlusion can hide both the target and a hazard. Simulated depth is
 geometric, without stereo matching errors, distortion or rolling shutter.
 The raised target and moving mocap obstacle are scenario fixtures, not a
 person-following demonstration.
-
-The validation CAN profile allows a 1000 ms heartbeat timeout instead of
-the normal 300 ms to bound scheduling stalls during full RGB-D and MPPI
-processing. This remains an active watchdog, but these runs do not measure
-hardware CAN latency or certify the normal timing profile.

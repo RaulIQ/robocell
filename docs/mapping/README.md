@@ -73,7 +73,7 @@ cell against the saved image and checks the saved origin and resolution.
 
 ## Reproduce the mapping route
 
-Use an unused SocketCAN channel and a fresh output directory:
+Use a fresh output directory:
 
 ```console
 source /opt/ros/jazzy/setup.bash
@@ -89,10 +89,9 @@ Depth mapping relies on filtered odometry without scan matching or loop
 closure, so its validation requires pose and occupancy accuracy instead of
 loop evidence.
 
-`--channel` selects the CAN channel. The script refuses an existing output
-directory or traffic on that channel. It starts the headless mapping stack
-with RViz and keyboard control disabled, seed 422 and drive IDs 17 and 29.
-It waits for the motor driver, gyro calibration, scans, odometry and a map.
+The script starts the headless mapping stack with RViz and keyboard control
+disabled and seed 422. It waits for wheel feedback, gyro calibration, scans,
+odometry and a map.
 All startup, service, motion, pause/resume and shutdown waits are bounded.
 
 [route.json](route.json) describes the fixed route in `odom`. A proportional

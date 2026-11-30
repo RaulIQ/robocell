@@ -17,12 +17,11 @@ from geometry_msgs.msg import PoseStamped, Twist  # type: ignore[import-untyped]
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from nav_msgs.msg import Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
 from rclpy.action.client import ActionClient, ClientGoalHandle
-from rclpy.qos import qos_profile_action_status_default
 from rclpy.utilities import try_shutdown
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.ros.implementations.command.navigated import Navigated
 from robocell_sim.ros.implementations.command.requested import Requested
-from sensor_msgs.msg import LaserScan  # type: ignore[import-untyped]  # ROS generates message modules without types
+from sensor_msgs.msg import JointState, LaserScan  # type: ignore[import-untyped]  # ROS generates message modules without types
 from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
 
 from docs.following.metrics import Pose, Sample, State, gates, measure
@@ -215,10 +214,6 @@ def launch(scenario: Scenario, seed: int, show: bool) -> list[str]:
         "target_height:=0.2",
         f"obstacle_spawn:=[{obstacle.x}, {obstacle.y}, {obstacle.yaw}]",
         "robot_yaw:=0.0",
-        "can_interface:=socketcan",
-        "can_start_delay:=3.0",
-        "can_heartbeat:=1000",
-        "can_channel:=vcan0",
         f"seed:={seed}",
         f"duration:={scenario.duration + 60}",
     ]
@@ -266,19 +261,13 @@ def execute(
         ),
     ]
     navigation = ActionClient(node, NavigateToPose, "/navigate_to_pose")  # type: ignore[no-untyped-call]
-    motor = ["starting"]
-
-    def motor_status(message: String) -> None:
-        if motor[0] != message.data:
-            print(f"Motor: {message.data}", flush=True)
-        motor[0] = message.data
-
+    wheels = [False]
     subscriptions.append(
         node.create_subscription(
-            String,
-            "/motor_driver/state",
-            motor_status,
-            qos_profile_action_status_default,
+            JointState,
+            "/joint_states",
+            lambda _: wheels.__setitem__(0, True),
+            10,
         )
     )
     target: list[tuple[PoseStamped, float]] = []
@@ -336,7 +325,7 @@ def execute(
                 if (
                     beginning is None
                     and evidence.moment() > 0
-                    and motor[0] == "enabled"
+                    and wheels[0]
                     and navigation.server_is_ready()  # type: ignore[no-untyped-call]
                     and scan[0] >= 0
                     and evidence.moment() - scan[0] >= 1.0

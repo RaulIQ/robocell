@@ -85,7 +85,7 @@ def test_follow_forwards_the_cube_option_to_the_workshop() -> None:
 
 
 def test_follow_forwards_reproducible_scenario_options() -> None:
-    """The follow launch forwards noise, transport, obstacle and time bounds."""
+    """The follow launch forwards noise, target and obstacle poses and time bounds."""
     launch = ElementTree.parse(
         Path(__file__).parents[1] / "launch/follow.launch.xml"
     )
@@ -96,8 +96,8 @@ def test_follow_forwards_reproducible_scenario_options() -> None:
             if arg.get("name")
             in {
                 "fake_obstacle",
-                "can_interface",
-                "can_start_delay",
+                "target_height",
+                "obstacle_spawn",
                 "seed",
                 "duration",
                 "target_spawn",
@@ -107,8 +107,8 @@ def test_follow_forwards_reproducible_scenario_options() -> None:
         equal_to(
             {
                 "fake_obstacle": "$(var fake_obstacle)",
-                "can_interface": "$(var can_interface)",
-                "can_start_delay": "$(var can_start_delay)",
+                "target_height": "$(var target_height)",
+                "obstacle_spawn": "$(var obstacle_spawn)",
                 "seed": "$(var seed)",
                 "duration": "$(var duration)",
                 "target_spawn": "$(var target_spawn)",
@@ -116,6 +116,21 @@ def test_follow_forwards_reproducible_scenario_options() -> None:
             }
         ),
         "the follow launch did not forward reproducible scenario options",
+    )
+
+
+def test_follow_uses_direct_control_without_bus_arguments() -> None:
+    """The scenario runner can use the default simulator control."""
+    assert_that(
+        {
+            arg.get("name")
+            for arg in ElementTree.parse(
+                Path(__file__).parents[1] / "launch/follow.launch.xml"
+            ).iter("arg")
+            if arg.get("name", "").startswith("can_")
+        },
+        equal_to(set()),
+        "follow still exposes removed bus arguments",
     )
 
 

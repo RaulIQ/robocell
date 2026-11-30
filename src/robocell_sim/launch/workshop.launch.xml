@@ -7,7 +7,6 @@
   <arg name="target_spawn" default="[-0.5, -2.5, 1.5707963267948966]" description="Initial target x, y and yaw in the world frame"/>
   <arg name="target_height" default="0.05" description="Initial target center height in the world frame"/>
   <arg name="obstacle_spawn" default="[-0.8, -0.8, 3.141592653589793]" description="Initial obstacle x, y and yaw in the world frame"/>
-  <!-- Simulator with its ROS 2 bridge, the CANopen motor, IMU and lidar drivers, the wheel odometry, the EKF, odom fixed where the robot starts, the URDF on simulated time, and RViz -->
   <arg name="fixed_odom" default="true" description="Attach odom to world when no map-based estimator owns it"/>
   <arg name="rviz_config" default="$(find-pkg-share robocell_sim)/rviz/workshop.rviz" description="RViz configuration"/>
   <arg name="rviz" default="true" description="Show the RViz view"/>
@@ -18,12 +17,6 @@
   <arg name="turn" default="1.8" description="Initial control panel angular speed in rad/s"/>
   <arg name="duration" default="0" description="Wall duration in seconds, zero runs until interrupted"/>
   <arg name="robot_yaw" default="1.5707963267948966" description="Initial robot heading in the world frame"/>
-  <arg name="can_interface" default="socketcan" description="Shared python-can backend"/>
-  <arg name="can_start_delay" default="0" description="Delay before starting CAN drivers in wall seconds"/>
-  <arg name="can_heartbeat" default="300" description="CAN heartbeat timeout in milliseconds"/>
-  <arg name="can_channel" default="vcan0" description="Shared CAN channel"/>
-  <arg name="left_node" default="1" description="CANopen left wheel node ID"/>
-  <arg name="right_node" default="2" description="CANopen right wheel node ID"/>
   <arg name="route" default="false" description="Show the robot route window"/>
   <arg name="camera" default="false" description="Show the robot camera in a separate window"/>
   <arg name="radar" default="false" description="Show the lidar scan window"/>
@@ -35,14 +28,11 @@
   <arg name="gyro_noise" default="0.001" description="Standard deviation in rad/s of the gyro noise on each measurement"/>
   <arg name="accelerometer_noise" default="0.02" description="Standard deviation in m/s² of the accelerometer noise on each measurement"/>
   <arg name="seed" default="-1" description="Seed of the noise generator of the IMU board, a fresh random one when negative"/>
-  <arg name="gyro_variance" default="$(eval '$(var gyro_noise) ** 2')" description="Gyro variance the IMU driver reports, the square of the gyro noise unless set"/>
-  <arg name="accelerometer_variance" default="$(eval '$(var accelerometer_noise) ** 2')" description="Accelerometer variance the IMU driver reports, the square of the accelerometer noise unless set"/>
+  <arg name="gyro_variance" default="$(eval '$(var gyro_noise) ** 2')" description="Gyro variance the simulator reports, the square of the gyro noise unless set"/>
+  <arg name="accelerometer_variance" default="$(eval '$(var accelerometer_noise) ** 2')" description="Accelerometer variance the simulator reports, the square of the accelerometer noise unless set"/>
   <node pkg="robocell_sim" exec="main.py" args="--headless=$(var headless) --duration=$(var duration) --route=$(var route) --camera=$(var camera) --radar=$(var radar) --survey=$(var survey) --lidar-range-max=$(var lidar_range_max) --scan-source=$(var scan_source) --robot-yaw=$(var robot_yaw)" output="screen">
-    <env name="ROBOCELL_CAN_HEARTBEAT" value="$(var can_heartbeat)"/>
-    <param name="interface" value="$(var can_interface)"/>
-    <param name="channel" value="$(var can_channel)"/>
-    <param name="left_node" value="$(var left_node)"/>
-    <param name="right_node" value="$(var right_node)"/>
+    <param name="gyro_variance" value="$(var gyro_variance)"/>
+    <param name="accelerometer_variance" value="$(var accelerometer_variance)"/>
     <param name="target_topic" value="$(var target_topic)"/>
     <param name="target_frame" value="$(var target_frame)"/>
     <param name="fake_target" value="$(var fake_target)"/>
@@ -62,23 +52,6 @@
     <param name="speed" value="$(var speed)"/>
     <param name="turn" value="$(var turn)"/>
   </node>
-  <timer period="$(var can_start_delay)">
-    <node pkg="robocell_sim" exec="motor_driver.py" output="screen">
-      <env name="ROBOCELL_CAN_HEARTBEAT" value="$(var can_heartbeat)"/>
-      <param name="use_sim_time" value="true"/>
-      <param name="interface" value="$(var can_interface)"/>
-      <param name="channel" value="$(var can_channel)"/>
-      <param name="left_node" value="$(var left_node)"/>
-      <param name="right_node" value="$(var right_node)"/>
-    </node>
-    <node pkg="robocell_sim" exec="imu.py" output="screen">
-      <param name="interface" value="$(var can_interface)"/>
-      <param name="channel" value="$(var can_channel)"/>
-      <param name="use_sim_time" value="true"/>
-      <param name="gyro_variance" value="$(var gyro_variance)"/>
-      <param name="accelerometer_variance" value="$(var accelerometer_variance)"/>
-    </node>
-  </timer>
   <node if="$(eval &quot;'$(var scan_source)' == 'lidar'&quot;)" pkg="robocell_sim" exec="lidar.py" output="screen">
     <param name="use_sim_time" value="true"/>
     <param name="port" value="$(var lidar_port)"/>

@@ -66,11 +66,10 @@ processes in ROS domain 91. The experiment publishes `/clock` at 100 Hz,
 wheel joints and truth at 50 Hz, and IMU measurements at 100 Hz. Physics
 is paced against monotonic wall time so the filter can run at 50 Hz.
 
-The IMU uses `Sensed`, `Noisy`, `Gaussian`, `Packed`, `Received`, `Scaled`
-and `Inertial`, with the same bias/noise profile as the workshop launch.
-CAN encoding and decoding run in process; this experiment does not measure
-SocketCAN transport or driver polling latency. It also omits the GUI,
-camera and lidar workloads. Commands go directly to the simulated wheel
+The recorder now publishes `Sensed` and `Noisy` IMU observations with
+`Sampled`, using the workshop bias and noise profile. The archived results
+predate direct IMU publication. The experiment omits the GUI, camera and
+lidar workloads. Commands go directly to the simulated wheel
 actuators to make the route reproducible. Every physics step checks for
 contact with world geometry other than the floor; all four accepted runs
 recorded no obstacle contacts.
@@ -181,8 +180,7 @@ python -m docs.accuracy.summarize "$recordings" "$recordings/report"
 ```
 
 The four runs take about 2 minutes 15 seconds plus discovery and startup.
-Use an unused domain with `--domain` if 91 is already occupied. They do not
-use `vcan0` or send commands to the workshop GUI. Existing output paths
+Use an unused domain with `--domain` if 91 is already occupied. The recorder runs headless. Existing output paths
 are refused; choose a fresh directory for another experiment. Subprocess
 startup, shutdown and ROS discovery have bounded waits.
 

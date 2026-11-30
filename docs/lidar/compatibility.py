@@ -14,7 +14,6 @@ import subprocess
 import time
 from pathlib import Path
 
-import can
 import mujoco
 import numpy as np
 import rclpy
@@ -25,7 +24,7 @@ from rclpy.qos import qos_profile_action_status_default, qos_profile_sensor_data
 from rclpy.serialization import serialize_message
 from rclpy.time import Time
 from rosgraph_msgs.msg import Clock
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import JointState, LaserScan
 from std_msgs.msg import String
 from std_srvs.srv import SetBool
 from tf2_msgs.msg import TFMessage
@@ -33,7 +32,6 @@ from tf2_msgs.msg import TFMessage
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
 parser.add_argument("--domain", type=int, default=85)
-parser.add_argument("--channel", default="vcan0")
 parser.add_argument(
     "--stationary",
     action="store_true",
@@ -42,9 +40,6 @@ parser.add_argument(
 args = parser.parse_args()
 args.output = args.output.resolve()
 args.output.mkdir(parents=True, exist_ok=False)
-with can.Bus(interface="socketcan", channel=args.channel) as bus:
-    if bus.recv(0.3) is not None:
-        raise RuntimeError("The selected CAN channel already carries traffic")
 rclpy.init(domain_id=args.domain)
 node = rclpy.create_node("scan_compatibility_verification")
 writer = rosbag2_py.SequentialWriter()
@@ -67,7 +62,7 @@ types = {
         "geometry_msgs/msg/PoseWithCovarianceStamped",
         PoseWithCovarianceStamped,
     ),
-    "/motor_driver/state": ("std_msgs/msg/String", String),
+    "/joint_states": ("sensor_msgs/msg/JointState", JointState),
     "/gyro/state": ("std_msgs/msg/String", String),
     "/cmd_vel": ("geometry_msgs/msg/Twist", Twist),
 }
@@ -114,7 +109,7 @@ for topic, (_, cls) in types.items():
         topic,
         lambda message, name=topic: receive(name, message),
         qos_profile_action_status_default
-        if topic in {"/tf_static", "/map", "/motor_driver/state", "/gyro/state"}
+        if topic in {"/tf_static", "/map", "/gyro/state"}
         else qos_profile_sensor_data,
     )
 client = node.create_client(SetBool, "/sim/pause")
@@ -269,9 +264,6 @@ with (args.output / "launch.log").open("w") as stream:
             "teleop:=false",
             "rviz:=false",
             "seed:=422",
-            f"can_channel:={args.channel}",
-            "left_node:=17",
-            "right_node:=29",
             f"lidar_port:={args.output / 'lidar'}",
         ],
         env={
@@ -289,8 +281,7 @@ with (args.output / "launch.log").open("w") as stream:
                 len(adapted) >= 10
                 and "/map" in latest
                 and latest.get("/gyro/state", String()).data == "ready"
-                and latest.get("/motor_driver/state", String()).data
-                == "enabled"
+                and "/joint_states" in latest
             ),
             45,
         )

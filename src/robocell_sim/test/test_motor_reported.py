@@ -1,4 +1,4 @@
-"""CAN acquisition data published as ROS joint feedback."""
+"""Measured wheel data published as ROS joint feedback."""
 
 from typing import Any
 
@@ -11,7 +11,7 @@ from test.kept import Kept
 def test_motor_reported_preserves_acquisition_and_measured_wheel_values() -> (
     None
 ):
-    """The ROS message carries the CAN acquisition time and wheel order."""
+    """The ROS message carries the acquisition time and wheel order."""
     messages: list[Any] = []
     Reported(
         (12345678901, (-0.713, 2.371), (-1.937, 0.719)),
@@ -35,5 +35,5 @@ def test_motor_reported_preserves_acquisition_and_measured_wheel_values() -> (
                 (-1.937, 0.719),
             )
         ),
-        "joint message did not preserve CAN acquisition and wheel values",
+        "joint message did not preserve acquisition and wheel values",
     )
