@@ -4,9 +4,9 @@ Seed: 174
 
 | Scenario | Contacts | Distance, m | Reaction, s | Stop, s | Recovery, s | Result |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| moving_stop | 0.000 | 1.159 | — | — | — | PASS |
+| moving_stop | 0.000 | 1.161 | — | — | — | PASS |
 | crossing_obstacle | 0.000 | — | 0.000 | — | — | PASS |
-| loss_recovery | 0.000 | — | — | 0.130 | 0.702 | PASS |
+| loss_recovery | 0.000 | — | — | 0.098 | 0.450 | PASS |
 | unreachable | 0.000 | — | — | — | — | PASS |
 
 Completed: 4/4 scenarios passed

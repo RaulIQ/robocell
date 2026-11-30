@@ -1,8 +1,8 @@
 {
   "profile": {
     "seed": 174,
-    "revision": "93a568de1b5afc31681e8775c35e1c39444447c8",
-    "changes_sha256": "8cfec828b8519069ebed5e08c1d6e3922c7462c09a17fbe6956f678ed3c0f81f",
+    "revision": "0b6947a71ec179120aab91ddf1cd695d4e6ad8d8",
+    "changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "limits": {
       "distance": [
         0.7,
@@ -12,7 +12,7 @@
       "stopping": 1.5,
       "recovery": 3.0
     },
-    "can_heartbeat_ms": 1000,
+    "control": "ros",
     "robot_spawn": [
       -2.1,
       -2.5,
@@ -24,8 +24,6 @@
       0.2,
       0.0
     ],
-    "can_interface": "socketcan",
-    "can_channel": "vcan0",
     "show": false
   },
   "scenarios": {
@@ -34,7 +32,7 @@
       "duration_s": 24.0,
       "metrics": {
         "contacts": 0.0,
-        "distance_m": 1.159105571725373
+        "distance_m": 1.161241163892429
       },
       "failures": []
     },
@@ -49,17 +47,17 @@
     },
     "loss_recovery": {
       "passed": true,
-      "duration_s": 30.0,
+      "duration_s": 30.02,
       "metrics": {
         "contacts": 0.0,
-        "stop_s": 0.129999999999999,
-        "recovery_s": 0.7019999999999982
+        "stop_s": 0.09800000000000075,
+        "recovery_s": 0.4499999999999993
       },
       "failures": []
     },
     "unreachable": {
       "passed": true,
-      "duration_s": 32.0,
+      "duration_s": 32.02,
       "metrics": {
         "contacts": 0.0,
         "stopped": 1.0

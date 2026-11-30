@@ -36,25 +36,24 @@ end; target loss is not required there.
 
 ## Results
 
-Seed 174, one deterministic run per scenario:
+Seed 174, one run per scenario with direct ROS control:
 
 | Scenario | Contacts | Distance, m | Reaction, s | Stop, s | Recovery, s | Result |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| moving_stop | 0 | 1.159 | — | — | — | PASS |
+| moving_stop | 0 | 1.161 | — | — | — | PASS |
 | crossing_obstacle | 0 | — | 0.000 | — | — | PASS |
-| loss_recovery | 0 | — | — | 0.130 | 0.702 | PASS |
+| loss_recovery | 0 | — | — | 0.098 | 0.450 | PASS |
 | unreachable | 0 | — | — | — | — | PASS |
 
 All four scenarios passed. The zero reaction means braking had already
-started when the obstacle entered the measured corridor. The stopped robot
-in `loss_recovery` also accounts for the short stopping interval.
+started when the obstacle entered the measured corridor.
 
 See the [machine-readable summary](results/summary.json),
 [generated report](results/report.md),
 [trajectories](results/trajectories.png),
 [distance plot](results/moving_stop.png) and
 [loss/recovery plot](results/loss_recovery.png). Raw commands, launch logs,
-CSV samples and event timestamps remain in `log/follow-174` and are not
+CSV samples and event timestamps remain in `log/follow-174-ros` and are not
 versioned.
 
 ## Reproduce
