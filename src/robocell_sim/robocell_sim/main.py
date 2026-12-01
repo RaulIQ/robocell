@@ -32,6 +32,7 @@ from tf2_ros import Buffer, TransformListener  # type: ignore[import-untyped]  #
 from visualization_msgs.msg import Marker  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 
 from robocell_sim.display.implementations.camera.screen import Screen
+from robocell_sim.display.implementations.camera.frustum import Frustum
 from robocell_sim.display.implementations.control.toggled import Toggled
 from robocell_sim.display.implementations.lidar.beams import Beams
 from robocell_sim.display.implementations.lidar.dots import Dots
@@ -152,9 +153,11 @@ data.qpos[3:7] = (
 mujoco.mj_forward(model, data)
 pause = threading.Event()
 beams = threading.Event()
+field = threading.Event()
+field.set()
 
 
-key = Toggled({ord(" "): pause, ord("9"): beams})
+key = Toggled({ord(" "): pause, ord("9"): beams, ord("8"): field})
 
 drive = Limited(Differential(0.033, 0.288), 7.88)
 encoders = (0, 0)
@@ -375,15 +378,18 @@ with (
         if options.headless == "false"
         else None
     )
-    if viewer is not None and options.scan_source == "lidar":
-        viewer.set_texts(
-            (
-                None,
-                mujoco.mjtGridPos.mjGRID_BOTTOMLEFT.value,
-                "9",
-                "Lidar lines",
-            )
-        )
+    frustum = Frustum(data, "camera_rgb", 3.0)
+    echoes = 0
+    overlay = 0.0
+    visible = False
+    if viewer is not None:
+        show_lidar = options.scan_source == "lidar"
+        viewer.set_texts((
+            None,
+            mujoco.mjtGridPos.mjGRID_BOTTOMLEFT.value,
+            "8\n9" if show_lidar else "8",
+            "RGB camera view\nLidar lines" if show_lidar else "RGB camera view",
+        ))
     shafts = (
         Actuated(data, "wheel_left", names[0], pause),
         Actuated(data, "wheel_right", names[1], pause),
@@ -567,6 +573,8 @@ with (
                         Dots(Scanned(data, "base_scan", ranges)).paint(
                             viewer.user_scn
                         )
+                        echoes = viewer.user_scn.ngeom
+                        overlay = 0.0
 
                 scan += 0.2
             if camera is not None and data.time >= shot:
@@ -581,6 +589,13 @@ with (
                 moment += 0.5
         frame = now
         if viewer is not None:
+            if field.is_set() != visible or (visible and now >= overlay):
+                visible = field.is_set()
+                with viewer.lock():
+                    viewer.user_scn.ngeom = echoes
+                    if visible:
+                        frustum.paint(viewer.user_scn)
+                overlay = now + 1 / 30
             viewer.sync()
         time.sleep(max(0.0, model.opt.timestep - (time.monotonic() - now)))
 
