@@ -22,8 +22,7 @@ and it reuses the STL meshes of that package under the Apache 2.0 license in
 5. Added an estimated `armature` of 0.005 to the wheel joints for the gearbox inertia
    and switched to the `implicitfast` integrator, since without both the light wheels
    and their velocity servos made the simulation unstable.
-6. Added the `camera_rgb` camera at the URDF `camera_rgb_frame`,
-   mounted on a tripod at 0.27 m above `base_link` and tilted 5° down.
+6. Added the `camera_rgb` camera at the URDF `camera_rgb_frame`, looking forward.
 7. Added `jointpos` sensors `wheel_left_encoder` and `wheel_right_encoder` on the wheel joints,
    in radians, to stand in for the encoders of the Dynamixel XM430 wheel servos.
 8. Added the `imu_gyro` and `imu_accelerometer` sensors on the `imu` site at the URDF

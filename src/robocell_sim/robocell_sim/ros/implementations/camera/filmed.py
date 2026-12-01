@@ -13,7 +13,7 @@ from robocell_sim.hardware.interfaces.camera import Camera
 from robocell_sim.hardware.interfaces.report import Report
 from robocell_sim.ros.interfaces.topic import Topic
 
-_MIN_DEPTH = 0.240
+_MIN_DEPTH = 0.450
 _MAX_DEPTH = 65.535
 
 

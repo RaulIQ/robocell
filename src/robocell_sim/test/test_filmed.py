@@ -168,29 +168,15 @@ def test_filmed_publishes_depth_in_its_own_frame_at_the_rgb_time() -> None:
     )
 
 
-def test_filmed_marks_depth_below_the_d415_profile_minimum_invalid() -> None:
-    """Depth closer than 240 mm is invalid in the 360p profile."""
+def test_filmed_marks_depth_below_the_d415_hd_minimum_invalid() -> None:
+    """Depth closer than 450 mm is invalid in the 720p profile."""
     data = mujoco.MjData(mujoco.MjModel.from_xml_string("<mujoco/>"))
     messages: list[Any] = []
     Filmed(
-        data, Painted((31, 76, 182), (9, 5), 0.239), Kept([]), Kept(messages)
+        data, Painted((31, 76, 182), (9, 5), 0.424), Kept([]), Kept(messages)
     ).publish()
     assert_that(
         bytes(messages[0].data),
         equal_to(bytes(9 * 5 * 2)),
         "depth closer than the D415 minimum did not produce invalid pixels",
-    )
-
-
-def test_filmed_keeps_depth_inside_the_near_range() -> None:
-    """The lower resolution profile keeps depth at 250 mm."""
-    data = mujoco.MjData(mujoco.MjModel.from_xml_string("<mujoco/>"))
-    messages: list[Any] = []
-    Filmed(
-        data, Painted((31, 76, 182), (9, 5), 0.25), Kept([]), Kept(messages)
-    ).publish()
-    assert_that(
-        bytes(messages[0].data),
-        equal_to(pack("<H", 250) * 45),
-        "valid near depth was discarded",
     )

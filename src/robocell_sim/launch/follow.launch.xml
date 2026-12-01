@@ -72,9 +72,9 @@
   <node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="depthimage_to_laserscan" exec="depthimage_to_laserscan_node" output="screen">
     <param name="use_sim_time" value="true"/>
     <param name="output_frame" value="camera_depth_frame"/>
-    <param name="range_min" value="0.24"/>
+    <param name="range_min" value="0.45"/>
     <param name="range_max" value="4.25"/>
-    <param name="scan_height" value="17"/>
+    <param name="scan_height" value="33"/>
     <param name="scan_time" value="0.034"/>
     <remap from="depth" to="/camera/depth/image_raw"/>
     <remap from="depth_camera_info" to="/camera/depth/camera_info"/>
