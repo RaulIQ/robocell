@@ -67,14 +67,14 @@ def test_frontier_goal_stays_on_the_reachable_side_of_unknown_space() -> None:
     )
 
 
-def test_frontier_goal_restores_the_ordinary_approach_when_target_is_known() -> None:
-    """A known cube returns to the normal stand-off approach."""
-    maps = deque([grid((0, 0, 0, 19), 4)])
+def test_frontier_goal_keeps_a_reachable_approach_to_an_unknown_cube() -> None:
+    """A reachable stand-off point allows following an unmapped cube."""
+    maps = deque([grid((0, 0, 0, -1), 4)])
     goal = Frontiers(maps, Frame(TransformStamped()), Goal(Approached(1.0)))
     assert_that(
-        goal(observation(3.0), (0.0, 0.0)).pose.position.x,
-        equal_to(2.0),
-        "the known target did not restore the ordinary approach",
+        goal(observation(3.2), (0.0, 0.0)).pose.position.x,
+        equal_to(2.2),
+        "the unknown cube prevented the reachable approach",
     )
 
 
@@ -84,3 +84,28 @@ def test_frontier_goal_rejects_a_disconnected_target() -> None:
     goal = Frontiers(maps, Frame(TransformStamped()), Goal(Approached(1.0)))
     with pytest.raises(UnreachableError):
         goal(observation(3.0), (0.0, 0.0))
+
+
+def test_frontier_goal_checks_approach_even_when_cube_is_known() -> None:
+    """A mapped cube can still have an unmapped stand-off point."""
+    maps = deque([grid((0, 0, -1, 0), 4)])
+    goal = Frontiers(maps, Frame(TransformStamped()), Goal(Approached(1.0)))
+    assert_that(
+        goal(observation(3.0), (0.0, 0.0)).pose.position.x,
+        equal_to(1.0),
+        "the unknown approach bypassed the frontier",
+    )
+
+
+def test_frontier_goal_switches_when_the_map_connects_the_approach() -> None:
+    """A map update restores following without a new cube observation."""
+    maps = deque([grid((0, 0, -1, -1), 4)])
+    goal = Frontiers(maps, Frame(TransformStamped()), Goal(Approached(1.0)))
+    target = observation(3.2)
+    boundary = goal(target, (0.0, 0.0)).pose.position.x
+    maps.append(grid((0, 0, 0, -1), 4))
+    assert_that(
+        (boundary, goal(target, (0.0, 0.0)).pose.position.x),
+        equal_to((1.0, 2.2)),
+        "newly mapped free space did not restore the ordinary approach",
+    )

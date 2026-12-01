@@ -274,7 +274,7 @@ def test_mapping_launch_projects_filtered_rgbd_depth_to_the_rtabmap_grid() -> No
             {
                 "Grid/3D": "'false'",
                 "Grid/Sensor": "'2'",
-                "Grid/RangeMax": "'3.0'",
+                "Grid/RangeMax": "$(var grid_range)",
                 "Grid/NormalsSegmentation": "'false'",
                 "Grid/MaxGroundHeight": "'0.02'",
                 "Grid/MaxObstacleHeight": "'0.4'",

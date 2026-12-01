@@ -79,12 +79,17 @@ def scenarios() -> tuple[Scenario, ...]:
     )
 
 
+def target_origin(scenario: Scenario) -> tuple[float, float, float]:
+    """Start map expansion beyond the initial range of the occupancy grid."""
+    return (1.5 if scenario.name == "map_expansion" else -1.1, -2.5, 0.0)
+
+
 def expansion() -> Scenario:
     """Move the target through space discovered during continued following."""
     return Scenario(
         "map_expansion",
         40.0,
-        (Phase(0.0, 18.0, (0.18, 0.0), (0.0, 0.0)),),
+        (Phase(1.0, 13.0, (-0.12, 0.0), (0.0, 0.0)),),
         (30.0, 38.0),
     )
 

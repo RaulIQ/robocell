@@ -38,3 +38,21 @@ def test_boundary_keeps_a_known_approach() -> None:
         equal_to(((3, 0),)),
         "the ordinary approach was not restored",
     )
+
+
+def test_boundary_cannot_offer_a_known_goal_across_a_wall() -> None:
+    """A free cell does not suffice when no known free route connects it."""
+    assert_that(
+        Boundary((0, 99, 0), 3).choose((0, 0), (2, 0)),
+        equal_to(()),
+        "the disconnected approach was offered",
+    )
+
+
+def test_boundary_cannot_offer_an_unknown_robot_cell() -> None:
+    """An unknown start seeds the search without becoming a frontier."""
+    assert_that(
+        Boundary((-1, -1), 2).choose((0, 0), (1, 0)),
+        equal_to(()),
+        "the unknown robot cell was offered as a free frontier",
+    )

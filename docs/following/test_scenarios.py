@@ -9,6 +9,7 @@ from docs.following.scenarios import (
     home_return,
     manual,
     scenarios,
+    target_origin,
 )
 
 
@@ -29,10 +30,10 @@ def test_scenarios_cover_only_the_four_acceptance_behaviors() -> None:
 
 
 def test_expansion_moves_the_target_beyond_the_initial_map() -> None:
-    """The expansion fixture moves the target at the robot's maximum speed."""
+    """The cube starts beyond the initial map and moves toward the robot."""
     assert_that(
-        (expansion().duration, command(expansion(), 0.0)),
-        equal_to((40.0, ((0.18, 0.0), (0.0, 0.0)))),
+        (target_origin(expansion()), command(expansion(), 1.0)),
+        equal_to(((1.5, -2.5, 0.0), ((-0.12, 0.0), (0.0, 0.0)))),
         "the expansion fixture did not force continued map growth",
     )
 

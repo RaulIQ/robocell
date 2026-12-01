@@ -2,6 +2,7 @@
   <arg name="following_distance" default="1.0" description="Distance in meters between the approach point and target"/>
   <arg name="recover" default="false" description="Enable experimental recovery while mapping with depth"/>
   <arg name="localize" default="false" description="Localize against an existing RTAB-Map database"/>
+  <arg name="grid_range" default="3.0" description="Maximum occupancy-grid depth range in meters"/>
   <arg name="rtabmap_database" default="$(env HOME)/.ros/robocell-rtabmap.db" description="RTAB-Map session database"/>
   <arg name="scan_source" default="depth" description="Source of Nav2 obstacle scans: lidar or depth"/>
   <arg name="slam" default="false" description="Build an occupancy map while following"/>
@@ -60,6 +61,7 @@
       <arg name="recover" value="$(var recover)"/>
       <arg name="localize" value="$(var localize)"/>
       <arg name="rtabmap_database" value="$(var rtabmap_database)"/>
+      <arg name="grid_range" value="$(var grid_range)"/>
       <arg name="register_depth" value="$(eval &quot;'$(var fake_target)' != 'true'&quot;)"/>
       <arg name="scan_topic" value="/scan/navigation"/>
     </include>

@@ -48,29 +48,29 @@ def inside(cells: Sequence[int], width: int, cell: Cell) -> bool:
     return 0 <= cell[0] < width and 0 <= cell[1] < len(cells) // width
 
 
-def known(cells: Sequence[int], width: int, cell: Cell) -> bool:
-    """Check whether a target is on a known traversable cell."""
-    return inside(cells, width, cell) and walkable(cells, cell[1] * width + cell[0])
-
-
-def connected(cells: Sequence[int], width: int, robot: Cell) -> list[int]:
-    """Collect frontier cells reachable from the robot position."""
+def connected(
+    cells: Sequence[int], width: int, robot: Cell, target: Cell
+) -> tuple[Cell, ...]:
+    """Find a reachable approach or the nearest free cell bordering unknown space."""
     queue = deque([robot[1] * width + robot[0]])
     visited = set(queue)
     frontiers = []
     while queue:
         current = queue.popleft()
         neighbors = adjacent(current, width, len(cells))
-        if any(cells[neighbor] < 0 for neighbor in neighbors):
-            frontiers.append(current)
-        fresh = {
-            neighbor
-            for neighbor in neighbors
-            if neighbor not in visited and walkable(cells, neighbor)
-        }
-        visited.update(fresh)
-        queue.extend(fresh)
-    return frontiers
+        if walkable(cells, current):
+            point = coordinate(current, width)
+            if point == target:
+                return (target,)
+            if any(cells[neighbor] < 0 for neighbor in neighbors):
+                frontiers.append(point)
+        for neighbor in neighbors:
+            if neighbor not in visited and walkable(cells, neighbor):
+                visited.add(neighbor)
+                queue.append(neighbor)
+    if inside(cells, width, target) and cells[target[1] * width + target[0]] >= 0:
+        return ()
+    return (min(frontiers, key=lambda point: dist(point, target)),) if frontiers else ()
 
 
 @final
@@ -87,13 +87,6 @@ class Boundary(_Selection):
         if self._width <= 0 or len(self._cells) % self._width:
             error = "Boundary requires a rectangular nonempty grid"
             raise ValueError(error)
-        choices = (target,) if known(self._cells, self._width, target) else ()
-        if not choices and inside(self._cells, self._width, robot):
-            frontiers = connected(self._cells, self._width, robot)
-            if frontiers:
-                nearest = min(
-                    frontiers,
-                    key=lambda cell: dist(coordinate(cell, self._width), target),
-                )
-                choices = (coordinate(nearest, self._width),)
-        return choices
+        if not inside(self._cells, self._width, robot):
+            return ()
+        return connected(self._cells, self._width, robot, target)

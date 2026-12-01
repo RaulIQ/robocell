@@ -73,11 +73,11 @@ def occupancy(grid: OccupancyGrid, position: Cell) -> str:
 def selection(
     grid: OccupancyGrid,
     transform: Transform,
-    target: tuple[float, float],
+    approach: tuple[float, float],
     robot: tuple[float, float],
 ) -> tuple[Cell, Cell]:
     """Select a frontier and retain the target cell for mode detection."""
-    target_cell = cell(forward(target, transform), grid)
+    target_cell = cell(forward(approach, transform), grid)
     robot_cell = cell(forward(robot, transform), grid)
     choices = Boundary(grid.data, grid.info.width).choose(robot_cell, target_cell)
     if not choices:
@@ -107,12 +107,12 @@ def guided(
     goal: PoseStamped,
     grid: OccupancyGrid,
     buffer: _Transforms,
-    target: tuple[float, float],
     robot: tuple[float, float],
 ) -> PoseStamped:
     """Apply the current map to an ordinary approach goal."""
     transform = buffer.lookup_transform(grid.header.frame_id, "odom", Time()).transform
-    choice, target_cell = selection(grid, transform, target, robot)
+    position = goal.pose.position
+    choice, target_cell = selection(grid, transform, (position.x, position.y), robot)
     if choice == target_cell:
         return goal
     goal.pose.position.x, goal.pose.position.y = waypoint(choice, grid, transform)
@@ -135,12 +135,6 @@ class Frontiers:
         if not self._maps:
             error = "No occupancy map is available for frontier selection"
             raise UnreachableError(error)
-        goal = self._goal(observation, robot)
-        position = observation.pose.position
         return guided(
-            goal,
-            self._maps[-1],
-            self._buffer,
-            (position.x, position.y),
-            robot,
+            self._goal(observation, robot), self._maps[-1], self._buffer, robot
         )

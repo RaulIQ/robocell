@@ -1,6 +1,7 @@
 <launch>
   <arg name="recover" default="false" description="Enable experimental recovery while mapping"/>
   <arg name="localize" default="false" description="Localize against an existing database"/>
+  <arg name="grid_range" default="3.0" description="Maximum occupancy-grid depth range in meters"/>
   <arg name="rtabmap_database" default="$(env HOME)/.ros/robocell-rtabmap.db" description="RTAB-Map session database"/>
   <arg name="register_depth" default="true" description="Register depth when no camera pipeline already provides it"/>
   <arg name="scan_topic" default="/scan/slam" description="Time-aligned planar scan for registration"/>
@@ -76,7 +77,7 @@
     <param name="Rtabmap/DetectionRate" value="'1.0'"/>
     <param name="Grid/3D" value="'false'"/>
     <param name="Grid/Sensor" value="'2'"/>
-    <param name="Grid/RangeMax" value="'3.0'"/>
+    <param name="Grid/RangeMax" value="$(var grid_range)" type="str"/>
     <param name="Grid/NormalsSegmentation" value="'false'"/>
     <param name="Grid/MaxGroundHeight" value="'0.02'"/>
     <param name="Grid/MaxObstacleHeight" value="'0.4'"/>

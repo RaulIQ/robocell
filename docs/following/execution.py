@@ -40,7 +40,7 @@ from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates
 
 from docs.following.metrics import Pose, Sample, State, gates, measure
 from docs.following.report import Record
-from docs.following.scenarios import LIMITS, Scenario, command, manual
+from docs.following.scenarios import LIMITS, Scenario, command, manual, target_origin
 
 
 @final
@@ -135,15 +135,16 @@ class Collector:
         """Record valid camera acquisitions for latency measurements."""
         self._events["detection"].append(stamp(message))
 
-    def goal(self, message: PoseStamped) -> None:
+    def goal(self, message: PoseStamped, observation: PoseStamped) -> None:
         """Distinguish intermediate frontier goals from ordinary approaches."""
         state = self._state[0]
         target = state.target
         if math.hypot(target.x - state.robot.x, target.y - state.robot.y) < 1.3:
             return
-        goal = world(message.pose.position.x, message.pose.position.y, 0.0)
-        separation = math.hypot(goal.x - target.x, goal.y - target.y)
-        name = "direct_goal" if abs(separation - 1.0) <= 0.2 else "frontier_goal"
+        goal = message.pose.position
+        detected = observation.pose.position
+        separation = math.hypot(goal.x - detected.x, goal.y - detected.y)
+        name = "direct_goal" if math.isclose(separation, 1.0) else "frontier_goal"
         self._events[name].append(self.moment())
 
     def command(self, message: Twist) -> None:
@@ -235,7 +236,7 @@ def collector(scenario: Scenario) -> Collector:
         [
             State(
                 Pose(-2.1, -2.5, 0.0),
-                Pose(-1.1, -2.5, 0.0),
+                Pose(*target_origin(scenario)),
                 obstacle_origin(scenario),
             )
         ],
@@ -253,6 +254,7 @@ def launch(
 ) -> list[str]:
     """Build the bounded production launch command for one scenario."""
     obstacle = obstacle_origin(scenario)
+    target = target_origin(scenario)
     return [
         "ros2",
         "launch",
@@ -267,7 +269,8 @@ def launch(
         f"recover:={str(scenario.name == 'collision_home').lower()}",
         *([f"rtabmap_database:={database}"] if database is not None else []),
         "scan_source:=depth",
-        "target_spawn:=[-1.1, -2.5, 0.0]",
+        *(["grid_range:=2.0"] if scenario.name == "map_expansion" else []),
+        f"target_spawn:={list(target)}",
         "target_height:=0.2",
         f"obstacle_spawn:=[{obstacle.x}, {obstacle.y}, {obstacle.yaw}]",
         "robot_yaw:=0.0",
@@ -302,6 +305,18 @@ def execute(
         node.create_publisher(Twist, "/cmd_vel_manual", 1),
     )
     maps: deque[OccupancyGrid] = deque(maxlen=1)
+    observations: deque[PoseStamped] = deque(maxlen=32)
+
+    def detected(message: PoseStamped) -> None:
+        observations.append(message)
+        evidence.observation(message)
+
+    def goal(message: PoseStamped) -> None:
+        for observation in reversed(observations):
+            if observation.header.stamp == message.header.stamp:
+                evidence.goal(message, observation)
+                break
+
     subscriptions = [
         node.create_subscription(Odometry, "/ground_truth/odom", evidence.robot, 10),
         node.create_subscription(
@@ -310,8 +325,8 @@ def execute(
         node.create_subscription(
             PoseStamped, "/obstacle/ground_truth", evidence.obstacle, 1
         ),
-        node.create_subscription(PoseStamped, "/target/pose", evidence.observation, 1),
-        node.create_subscription(PoseStamped, "/goal_update", evidence.goal, 1),
+        node.create_subscription(PoseStamped, "/target/pose", detected, 1),
+        node.create_subscription(PoseStamped, "/goal_update", goal, 1),
         node.create_subscription(Twist, "/cmd_vel", evidence.command, 10),
         node.create_subscription(String, "/contacts", evidence.contact, 10),
         node.create_subscription(

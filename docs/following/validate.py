@@ -16,6 +16,7 @@ from docs.following.scenarios import (
     expansion,
     home_return,
     scenarios,
+    target_origin,
 )
 
 
@@ -57,7 +58,7 @@ def main() -> int:
         "limits": asdict(LIMITS),
         "control": "ros",
         "robot_spawn": [-2.1, -2.5, 0.0],
-        "target_spawn": [-1.1, -2.5, 0.2, 0.0],
+        "target_spawn": [*target_origin(selected[0])[:2], 0.2, 0.0],
         "show": arguments.show,
         "slam": arguments.slam
         or arguments.scenario
