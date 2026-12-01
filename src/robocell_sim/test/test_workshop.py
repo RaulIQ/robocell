@@ -98,3 +98,77 @@ def test_workshop_hides_the_pallet_under_the_lidar() -> None:
         greater_than(1.0),
         "lidar scan plane did not pass over the low pallet",
     )
+
+
+def test_landmarks_provide_four_low_distinct_fixtures() -> None:
+    """The optional scene adds four fixtures within the depth grid height."""
+    model = mujoco.MjModel.from_xml_path(
+        str(
+            Path(__file__).parents[1]
+            / "models"
+            / "waffle_pi"
+            / "workshop_landmarks.xml"
+        )
+    )
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
+    mujoco.mj_forward(model, data)
+    bodies = [
+        model.body(index).name
+        for index in range(model.nbody)
+        if model.body(index).name.startswith("landmark_")
+    ]
+    geometries = [
+        index
+        for index in range(model.ngeom)
+        if model.geom(index).name.startswith("landmark_")
+    ]
+    assert_that(
+        (
+            bodies,
+            len(geometries),
+            all(
+                0.0
+                < data.geom(index).xpos[2] + model.geom(index).size[2]
+                <= 0.4
+                for index in geometries
+            ),
+        ),
+        equal_to(
+            (
+                [
+                    "landmark_west",
+                    "landmark_south",
+                    "landmark_east",
+                    "landmark_north",
+                ],
+                7,
+                True,
+            )
+        ),
+        "landmarks did not provide four distinct fixtures below 0.4 m",
+    )
+
+
+def test_landmarks_leave_the_initial_robot_clear() -> None:
+    """The experiment does not create a contact at the starting pose."""
+    model = mujoco.MjModel.from_xml_path(
+        str(
+            Path(__file__).parents[1]
+            / "models"
+            / "waffle_pi"
+            / "workshop_landmarks.xml"
+        )
+    )
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
+    mujoco.mj_forward(model, data)
+    assert_that(
+        [
+            pair
+            for pair in data.contact.geom.tolist()
+            if model.geom("floor").id not in pair
+        ],
+        equal_to([]),
+        "a landmark touched the robot at its starting pose",
+    )

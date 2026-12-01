@@ -23,6 +23,7 @@
   <arg name="camera" default="false" description="Show the robot camera in a separate window"/>
   <arg name="radar" default="false" description="Show the lidar scan window"/>
   <arg name="survey" default="false" description="Show the maps by true pose and odometry"/>
+  <arg name="landmarks" default="false" description="Add visual and geometric localization landmarks"/>
   <arg name="lidar_range_max" default="4.25" description="Maximum lidar range in meters"/>
   <arg name="lidar_port" default="$(env HOME)/.ros/robocell-lidar" description="Shared named UART endpoint of the simulator and lidar driver"/>
   <arg name="gyro_calibration_duration" default="2.0" description="Continuous stationary time in seconds required to calibrate the gyro"/>
@@ -32,7 +33,7 @@
   <arg name="seed" default="-1" description="Seed of the noise generator of the IMU board, a fresh random one when negative"/>
   <arg name="gyro_variance" default="$(eval '$(var gyro_noise) ** 2')" description="Gyro variance the simulator reports, the square of the gyro noise unless set"/>
   <arg name="accelerometer_variance" default="$(eval '$(var accelerometer_noise) ** 2')" description="Accelerometer variance the simulator reports, the square of the accelerometer noise unless set"/>
-  <node pkg="robocell_sim" exec="main.py" args="--headless=$(var headless) --duration=$(var duration) --route=$(var route) --camera=$(var camera) --rgb-decimation=$(var rgb_decimation) --radar=$(var radar) --survey=$(var survey) --lidar-range-max=$(var lidar_range_max) --scan-source=$(var scan_source) --robot-yaw=$(var robot_yaw)" output="screen">
+  <node pkg="robocell_sim" exec="main.py" args="--headless=$(var headless) --duration=$(var duration) --route=$(var route) --camera=$(var camera) --rgb-decimation=$(var rgb_decimation) --radar=$(var radar) --survey=$(var survey) --lidar-range-max=$(var lidar_range_max) --scan-source=$(var scan_source) --robot-yaw=$(var robot_yaw) --landmarks=$(var landmarks)" output="screen">
     <param name="gyro_variance" value="$(var gyro_variance)"/>
     <param name="accelerometer_variance" value="$(var accelerometer_variance)"/>
     <param name="target_topic" value="$(var target_topic)"/>

@@ -1,12 +1,21 @@
 """Tests for placing and observing scenario evidence in one frame."""
 
-from geometry_msgs.msg import Twist  # type: ignore[import-untyped]
+from geometry_msgs.msg import TransformStamped, Twist  # type: ignore[import-untyped]
 from hamcrest import assert_that, close_to, equal_to
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]
 
-from docs.following.execution import align, collector, exposed, launch, save_map, world
+from docs.following.execution import (
+    align,
+    collector,
+    exposed,
+    launch,
+    map_correction,
+    save_map,
+    world,
+)
 from docs.following.metrics import Pose, Sample, State
 from docs.following.scenarios import collision_return, expansion
+from robocell_sim.ros.messages import Buffer
 
 
 def test_world_restores_the_simulated_target_to_mujoco_coordinates() -> None:
@@ -16,6 +25,23 @@ def test_world_restores_the_simulated_target_to_mujoco_coordinates() -> None:
         (pose.x, pose.y),
         (close_to(-1.67, 1e-12), close_to(-2.87, 1e-12)),
         "the target evidence did not use the common world frame",
+    )
+
+
+def test_localization_trace_reads_the_current_map_correction() -> None:
+    """Match evidence carries the same map transform used by recovery."""
+    buffer = Buffer()
+    transform = TransformStamped()
+    transform.header.frame_id = "map"
+    transform.child_frame_id = "odom"
+    transform.transform.translation.x = 1.25
+    transform.transform.translation.y = -0.75
+    transform.transform.rotation.w = 1.0
+    buffer.set_transform_static(transform, "test")
+    assert_that(
+        map_correction(buffer),
+        equal_to((1.25, -0.75, 0.0)),
+        "localization trace did not read the current map correction",
     )
 
 
@@ -87,6 +113,22 @@ def test_collision_launch_enables_rtabmap_recovery() -> None:
         launch(collision_return(), 174, False, slam=True).count("recover:=true"),
         equal_to(1),
         "the collision scenario did not enable RTAB-Map recovery",
+    )
+
+
+def test_collision_launch_can_select_the_landmark_experiment() -> None:
+    """The same collision fixture can run with and without added landmarks."""
+    assert_that(
+        (
+            launch(
+                collision_return(), 174, False, slam=True, landmarks=True
+            ).count("landmarks:=true"),
+            launch(collision_return(), 174, False, slam=True).count(
+                "landmarks:=false"
+            ),
+        ),
+        equal_to((1, 1)),
+        "the collision scenario did not expose the landmark experiment",
     )
 
 

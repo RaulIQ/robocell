@@ -108,6 +108,7 @@ for name, description in (
     ("camera", "Show the robot camera in a separate window"),
     ("radar", "Show the lidar scan"),
     ("survey", "Show the maps by true pose and odometry"),
+    ("landmarks", "Add visual and geometric localization landmarks"),
 ):
     arguments.add_argument(
         f"--{name}",
@@ -138,8 +139,9 @@ if not math.isfinite(options.robot_yaw):
     arguments.error("Robot yaw must be finite")
 if not _MIN_RANGE < options.lidar_range_max <= _MAX_RANGE:
     arguments.error("Maximum lidar range must be above 0.15 m and at most 12 m")
+scene = "workshop_landmarks" if options.landmarks == "true" else "workshop"
 model = mujoco.MjModel.from_xml_path(
-    f"{get_package_share_directory('robocell_sim')}/models/waffle_pi/workshop.xml"
+    f"{get_package_share_directory('robocell_sim')}/models/waffle_pi/{scene}.xml"
 )
 data = mujoco.MjData(model)
 mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)

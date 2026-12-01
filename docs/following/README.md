@@ -99,6 +99,10 @@ maps the initial view, turns toward the low pallet and drives into it until
 wheel odometry diverges from MuJoCo. It then reverses, turns back toward the
 mapped view and waits for accepted matches before requesting Home. Ground
 truth measures the error but never controls the robot or RTAB-Map.
+Each `match` in `localization.jsonl` records its recovery decision, current
+`map_to_odom` correction and latest `map_error`; recovery transitions carry the
+same evidence. The recovery node also writes structured JSON events for its
+trigger, candidates, corrections, mode changes and timeout to `launch.log`.
 
 ```bash
 python -m docs.following.validate \
@@ -111,6 +115,21 @@ free cells and a final ground-truth position within 0.25 m of the start.
 Seed 174 passed with 0.987 m impact drift, 0.0019 m corrected pose error,
 1504 new known free cells and a 0.116 m Home error. RTAB-Map switched from
 mapping to localization and back to mapping before the successful return.
+
+To repeat the collision fixture with four visual and geometric landmarks, add
+`--landmarks`. Keep the same seed and use separate output directories for the
+baseline and experiment:
+
+```bash
+python -m docs.following.validate \
+  --scenario collision_home --seed 174 --output log/collision-home-base
+python -m docs.following.validate \
+  --scenario collision_home --seed 174 --landmarks \
+  --output log/collision-home-landmarks
+```
+
+Compare accepted matches, recovery transitions and `map_error` in the two
+`localization.jsonl` files. The landmarks are disabled by default.
 
 ## Reproduce
 

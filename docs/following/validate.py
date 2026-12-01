@@ -37,6 +37,11 @@ def main() -> int:
         action="store_true",
         help="Map with D415 depth while following",
     )
+    parser.add_argument(
+        "--landmarks",
+        action="store_true",
+        help="Add visual and geometric localization landmarks",
+    )
     arguments = parser.parse_args()
     selected = [
         scenario
@@ -60,6 +65,7 @@ def main() -> int:
         "robot_spawn": [-2.1, -2.5, 0.0],
         "target_spawn": [*target_origin(selected[0])[:2], 0.2, 0.0],
         "show": arguments.show,
+        "landmarks": arguments.landmarks,
         "slam": arguments.slam
         or arguments.scenario
         in {expansion().name, home_return().name, collision_return().name},
@@ -79,6 +85,7 @@ def main() -> int:
             arguments.seed,
             arguments.domain + index,
             arguments.show,
+            landmarks=arguments.landmarks,
             slam=arguments.slam
             or scenario.name
             in {expansion().name, home_return().name, collision_return().name},

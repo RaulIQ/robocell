@@ -144,6 +144,9 @@ synchronizes both into 960 by 540 RGB-D frames. RTAB-Map combines image depth
 and the planar scan within 3 m into a 2D occupancy grid. It treats points up
 to 2 cm above the floor as ground, projects obstacles up to 40 cm, and traces
 free space along sensor rays. The D415 profile has a 0.45 m minimum depth.
+For an A/B localization experiment, `ROBOCELL_LANDMARKS=true` adds four optional
+wall-side fixtures with distinct colors and depth geometry. The default scene
+remains unchanged.
 
 The depth converter projects a band around the optical axis into
 `/scan/depth`. The adapter supplies `/scan/slam` in mapping mode and

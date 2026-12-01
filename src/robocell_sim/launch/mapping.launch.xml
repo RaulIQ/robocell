@@ -13,6 +13,7 @@
   <arg name="duration" default="0" description="Wall duration in seconds, zero runs until interrupted"/>
   <arg name="lidar_port" default="$(env HOME)/.ros/robocell-lidar" description="Shared UART endpoint"/>
   <arg name="seed" default="-1" description="IMU noise seed, negative selects a fresh seed"/>
+  <arg name="landmarks" default="false" description="Add visual and geometric localization landmarks"/>
   <include file="$(find-pkg-share robocell_sim)/launch/workshop.launch.xml">
     <arg name="fixed_odom" value="false"/>
     <arg name="scan_source" value="$(var scan_source)"/>
@@ -25,6 +26,7 @@
     <arg name="duration" value="$(var duration)"/>
     <arg name="lidar_port" value="$(var lidar_port)"/>
     <arg name="seed" value="$(var seed)"/>
+    <arg name="landmarks" value="$(var landmarks)"/>
   </include>
   <node pkg="robocell_scan" exec="slam_scan" output="screen">
     <param name="use_sim_time" value="true"/>

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import mujoco
 import numpy as np
+import numpy.typing as npt
 from hamcrest import assert_that, close_to, equal_to
 from robocell_sim.hardware.implementations.camera.paired import Paired
 from robocell_sim.hardware.implementations.camera.rendered import Rendered
@@ -97,4 +98,37 @@ def test_rendered_uses_full_hd_color_and_hd_depth() -> None:
         (color.shape, depth.shape),
         equal_to(((1080, 1920, 3), (720, 1280))),
         "camera did not render full HD color and HD depth",
+    )
+
+
+def test_landmarks_change_both_rgb_and_depth() -> None:
+    """The northern staircase is visible to both camera modalities."""
+    root = Path(__file__).parents[1] / "models" / "waffle_pi"
+
+    def frame(
+        name: str,
+    ) -> tuple[npt.NDArray[np.uint8], npt.NDArray[np.float32]]:
+        model = mujoco.MjModel.from_xml_path(str(root / name))
+        data = mujoco.MjData(model)
+        mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
+        data.qpos[:3] = (0.0, 0.0, 0.01)
+        mujoco.mj_forward(model, data)
+        with (
+            mujoco.Renderer(model, 120, 160) as renderer,
+            mujoco.Renderer(model, 120, 160) as sensor,
+        ):
+            color, depth = Paired(
+                Rendered(renderer, data, "camera_rgb"), sensor, data
+            ).frame()
+            return color.copy(), depth.copy()
+
+    color, depth = frame("workshop.xml")
+    marked_color, marked_depth = frame("workshop_landmarks.xml")
+    assert_that(
+        (
+            np.array_equal(color, marked_color),
+            np.array_equal(depth, marked_depth),
+        ),
+        equal_to((False, False)),
+        "the landmarks did not reach both RGB and depth",
     )

@@ -98,6 +98,7 @@ def test_follow_forwards_reproducible_scenario_options() -> None:
                 "duration",
                 "target_spawn",
                 "robot_yaw",
+                "landmarks",
             }
         },
         equal_to(
@@ -109,6 +110,7 @@ def test_follow_forwards_reproducible_scenario_options() -> None:
                 "duration": "$(var duration)",
                 "target_spawn": "$(var target_spawn)",
                 "robot_yaw": "$(var robot_yaw)",
+                "landmarks": "$(var landmarks)",
             }
         ),
         "the follow launch did not forward reproducible scenario options",

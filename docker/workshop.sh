@@ -25,6 +25,7 @@ case "$source_scan" in
 esac
 localize=${ROBOCELL_LOCALIZE:-false}
 recover=${ROBOCELL_RECOVER:-false}
+landmarks=${ROBOCELL_LANDMARKS:-false}
 database=${ROBOCELL_RTABMAP_DATABASE:-}
 case "$localize" in
     false) database=${database:-/ws/log/rtabmap.db} ;;
@@ -64,6 +65,14 @@ case "$recover" in
         exit 2
         ;;
 esac
+case "$landmarks" in
+    true|false) ;;
+    *)
+        printf 'Invalid ROBOCELL_LANDMARKS "%s", expected true or false\n' "$landmarks" >&2
+        exit 2
+        ;;
+esac
+set -- "landmarks:=$landmarks" "$@"
 if [[ "$source_scan" == depth && "$mode" != workshop ]]; then
     mkdir -p -- "$(dirname -- "$database")"
     set -- "recover:=$recover" "localize:=$localize" "rtabmap_database:=$database" "$@"

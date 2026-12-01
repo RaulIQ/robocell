@@ -36,6 +36,7 @@ from robocell_sim.ros.implementations.command.homed import (
 )
 from robocell_sim.ros.implementations.command.navigated import Navigated
 from robocell_sim.ros.implementations.command.requested import Requested
+from robocell_sim.recovery import accepted
 from robocell_sim.ros.messages import Buffer, TransformException, TransformListener
 from rtabmap_msgs.msg import Info  # type: ignore[import-untyped]
 from sensor_msgs.msg import JointState, LaserScan  # type: ignore[import-untyped]  # ROS generates message modules without types
@@ -203,6 +204,19 @@ def world(x: float, y: float, heading: float) -> Pose:
     )
 
 
+def map_correction(buffer: Buffer) -> tuple[float, float, float] | None:
+    """Read the current map correction used by recovery and Home."""
+    try:
+        transform = buffer.lookup_transform("map", "odom", Time()).transform
+    except TransformException:
+        return None
+    return (
+        transform.translation.x,
+        transform.translation.y,
+        yaw(transform.rotation.z, transform.rotation.w),
+    )
+
+
 def exposed(state: State) -> bool:
     """Check whether the obstacle enters the forward camera corridor."""
     robot = state.robot
@@ -253,6 +267,7 @@ def launch(
     show: bool,
     *,
     slam: bool = False,
+    landmarks: bool = False,
     database: Path | None = None,
 ) -> list[str]:
     """Build the bounded production launch command for one scenario."""
@@ -269,6 +284,7 @@ def launch(
         f"rviz:={'true' if show else 'false'}",
         "teleop:=false",
         f"slam:={str(slam).lower()}",
+        f"landmarks:={str(landmarks).lower()}",
         f"recover:={str(scenario.name == 'collision_home').lower()}",
         *([f"rtabmap_database:={database}"] if database is not None else []),
         "scan_source:=depth",
@@ -290,11 +306,17 @@ def execute(
     show: bool,
     *,
     slam: bool = False,
+    landmarks: bool = False,
 ) -> Record:
     """Run one scenario and save raw evidence beside its computed outcome."""
     output.mkdir(parents=True, exist_ok=False)
     commandline = launch(
-        scenario, seed, show, slam=slam, database=output / "rtabmap.db"
+        scenario,
+        seed,
+        show,
+        slam=slam,
+        landmarks=landmarks,
+        database=output / "rtabmap.db",
     )
     (output / "command.txt").write_text(shlex.join(commandline) + "\n")
     environment = {**os.environ, "ROS_DOMAIN_ID": str(domain)}
@@ -359,29 +381,27 @@ def execute(
     trace: list[dict[str, object]] = []
     results: list[tuple[int, float]] = []
     recovery_state = "ready"
+    last_match = 0
+    current_error: float | None = None
 
     def localized(message: Odometry) -> None:
         """Measure corrected map pose against truth without feeding it back."""
+        nonlocal current_error
         if home_buffer is None:
             return
-        try:
-            transform = home_buffer.lookup_transform("map", "odom", Time()).transform
-        except TransformException:
+        correction = map_correction(home_buffer)
+        if correction is None:
             return
-        rotation = transform.rotation
-        heading = yaw(rotation.z, rotation.w)
+        x, y, heading = correction
         point = message.pose.pose.position
         estimate = world(
-            transform.translation.x
-            + math.cos(heading) * point.x
-            - math.sin(heading) * point.y,
-            transform.translation.y
-            + math.sin(heading) * point.x
-            + math.cos(heading) * point.y,
+            x + math.cos(heading) * point.x - math.sin(heading) * point.y,
+            y + math.sin(heading) * point.x + math.cos(heading) * point.y,
             0.0,
         )
         truth = evidence._state[0].robot
-        evidence.localization(math.hypot(estimate.x - truth.x, estimate.y - truth.y))
+        current_error = math.hypot(estimate.x - truth.x, estimate.y - truth.y)
+        evidence.localization(current_error)
         trace.append({
             "event": "pose",
             "time": stamp(message),
@@ -390,23 +410,47 @@ def execute(
             "map": [estimate.x, estimate.y, heading + yaw(
                 message.pose.pose.orientation.z, message.pose.pose.orientation.w
             )],
-            "map_to_odom": [transform.translation.x, transform.translation.y, heading],
+            "map_to_odom": list(correction),
         })
 
     def match(message: Info) -> None:
-        trace.append({
+        nonlocal last_match
+        moment = Time.from_msg(message.header.stamp).nanoseconds
+        recognized = accepted(
+            moment, last_match, message.loop_closure_id, message.proximity_detection_id
+        )
+        correction = (
+            map_correction(home_buffer) if home_buffer is not None else None
+        )
+        entry: dict[str, object] = {
             "event": "match",
-            "time": Time.from_msg(message.header.stamp).nanoseconds / 1e9,
+            "time": moment / 1e9,
             "loop": message.loop_closure_id,
             "proximity": message.proximity_detection_id,
-        })
+            "accepted": recognized,
+        }
+        if correction is not None:
+            entry["map_to_odom"] = list(correction)
+        if current_error is not None:
+            entry["map_error"] = current_error
+        trace.append(entry)
+        if recognized:
+            last_match = moment
 
     def recovery(message: String) -> None:
         nonlocal recovery_state
         recovery_state = message.data
-        trace.append({
+        entry: dict[str, object] = {
             "event": "recovery", "time": evidence.moment(), "state": message.data,
-        })
+        }
+        correction = (
+            map_correction(home_buffer) if home_buffer is not None else None
+        )
+        if correction is not None:
+            entry["map_to_odom"] = list(correction)
+        if current_error is not None:
+            entry["map_error"] = current_error
+        trace.append(entry)
 
     if home_buffer is not None:
         subscriptions.append(

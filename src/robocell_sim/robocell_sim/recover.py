@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Switch RTAB-Map between mapping and recovery within one session."""
 
+import json
 import math
 import time
 from collections import deque
@@ -45,6 +46,18 @@ try:
     last_match = 0
     correction_due = 0
 
+    def report(event: str, **details: object) -> None:
+        node.get_logger().info(
+            json.dumps(
+                {
+                    "event": event,
+                    "time": node.get_clock().now().nanoseconds / 1e9,
+                    **details,
+                },
+                sort_keys=True,
+            )
+        )
+
     def receive(message: Odometry) -> None:
         global odometry
         odometry = message
@@ -72,6 +85,11 @@ try:
                 requested = "localization"
                 started = time.monotonic()
                 failed = False
+                report(
+                    "recovery_triggered",
+                    travel_m=travel,
+                    angular_speed_rad_s=odometry.twist.twist.angular.z,
+                )
                 status.publish(String(data="recovering"))
             anchor = (stamp, point.x, point.y, message.ranges)
 
@@ -81,9 +99,17 @@ try:
         if mode != "localization" or requested != mode:
             return
         stamp = Time.from_msg(message.header.stamp).nanoseconds
-        if not accepted(
+        recognized = accepted(
             stamp, last_match, message.loop_closure_id, message.proximity_detection_id
-        ):
+        )
+        report(
+            "localization_candidate",
+            stamp=stamp / 1e9,
+            loop=message.loop_closure_id,
+            proximity=message.proximity_detection_id,
+            accepted=recognized,
+        )
+        if not recognized:
             return
         last_match = stamp
         correction_due = node.get_clock().now().nanoseconds + 150_000_000
@@ -103,9 +129,16 @@ try:
             1 - 2 * (rotation.y**2 + rotation.z**2),
         )
         correction = (transform.translation.x, transform.translation.y, heading)
-        if confirmed(correction, confirmations):
-            requested = "mapping"
+        consistent = confirmed(correction, confirmations)
         confirmations.append(correction)
+        report(
+            "localization_correction",
+            correction=list(correction),
+            confirmations=len(confirmations),
+            consistent=consistent,
+        )
+        if consistent:
+            requested = "mapping"
 
     def switch() -> None:
         global pending, sent, mode, anchor, last_match, correction_due, failed
@@ -113,6 +146,11 @@ try:
         if not failed and (mode != "mapping" or requested != mode):
             if time.monotonic() - started > 25:
                 failed = True
+                report(
+                    "recovery_timeout",
+                    elapsed_s=time.monotonic() - started,
+                    last_match=last_match / 1e9,
+                )
                 status.publish(String(data="failed"))
         if pending is not None:
             if pending.done():
@@ -128,6 +166,7 @@ try:
                     correction_due = 0
                     confirmations.clear()
                     node.get_logger().info(f"RTAB-Map switched to {mode}")
+                    report("recovery_mode", mode=mode)
             elif time.monotonic() - sent > 5:
                 clients[requested].remove_pending_request(pending)
                 pending = None

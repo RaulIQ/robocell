@@ -100,7 +100,8 @@ def test_workshop_launch_passes_window_flags_to_the_simulator() -> None:
                     "--radar=$(var radar) --survey=$(var survey) "
                     "--lidar-range-max=$(var lidar_range_max) "
                     "--scan-source=$(var scan_source) "
-                    "--robot-yaw=$(var robot_yaw)"
+                    "--robot-yaw=$(var robot_yaw) "
+                    "--landmarks=$(var landmarks)"
                 )
             ]
         ),
