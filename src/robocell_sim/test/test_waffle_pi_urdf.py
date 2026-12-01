@@ -162,10 +162,11 @@ def test_rgb_camera_sees_the_floor_and_a_person_ahead() -> None:
         - camera.xpos
     ) @ rotation
     limit = tan(radians(21.25))
+    height = camera.xpos[2] - data.body("base_link").xpos[2]
     assert_that(
         (
-            camera.xpos[2] > 0.25,
-            rotation[2, 2] > 0.0,
+            bool(np.isclose(height, 0.27)),
+            bool(np.isclose(rotation[2, 2], sin(radians(5)))),
             bool(np.all(np.abs(points[:, 1]) < -points[:, 2] * limit)),
         ),
         equal_to((True, True, True)),

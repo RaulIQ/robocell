@@ -378,7 +378,7 @@ with (
         if options.headless == "false"
         else None
     )
-    frustum = Frustum(data, "camera_depth", (0.45, 4.25))
+    frustum = Frustum(data, "camera_depth", (0.24, 4.25))
     echoes = 0
     overlay = 0.0
     visible = False

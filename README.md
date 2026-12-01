@@ -139,11 +139,11 @@ ROBOCELL_MODE=mapping ROBOCELL_SCAN_SOURCE=depth docker compose up --build
 ROBOCELL_MODE=cube ROBOCELL_SCAN_SOURCE=depth docker compose up --build
 ```
 
-Depth mode registers the 720p depth image into the 1080p RGB camera and
+Depth mode registers the 640 × 360 depth image into the 1080p RGB camera and
 synchronizes both into 960 by 540 RGB-D frames. RTAB-Map combines image depth
 and the planar scan within 3 m into a 2D occupancy grid. It treats points up
 to 2 cm above the floor as ground, projects obstacles up to 40 cm, and traces
-free space along sensor rays. The D415 profile has a 0.45 m minimum depth.
+free space along sensor rays. The D415 profile has a 0.24 m minimum depth.
 
 The depth converter projects a band around the optical axis into
 `/scan/depth`. The adapter supplies `/scan/slam` in mapping mode and
@@ -300,7 +300,7 @@ The MuJoCo viewer marks every lidar echo with a yellow dot, repainted with
 each scan, and the 9 key adds red lines from the scanner to the dots.
 In the MuJoCo window, press **8** to toggle the cyan depth-camera field-of-view
 outline. It follows the camera and marks the depth scan’s working limits
-at 0.45 and 4.25 m along the optical axis.
+at 0.24 and 4.25 m along the optical axis.
 
 The robot refuses to drive into what the lidar sees. While any echo lies in a
 corridor 0.3 m ahead of the scanner and 0.2 m to each side, the forward speed
@@ -446,7 +446,7 @@ ros2 topic echo --once /scan
 ```
 
 The simulated RealSense D415 renders color at 1920 × 1080 and depth at
-1280 × 720. Both image topics share the simulated timestamp. RGB-D rendering and
+640 × 360. Both image topics share the simulated timestamp. RGB-D rendering and
 publication run in a camera thread, so they do not stall physics. Its one-entry
 queue replaces a stale scene snapshot with the newest one under overload and
 reports delivered pairs, dropped frames and maximum queue delay on shutdown.
@@ -458,11 +458,11 @@ simulated second.
 | `/camera/image_raw` | `rgb8` | `camera_rgb_optical_frame` | `/camera/camera_info` |
 | `/camera/depth/image_raw` | `16UC1` in millimeters | `camera_depth_optical_frame` | `/camera/depth/camera_info` |
 
-The two ideal pinhole cameras use separate projections. Depth uses the D415
-720p vertical field of view of 40°. Color uses the sensor's 42.5° vertical
+The two ideal pinhole cameras use separate projections. The simulated depth profile uses a 40°
+vertical field of view. Color uses the sensor's 42.5° vertical
 field of view. The optical centers are offset
 laterally by the nominal 15 mm from the RealSense ROS description. Depth
-samples below the 720p minimum of 450 mm are published as zero. MuJoCo supplies
+samples below the 360p minimum of 240 mm are published as zero. MuJoCo supplies
 geometric depth without simulating stereo matching, lens distortion, or
 rolling shutter.
 [RealSense D400 datasheet](https://www.realsenseai.com/wp-content/uploads/2026/03/RealSense-D400-Series-Datasheet-Mar-2026.pdf)

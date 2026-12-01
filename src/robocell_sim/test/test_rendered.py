@@ -78,7 +78,7 @@ def test_rendered_measures_the_front_of_the_low_pallet_in_meters() -> None:
     )
 
 
-def test_rendered_uses_full_hd_color_and_hd_depth() -> None:
+def test_rendered_uses_full_hd_color_and_360p_depth() -> None:
     """The camera profile supplies distinct native render sizes."""
     model = mujoco.MjModel.from_xml_path(
         str(Path(__file__).parents[1] / "models" / "waffle_pi" / "workshop.xml")
@@ -96,6 +96,6 @@ def test_rendered_uses_full_hd_color_and_hd_depth() -> None:
         ).frame()
     assert_that(
         (color.shape, depth.shape),
-        equal_to(((1080, 1920, 3), (720, 1280))),
-        "camera did not render full HD color and HD depth",
+        equal_to(((1080, 1920, 3), (360, 640))),
+        "camera did not render full HD color and 360p depth",
     )

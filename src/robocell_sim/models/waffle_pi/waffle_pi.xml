@@ -52,7 +52,7 @@
       <geom class="visual" name="camera_tripod_head" type="box" size="0.015 0.012 0.012" pos="0.051 0 0.252" material="dark"/>
       <geom class="visual" name="camera_housing" type="box" size="0.010 0.043 0.012" pos="0.062053274227 0 0.271220180398" euler="0 0.087266462599716 0" material="light_black"/>
       <camera name="camera_rgb" pos="0.076 0 0.270" xyaxes="0 -1 0 0.087155742747658 0 0.996194698091746" fovy="42.5" resolution="1920 1080"/>
-      <camera name="camera_depth" pos="0.076 -0.015 0.270" xyaxes="0 -1 0 0.087155742747658 0 0.996194698091746" fovy="40" resolution="1280 720"/>
+      <camera name="camera_depth" pos="0.076 -0.015 0.270" xyaxes="0 -1 0 0.087155742747658 0 0.996194698091746" fovy="40" resolution="640 360"/>
       <body name="wheel_left_link" pos="0 0.144 0.023">
         <inertial pos="0 0 0" mass="0.02849894" diaginertia="1.1175580e-05 2.0712558e-05 1.1192413e-05"/>
         <joint name="wheel_left_joint" class="wheel"/>
