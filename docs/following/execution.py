@@ -8,25 +8,39 @@ import shlex
 import signal
 import subprocess
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import final
 
+import matplotlib
+import numpy as np
 import rclpy
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 from geometry_msgs.msg import PoseStamped, Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
-from nav_msgs.msg import Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
+from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
 from rclpy.action.client import ActionClient, ClientGoalHandle
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.time import Time
 from rclpy.utilities import try_shutdown
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
+from robocell_sim.ros.implementations.command.homed import (
+    HOME_CONTROLLER,
+    HOME_TREE,
+    Homed,
+)
 from robocell_sim.ros.implementations.command.navigated import Navigated
 from robocell_sim.ros.implementations.command.requested import Requested
+from robocell_sim.ros.messages import Buffer, TransformException, TransformListener
 from sensor_msgs.msg import JointState, LaserScan  # type: ignore[import-untyped]  # ROS generates message modules without types
 from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
 
 from docs.following.metrics import Pose, Sample, State, gates, measure
 from docs.following.report import Record
-from docs.following.scenarios import LIMITS, Scenario, command
+from docs.following.scenarios import LIMITS, Scenario, command, manual, target_origin
 
 
 @final
@@ -57,7 +71,7 @@ class Collector:
     _samples: list[Sample]
     _events: dict[str, list[float]]
     _state: list[State]
-    _response: list[tuple[float, float, tuple[float, float], str]]
+    _response: list[tuple[float, float, tuple[float, float], str, float]]
 
     def moment(self) -> float:
         """Return the latest simulation timestamp."""
@@ -79,11 +93,15 @@ class Collector:
             state.obstacle,
         )
         self._state[0] = current
-        speed = math.hypot(
-            message.twist.twist.linear.x, message.twist.twist.linear.y
+        speed = math.hypot(message.twist.twist.linear.x, message.twist.twist.linear.y)
+        self._response[0] = (
+            moment,
+            speed,
+            response[2],
+            response[3],
+            response[4],
         )
-        self._response[0] = (moment, speed, response[2], response[3])
-        self._samples.append(Sample(moment, current, speed, response[2]))
+        self._samples.append(Sample(moment, current, speed, response[2], response[4]))
         if exposed(current) and not self._events["visible"]:
             self._events["visible"].append(moment)
 
@@ -117,26 +135,48 @@ class Collector:
         """Record valid camera acquisitions for latency measurements."""
         self._events["detection"].append(stamp(message))
 
+    def goal(self, message: PoseStamped, observation: PoseStamped) -> None:
+        """Distinguish intermediate frontier goals from ordinary approaches."""
+        state = self._state[0]
+        target = state.target
+        if math.hypot(target.x - state.robot.x, target.y - state.robot.y) < 1.3:
+            return
+        goal = message.pose.position
+        detected = observation.pose.position
+        separation = math.hypot(goal.x - detected.x, goal.y - detected.y)
+        name = "direct_goal" if math.isclose(separation, 1.0) else "frontier_goal"
+        self._events[name].append(self.moment())
+
     def command(self, message: Twist) -> None:
         """Record the velocity actually selected by the multiplexer."""
-        moment, speed, _, status = self._response[0]
+        moment, speed, _, status, error = self._response[0]
         self._response[0] = (
             moment,
             speed,
             (message.linear.x, message.angular.z),
             status,
+            error,
         )
 
     def status(self, message: String) -> None:
         """Record the transition from a detected target to a lost one."""
-        moment, speed, velocity, previous = self._response[0]
-        self._response[0] = (moment, speed, velocity, message.data)
+        moment, speed, velocity, previous, error = self._response[0]
+        self._response[0] = (moment, speed, velocity, message.data, error)
         if previous == "detected" and message.data != "detected":
             self._events["loss"].append(moment)
+
+    def localization(self, error: float) -> None:
+        """Record map-pose error without exposing it to robot control."""
+        moment, speed, velocity, status, _ = self._response[0]
+        self._response[0] = (moment, speed, velocity, status, error)
 
     def contact(self, message: String) -> None:
         """Record a named physical contact reported by MuJoCo."""
         self._events["contact"].append(self.moment())
+
+    def mapping(self, message: OccupancyGrid) -> None:
+        """Count known free cells without feeding the map to scenario control."""
+        self._events["free_cells"].append(float(message.data.count(0)))
 
 
 def stamp(message: Odometry | PoseStamped) -> float:
@@ -184,21 +224,37 @@ def collector(scenario: Scenario) -> Collector:
     """Create evidence with the documented initial world state."""
     return Collector(
         [],
-        {"detection": [], "loss": [], "visible": [], "contact": []},
+        {
+            "detection": [],
+            "loss": [],
+            "visible": [],
+            "contact": [],
+            "free_cells": [],
+            "frontier_goal": [],
+            "direct_goal": [],
+        },
         [
             State(
                 Pose(-2.1, -2.5, 0.0),
-                Pose(-1.1, -2.5, 0.0),
+                Pose(*target_origin(scenario)),
                 obstacle_origin(scenario),
             )
         ],
-        [(0.0, 0.0, (0.0, 0.0), "waiting")],
+        [(0.0, 0.0, (0.0, 0.0), "waiting", math.nan)],
     )
 
 
-def launch(scenario: Scenario, seed: int, show: bool) -> list[str]:
+def launch(
+    scenario: Scenario,
+    seed: int,
+    show: bool,
+    *,
+    slam: bool = False,
+    database: Path | None = None,
+) -> list[str]:
     """Build the bounded production launch command for one scenario."""
     obstacle = obstacle_origin(scenario)
+    target = target_origin(scenario)
     return [
         "ros2",
         "launch",
@@ -209,8 +265,12 @@ def launch(scenario: Scenario, seed: int, show: bool) -> list[str]:
         f"headless:={'false' if show else 'true'}",
         f"rviz:={'true' if show else 'false'}",
         "teleop:=false",
+        f"slam:={str(slam).lower()}",
+        f"recover:={str(scenario.name == 'collision_home').lower()}",
+        *([f"rtabmap_database:={database}"] if database is not None else []),
         "scan_source:=depth",
-        "target_spawn:=[-1.1, -2.5, 0.0]",
+        *(["grid_range:=2.0"] if scenario.name == "map_expansion" else []),
+        f"target_spawn:={list(target)}",
         "target_height:=0.2",
         f"obstacle_spawn:=[{obstacle.x}, {obstacle.y}, {obstacle.yaw}]",
         "robot_yaw:=0.0",
@@ -220,11 +280,19 @@ def launch(scenario: Scenario, seed: int, show: bool) -> list[str]:
 
 
 def execute(
-    scenario: Scenario, output: Path, seed: int, domain: int, show: bool
+    scenario: Scenario,
+    output: Path,
+    seed: int,
+    domain: int,
+    show: bool,
+    *,
+    slam: bool = False,
 ) -> Record:
     """Run one scenario and save raw evidence beside its computed outcome."""
     output.mkdir(parents=True, exist_ok=False)
-    commandline = launch(scenario, seed, show)
+    commandline = launch(
+        scenario, seed, show, slam=slam, database=output / "rtabmap.db"
+    )
     (output / "command.txt").write_text(shlex.join(commandline) + "\n")
     environment = {**os.environ, "ROS_DOMAIN_ID": str(domain)}
     evidence = collector(scenario)
@@ -236,31 +304,82 @@ def execute(
         node.create_publisher(Twist, "/obstacle/cmd_vel", 1),
         node.create_publisher(Twist, "/cmd_vel_manual", 1),
     )
+    maps: deque[OccupancyGrid] = deque(maxlen=1)
+    observations: deque[PoseStamped] = deque(maxlen=32)
+
+    def detected(message: PoseStamped) -> None:
+        observations.append(message)
+        evidence.observation(message)
+
+    def goal(message: PoseStamped) -> None:
+        for observation in reversed(observations):
+            if observation.header.stamp == message.header.stamp:
+                evidence.goal(message, observation)
+                break
+
     subscriptions = [
-        node.create_subscription(
-            Odometry, "/ground_truth/odom", evidence.robot, 10
-        ),
+        node.create_subscription(Odometry, "/ground_truth/odom", evidence.robot, 10),
         node.create_subscription(
             PoseStamped, "/target/ground_truth", evidence.target, 1
         ),
         node.create_subscription(
             PoseStamped, "/obstacle/ground_truth", evidence.obstacle, 1
         ),
-        node.create_subscription(
-            PoseStamped, "/target/pose", evidence.observation, 1
-        ),
+        node.create_subscription(PoseStamped, "/target/pose", detected, 1),
+        node.create_subscription(PoseStamped, "/goal_update", goal, 1),
         node.create_subscription(Twist, "/cmd_vel", evidence.command, 10),
         node.create_subscription(String, "/contacts", evidence.contact, 10),
         node.create_subscription(
             LaserScan,
             "/scan/navigation",
-            lambda _: (
-                scan.__setitem__(0, evidence.moment()) if scan[0] < 0 else None
-            ),
+            lambda _: scan.__setitem__(0, evidence.moment()) if scan[0] < 0 else None,
             10,
+        ),
+        node.create_subscription(
+            OccupancyGrid,
+            "/map",
+            lambda message: (evidence.mapping(message), maps.append(message)),
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         ),
     ]
     navigation = ActionClient(node, NavigateToPose, "/navigate_to_pose")  # type: ignore[no-untyped-call]
+
+    home_buffer = (
+        Buffer(node=node)
+        if scenario.name in {"home_return", "collision_home"}
+        else None
+    )
+    home_listeners = (
+        [TransformListener(home_buffer, node)] if home_buffer is not None else []
+    )
+
+    def localized(message: Odometry) -> None:
+        """Measure corrected map pose against truth without feeding it back."""
+        if home_buffer is None:
+            return
+        try:
+            transform = home_buffer.lookup_transform("map", "odom", Time()).transform
+        except TransformException:
+            return
+        rotation = transform.rotation
+        heading = yaw(rotation.z, rotation.w)
+        point = message.pose.pose.position
+        estimate = world(
+            transform.translation.x
+            + math.cos(heading) * point.x
+            - math.sin(heading) * point.y,
+            transform.translation.y
+            + math.sin(heading) * point.x
+            + math.cos(heading) * point.y,
+            0.0,
+        )
+        truth = evidence._state[0].robot
+        evidence.localization(math.hypot(estimate.x - truth.x, estimate.y - truth.y))
+
+    if home_buffer is not None:
+        subscriptions.append(
+            node.create_subscription(Odometry, "/odometry/filtered", localized, 10)
+        )
     wheels = [False]
     subscriptions.append(
         node.create_subscription(
@@ -282,15 +401,9 @@ def execute(
     )
     subscriptions.extend(
         [
-            node.create_subscription(
-                PoseStamped, "/goal_update", requested.observe, 1
-            ),
-            node.create_subscription(
-                String, "/target/status", requested.status, 1
-            ),
-            node.create_subscription(
-                String, "/target/status", evidence.status, 1
-            ),
+            node.create_subscription(PoseStamped, "/goal_update", requested.observe, 1),
+            node.create_subscription(String, "/target/status", requested.status, 1),
+            node.create_subscription(String, "/target/status", evidence.status, 1),
         ]
     )
 
@@ -305,7 +418,24 @@ def execute(
             (stop, requested.lose),
         )
     )
+
+    def send_home(pose: PoseStamped) -> None:
+        print(
+            f"Home goal in {pose.header.frame_id}: "
+            f"({pose.pose.position.x:.3f}, {pose.pose.position.y:.3f})",
+            flush=True,
+        )
+        navigation.send_goal_async(
+            NavigateToPose.Goal(
+                pose=pose,
+                controller_id=HOME_CONTROLLER,
+                behavior_tree=HOME_TREE,
+            )
+        )
+
     completed = False
+    home_cancelled = False
+    home_sent = False
     beginning: float | None = None
     with (output / "launch.log").open("w") as stream:
         process = subprocess.Popen(
@@ -330,9 +460,9 @@ def execute(
                     and scan[0] >= 0
                     and evidence.moment() - scan[0] >= 1.0
                     and publishers[0].get_subscription_count() > 0
+                    and (not slam or bool(maps))
                     and (
-                        scenario.name
-                        not in {"crossing_obstacle", "loss_recovery"}
+                        scenario.name not in {"crossing_obstacle", "loss_recovery"}
                         or publishers[1].get_subscription_count() > 0
                     )
                 ):
@@ -341,18 +471,40 @@ def execute(
                         f"Scenario starts at simulation {beginning:.3f} s",
                         flush=True,
                     )
-                    requested.toggle()
+                    if scenario.name != "collision_home":
+                        requested.toggle()
                 elapsed = (
-                    evidence.moment() - beginning
-                    if beginning is not None
-                    else 0.0
+                    evidence.moment() - beginning if beginning is not None else 0.0
                 )
                 if elapsed >= scenario.duration:
                     break
-                velocities = command(scenario, elapsed)
-                for publisher, speeds in zip(
-                    publishers[:2], velocities, strict=True
+                if (
+                    scenario.name == "home_return"
+                    and elapsed >= 12.0
+                    and not home_cancelled
                 ):
+                    if pursuit[0].requested():
+                        requested.toggle()
+                    home_cancelled = True
+                if (
+                    (
+                        (scenario.name == "home_return" and elapsed >= 14.0)
+                        or (scenario.name == "collision_home" and elapsed >= 36.0)
+                    )
+                    and not home_sent
+                    and home_buffer is not None
+                ):
+                    Homed(
+                        home_buffer,
+                        send_home,
+                        View({}),
+                        0.0,
+                    ).home()
+                    home_sent = True
+                if scenario.name == "collision_home" and elapsed < 36.0:
+                    publishers[2].publish(velocity(*manual(scenario, elapsed)))
+                velocities = command(scenario, elapsed)
+                for publisher, speeds in zip(publishers[:2], velocities, strict=True):
                     publisher.publish(velocity(speeds[0], speeds[1]))
                 rclpy.spin_once(node, timeout_sec=0.02)
                 requested.expire()
@@ -364,6 +516,7 @@ def execute(
                 publisher.publish(Twist())
             rclpy.spin_once(node, timeout_sec=0.05)
         finally:
+            home_listeners.clear()
             for subscription in subscriptions:
                 node.destroy_subscription(subscription)
             node.destroy_node()
@@ -375,9 +528,9 @@ def execute(
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
-    samples, events = align(
-        evidence._samples, evidence._events, beginning or 0.0
-    )
+    samples, events = align(evidence._samples, evidence._events, beginning or 0.0)
+    if maps:
+        save_map(output, maps[-1])
     save(output, samples, events)
     metrics = measure(scenario, samples, events)
     failures = gates(scenario, metrics, LIMITS)
@@ -401,14 +554,17 @@ def align(
                 sample.state,
                 sample.speed,
                 sample.command,
+                sample.map_error,
             )
             for sample in samples
             if sample.moment >= beginning
         ],
         {
-            name: [
-                moment - beginning for moment in moments if moment >= beginning
-            ]
+            name: (
+                moments
+                if name == "free_cells"
+                else [moment - beginning for moment in moments if moment >= beginning]
+            )
             for name, moments in events.items()
         },
     )
@@ -422,9 +578,41 @@ def velocity(linear: float, angular: float) -> Twist:
     return message
 
 
-def save(
-    output: Path, samples: list[Sample], events: dict[str, list[float]]
-) -> None:
+def save_map(output: Path, grid: OccupancyGrid) -> None:
+    """Save the final occupancy grid as metadata and a grayscale image."""
+    info = grid.info
+    pixels = np.array(
+        [127 if value < 0 else 255 - value * 2.55 for value in grid.data],
+        dtype=np.uint8,
+    ).reshape((info.height, info.width))
+    figure, axis = plt.subplots(figsize=(8, 5))
+    axis.imshow(pixels, cmap="gray", origin="lower", interpolation="nearest")
+    axis.set_xlabel("map x [cells]")
+    axis.set_ylabel("map y [cells]")
+    axis.set_title("Final D415 SLAM occupancy map")
+    figure.tight_layout()
+    figure.savefig(output / "map_expansion.png", dpi=160)
+    plt.close(figure)
+    (output / "map.json").write_text(
+        json.dumps(
+            {
+                "frame_id": grid.header.frame_id,
+                "resolution": info.resolution,
+                "width": info.width,
+                "height": info.height,
+                "origin": {
+                    "x": info.origin.position.x,
+                    "y": info.origin.position.y,
+                    "z": info.origin.position.z,
+                },
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+
+
+def save(output: Path, samples: list[Sample], events: dict[str, list[float]]) -> None:
     """Save raw metric inputs for independent recalculation."""
     with (output / "samples.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)
@@ -443,6 +631,7 @@ def save(
                 "speed",
                 "command_linear",
                 "command_angular",
+                "map_error",
             ]
         )
         for sample in samples:
@@ -461,6 +650,7 @@ def save(
                     sample.speed,
                     sample.command[0],
                     sample.command[1],
+                    sample.map_error,
                 ]
             )
     (output / "events.json").write_text(json.dumps(events, indent=2) + "\n")

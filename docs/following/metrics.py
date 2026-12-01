@@ -37,6 +37,7 @@ class Sample:
     state: State
     speed: float
     command: tuple[float, float]
+    map_error: float = math.nan
 
 
 def stopping(
@@ -83,6 +84,32 @@ def measure(
         result["recovery_s"] = recovery(samples, detections, losses)
     if scenario.name == "crossing_obstacle":
         result["reaction_s"] = reaction(samples, events.get("visible", []))
+    if scenario.name in {"map_expansion", "home_return", "collision_home"}:
+        cells = events.get("free_cells", [])
+        result["map_growth_cells"] = cells[-1] - cells[0] if len(cells) > 1 else 0.0
+    if scenario.name == "map_expansion":
+        result["frontier_goals"] = float(len(events.get("frontier_goal", [])))
+        result["direct_goals"] = float(len(events.get("direct_goal", [])))
+    if scenario.name in {"home_return", "collision_home"} and samples:
+        result["home_error_m"] = math.hypot(
+            samples[-1].state.robot.x + 2.1,
+            samples[-1].state.robot.y + 2.5,
+        )
+    if scenario.name == "collision_home":
+        impact = [
+            sample.map_error
+            for sample in samples
+            if 6.618 <= sample.moment < 15.118 and math.isfinite(sample.map_error)
+        ]
+        recovered = [
+            sample.map_error
+            for sample in samples
+            if 25.0 <= sample.moment < 36.0 and math.isfinite(sample.map_error)
+        ]
+        result["impact_error_m"] = max(impact, default=math.inf)
+        result["recovered_error_m"] = (
+            statistics.median(recovered) if recovered else math.inf
+        )
     return result
 
 
@@ -120,25 +147,21 @@ def reaction(samples: list[Sample], visible: list[float]) -> float:
     return math.inf
 
 
-def gates(
-    scenario: Scenario, metrics: dict[str, float], limits: Limits
-) -> list[str]:
+def gates(scenario: Scenario, metrics: dict[str, float], limits: Limits) -> list[str]:
     """Return every unmet predeclared acceptance condition."""
     failures = []
-    if metrics.get("contacts", math.inf) != 0:
-        failures.append(
-            f"robot contacts: {int(metrics['contacts'])}, expected 0"
-        )
-    if scenario.name == "moving_stop":
+    if scenario.name != "collision_home" and metrics.get("contacts", math.inf) != 0:
+        failures.append(f"robot contacts: {int(metrics['contacts'])}, expected 0")
+    if scenario.name == "collision_home" and not metrics.get("contacts"):
+        failures.append("collision scenario did not hit the pallet")
+    if scenario.name in {"moving_stop", "map_expansion"}:
         distance = metrics.get("distance_m", math.inf)
         if not limits.distance[0] <= distance <= limits.distance[1]:
             failures.append(
                 f"following distance: {distance:.3f} m, expected {limits.distance[0]}-{limits.distance[1]} m"
             )
     expected = (
-        {"reaction_s": limits.reaction}
-        if scenario.name == "crossing_obstacle"
-        else {}
+        {"reaction_s": limits.reaction} if scenario.name == "crossing_obstacle" else {}
     )
     if scenario.name == "loss_recovery":
         expected["stop_s"] = limits.stopping
@@ -148,7 +171,26 @@ def gates(
     for name, limit in expected.items():
         value = metrics.get(name, math.inf)
         if not math.isfinite(value) or value > limit:
-            failures.append(
-                f"{name}: {value:.3f} s, expected at most {limit:.3f} s"
-            )
+            failures.append(f"{name}: {value:.3f} s, expected at most {limit:.3f} s")
+    if scenario.name in {
+        "map_expansion",
+        "home_return",
+        "collision_home",
+    } and not metrics.get("map_growth_cells"):
+        failures.append("map_growth_cells: missing expansion evidence")
+    if scenario.name == "map_expansion":
+        if not metrics.get("frontier_goals"):
+            failures.append("map expansion did not use a reachable frontier goal")
+        if not metrics.get("direct_goals"):
+            failures.append("map expansion did not restore ordinary following")
+    if (
+        scenario.name in {"home_return", "collision_home"}
+        and metrics.get("home_error_m", math.inf) > 0.25
+    ):
+        failures.append("robot did not return within 0.25 m of home")
+    if scenario.name == "collision_home":
+        if metrics.get("impact_error_m", 0.0) < 0.3:
+            failures.append("collision did not produce at least 0.30 m of drift")
+        if metrics.get("recovered_error_m", math.inf) > 0.25:
+            failures.append("RTAB-Map did not recover the pose within 0.25 m")
     return failures

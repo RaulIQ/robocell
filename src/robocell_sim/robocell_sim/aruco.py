@@ -84,7 +84,7 @@ images = Subscriber(
 depths = Subscriber(
     node,
     Image,
-    "/camera/depth/registered/image_raw",
+    "/camera/depth_registered/image_raw",
     qos_profile=qos_profile_sensor_data,
 )
 calibrations = Subscriber(

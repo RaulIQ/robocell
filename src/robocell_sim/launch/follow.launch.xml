@@ -1,6 +1,12 @@
 <launch>
   <arg name="following_distance" default="1.0" description="Distance in meters between the approach point and target"/>
+  <arg name="recover" default="false" description="Enable experimental recovery while mapping with depth"/>
+  <arg name="localize" default="false" description="Localize against an existing RTAB-Map database"/>
+  <arg name="grid_range" default="3.0" description="Maximum occupancy-grid depth range in meters"/>
+  <arg name="rtabmap_database" default="$(env HOME)/.ros/robocell-rtabmap.db" description="RTAB-Map session database"/>
   <arg name="scan_source" default="depth" description="Source of Nav2 obstacle scans: lidar or depth"/>
+  <arg name="slam" default="false" description="Build an occupancy map while following"/>
+  <arg name="slam_params_file" default="$(find-pkg-share robocell_sim)/config/slam.yaml" description="SLAM Toolbox configuration for lidar follow mode"/>
   <let name="nav_scan" value="$(eval &quot;'/scan/navigation' if '$(var scan_source)' == 'depth' else '/scan'&quot;)"/>
   <arg name="fake_target" default="false" description="Enable the movable follow cube"/>
   <arg name="fake_obstacle" default="false" description="Enable the movable validation obstacle"/>
@@ -19,9 +25,11 @@
   <arg name="nav_params" default="$(find-pkg-share robocell_sim)/config/follow.yaml" description="Nav2 and velocity routing parameters"/>
   <include file="$(find-pkg-share robocell_sim)/launch/workshop.launch.xml">
     <arg name="fixed_odom" value="false"/>
+    <arg name="rgb_decimation" value="2"/>
     <arg name="target_topic" value="/target/ground_truth"/>
     <arg name="target_frame" value="odom"/>
     <arg name="scan_source" value="$(var scan_source)"/>
+    <arg name="slam" value="$(var slam)"/>
     <arg name="fake_target" value="$(var fake_target)"/>
     <arg name="fake_obstacle" value="$(var fake_obstacle)"/>
     <arg name="target_spawn" value="$(var target_spawn)"/>
@@ -45,6 +53,22 @@
     <param name="capacity" value="$(eval &quot;32 if '$(var scan_source)' == 'depth' else 8&quot;)"/>
     <param name="transform_timeout" value="$(eval &quot;1.5 if '$(var scan_source)' == 'depth' else 0.5&quot;)"/>
   </node>
+  <group if="$(var slam)">
+    <set_remap from="/scan/slam" to="/scan/navigation"/>
+    <include file="$(find-pkg-share robocell_sim)/launch/follow_slam.launch.xml">
+      <arg name="slam_params_file" value="$(var slam_params_file)"/>
+      <arg name="scan_source" value="$(var scan_source)"/>
+      <arg name="recover" value="$(var recover)"/>
+      <arg name="localize" value="$(var localize)"/>
+      <arg name="rtabmap_database" value="$(var rtabmap_database)"/>
+      <arg name="grid_range" value="$(var grid_range)"/>
+      <arg name="register_depth" value="$(eval &quot;'$(var fake_target)' != 'true'&quot;)"/>
+      <arg name="scan_topic" value="/scan/navigation"/>
+    </include>
+    <node if="$(var rviz)" name="map_view" pkg="rviz2" exec="rviz2" args="-d $(find-pkg-share robocell_sim)/rviz/mapping.rviz">
+      <param name="use_sim_time" value="true"/>
+    </node>
+  </group>
   <node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="depthimage_to_laserscan" exec="depthimage_to_laserscan_node" output="screen">
     <param name="use_sim_time" value="true"/>
     <param name="output_frame" value="camera_depth_frame"/>
@@ -69,7 +93,7 @@
     <remap from="depth/image_rect" to="/camera/depth/image_raw"/>
     <remap from="depth/camera_info" to="/camera/depth/camera_info"/>
     <remap from="rgb/camera_info" to="/camera/camera_info"/>
-    <remap from="depth_registered/image_rect" to="/camera/depth/registered/image_raw"/>
+    <remap from="depth_registered/image_rect" to="/camera/depth_registered/image_raw"/>
   </node>
   <node if="$(var fake_target)" pkg="robocell_sim" exec="aruco.py" output="screen">
     <param name="use_sim_time" value="true"/>
@@ -85,15 +109,31 @@
   </node>
   <node pkg="robocell_sim" exec="approached.py" output="screen">
     <param name="use_sim_time" value="true"/>
+    <param name="slam" value="$(var slam)"/>
     <param name="distance" value="$(var following_distance)"/>
   </node>
   <node pkg="nav2_planner" exec="planner_server" name="planner_server" output="screen">
     <param from="$(var nav_params)"/>
+    <param from="$(var nav_params)"/>
     <remap from="/scan" to="$(var nav_scan)"/>
   </node>
+  <group if="$(var slam)">
+    <push_ros_namespace namespace="home"/>
+    <node pkg="robocell_sim" exec="charted.py" output="screen">
+      <param name="use_sim_time" value="true"/>
+    </node>
+    <node pkg="nav2_planner" exec="planner_server" name="planner_server" output="screen">
+      <param from="$(find-pkg-share robocell_sim)/config/home.yaml"/>
+      <remap from="plan" to="/plan"/>
+    </node>
+    <node pkg="nav2_lifecycle_manager" exec="lifecycle_manager" name="lifecycle_manager" output="screen">
+      <param from="$(find-pkg-share robocell_sim)/config/home.yaml"/>
+    </node>
+  </group>
   <node pkg="nav2_controller" exec="controller_server" name="controller_server" output="screen">
     <param from="$(var nav_params)"/>
     <param name="FollowPath.CostCritic.consider_footprint" value="$(var fake_target)"/>
+    <param name="HomePath.CostCritic.consider_footprint" value="$(var fake_target)"/>
     <param name="FollowPath.TargetCritic.enabled" value="$(var fake_target)"/>
     <remap from="/scan" to="$(var nav_scan)"/>
     <remap from="cmd_vel" to="/cmd_vel_nav"/>
@@ -103,6 +143,8 @@
   </node>
   <node pkg="nav2_bt_navigator" exec="bt_navigator" name="bt_navigator" output="screen">
     <param from="$(var nav_params)"/>
+    <param from="$(var nav_params)"/>
+    <param name="global_frame" value="$(eval &quot;'map' if '$(var slam)' == 'true' else 'odom'&quot;)"/>
     <param name="default_nav_to_pose_bt_xml" value="$(var follow_tree)"/>
   </node>
   <node pkg="nav2_lifecycle_manager" exec="lifecycle_manager" name="lifecycle_manager_navigation" output="screen">

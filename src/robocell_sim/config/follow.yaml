@@ -26,6 +26,7 @@ controller_server:
     odom_topic: /odometry/filtered
     controller_plugins:
     - FollowPath
+    - HomePath
     goal_checker_plugins:
     - goal_checker
     progress_checker_plugins:
@@ -68,6 +69,13 @@ controller_server:
       - PreferForwardCritic
       TargetCritic:
         enabled: false
+    HomePath:
+      plugin: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
+      desired_linear_vel: 0.22
+      lookahead_dist: 0.35
+      rotate_to_heading_angular_vel: 0.6
+      use_rotate_to_heading: true
+      use_collision_detection: true
 global_costmap:
   global_costmap:
     ros__parameters:
@@ -82,7 +90,15 @@ global_costmap:
       - inflation_layer
       obstacle_layer:
         plugin: nav2_costmap_2d::ObstacleLayer
-        observation_sources: scan
+        observation_sources: scan floor
+        floor:
+          topic: /camera/depth/points
+          data_type: PointCloud2
+          min_obstacle_height: -0.05
+          max_obstacle_height: 0.05
+          marking: false
+          clearing: true
+          raytrace_max_range: 4.25
         scan:
           topic: /scan
           data_type: LaserScan
@@ -120,7 +136,15 @@ local_costmap:
       - inflation_layer
       obstacle_layer:
         plugin: nav2_costmap_2d::ObstacleLayer
-        observation_sources: scan
+        observation_sources: scan floor
+        floor:
+          topic: /camera/depth/points
+          data_type: PointCloud2
+          min_obstacle_height: -0.05
+          max_obstacle_height: 0.05
+          marking: false
+          clearing: true
+          raytrace_max_range: 4.25
         scan:
           topic: /scan
           data_type: LaserScan

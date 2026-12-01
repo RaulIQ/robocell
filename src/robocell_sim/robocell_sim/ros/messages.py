@@ -3,6 +3,8 @@
 from geometry_msgs.msg import (  # type: ignore[import-untyped]  # ROS generates message modules without types
     Point,
     PoseStamped,
+    Transform,
+    TransformStamped,
     Vector3,
 )
 from sensor_msgs.msg import (  # type: ignore[import-untyped]  # ROS generates message modules without types
@@ -27,7 +29,9 @@ __all__ = [
     "Image",
     "Point",
     "PoseStamped",
+    "Transform",
     "TransformException",
     "TransformListener",
+    "TransformStamped",
     "Vector3",
 ]

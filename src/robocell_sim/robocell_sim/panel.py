@@ -7,11 +7,13 @@ import math
 import queue
 import threading
 import tkinter as tk
+from collections.abc import Callable
 from contextlib import suppress
 from tkinter import ttk
 from typing import TYPE_CHECKING
 
 import rclpy
+from action_msgs.msg import GoalStatus  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from rclpy.action.client import ActionClient, ClientGoalHandle
 from rclpy.executors import ExternalShutdownException
@@ -24,14 +26,25 @@ from robocell_sim.display.implementations.control.layout import Layout, controls
 from robocell_sim.display.implementations.control.readings import Readings
 from robocell_sim.robot.implementations.command.held import Held
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
+from robocell_sim.ros.implementations.command.homed import (
+    HOME_CONTROLLER,
+    HOME_TREE,
+    Homed,
+)
 from robocell_sim.ros.implementations.command.manual import Manual, Twist
 from robocell_sim.ros.implementations.command.navigated import Navigated
 from robocell_sim.ros.implementations.command.requested import Requested
 from robocell_sim.ros.implementations.settings.declared import Declared
 from robocell_sim.ros.interfaces.follow_request import String
-from robocell_sim.ros.messages import PoseStamped
+from robocell_sim.ros.messages import (
+    Buffer,
+    PoseStamped,
+    TransformListener,
+)
 
 if TYPE_CHECKING:
+    from rclpy.task import Future
+
     from robocell_sim.ros.interfaces.topic import Topic
 
 
@@ -63,6 +76,12 @@ navigation = (
     if cube is not None
     else None
 )
+home_buffer = (
+    Buffer(node=node) if settings.flag("slam", default=False) else None
+)
+home_listener = (
+    TransformListener(home_buffer, node) if home_buffer is not None else None
+)
 window = tk.Tk()
 frame, linear, angular, status = Layout(window)()
 selection = tk.StringVar(window, value="Robot")
@@ -73,6 +92,8 @@ pursuit = [Pursuit(_intent="stop", _stage="idle", _visible=False)]
 following = ttk.Label(frame)
 actions: list[Navigated] = []
 requests: list[Requested] = []
+home_updates: list[Callable[[], None]] = []
+home_stops: list[Callable[[], None]] = []
 focused = threading.Event()
 closed = threading.Event()
 releases: dict[str, str] = {}
@@ -129,21 +150,38 @@ def pulse() -> None:
     rclpy.spin_once(node, timeout_sec=0)
     if requests:
         requests[0].expire()
+    for update in home_updates:
+        update()
     if focused.is_set() and intent().velocity() != (0.0, 0.0):
         publish()
     window.after(50, pulse)
 
 
+def stop() -> None:
+    """Stop manual motion and cancel a return in progress."""
+    keys.stop()
+    for cancel in home_stops:
+        cancel()
+
+
+def press(event: tk.Event[tk.Misc]) -> str:
+    """Apply the stop shortcuts to Home as well as manual motion."""
+    if focused.is_set() and event.keysym in {"Escape", "space", "k"}:
+        for cancel in home_stops:
+            cancel()
+    return keys.press(event)
+
+
 def close() -> None:
     """Send zero before closing the window and releasing ROS resources."""
     if not closed.is_set():
-        keys.stop()
+        stop()
         closed.set()
         window.destroy()
 
 
 keys = Keyboard(window, commands, (focused, releases), publish)
-controls(frame, keys)
+controls(frame, keys, stop)
 if cube is not None:
     for column, name in enumerate(("Robot", "Cube")):
         ttk.Radiobutton(
@@ -167,7 +205,132 @@ if cube is not None:
         )
     follow_button.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(8, 0))
     following.grid(row=9, column=0, columnspan=2, sticky="w")
-window.bind("<KeyPress>", keys.press)
+
+
+def configure_home(
+    buffer: Buffer, navigation: ActionClient, requested: Requested, view: Labeled
+) -> None:
+    """Connect Home to the panel and coordinate ownership of Nav2."""
+    home_button = ttk.Button(frame, text="Home")
+    home_status = ttk.Label(frame)
+    home_view = Labeled(home_status, home_button)
+    home_queue: list[PoseStamped] = []
+    home_goals: list[ClientGoalHandle] = []
+    home_pending = False
+    home_canceling = False
+
+    def finished_home(future: Future) -> None:
+        """Release navigation ownership when Nav2 reports a terminal result."""
+        response = future.result()  # type: ignore[no-untyped-call]
+        result = response.status if response is not None else None
+        reset_home(
+            {
+                GoalStatus.STATUS_SUCCEEDED: "Home reached",
+                GoalStatus.STATUS_CANCELED: "Home canceled",
+            }.get(result, "Home navigation ended")
+        )
+
+    def reset_home(message: str) -> None:
+        """Allow the operator to select another navigation mode."""
+        nonlocal home_pending, home_canceling
+        home_pending = False
+        home_canceling = False
+        home_queue.clear()
+        home_goals.clear()
+        home_view.button("Home")
+        home_view.enabled(value=True)
+        home_view.status(message)
+        if pursuit[0] != pursuit[0].goal("pending"):
+            view.enabled(value=True)
+
+    def cancel_home() -> None:
+        """Stop the robot even if goal acceptance is still pending."""
+        nonlocal home_canceling
+        if home_queue:
+            reset_home("Home canceled")
+        elif (home_pending or home_goals) and not home_canceling:
+            home_canceling = True
+            topic.publish(Twist())
+            home_view.enabled(value=False)
+            home_view.status("Canceling home")
+            if home_goals:
+                home_goals[0].cancel_goal_async().add_done_callback(canceled_home)
+
+    def canceled_home(future: Future) -> None:
+        """Restore the cancel control if Nav2 rejects the request."""
+        nonlocal home_canceling
+        response = future.result()  # type: ignore[no-untyped-call]
+        if home_goals and (response is None or not response.goals_canceling):
+            home_canceling = False
+            home_view.enabled(value=True)
+            home_view.status("Nav2 did not cancel Home")
+
+    def accepted_home(future: Future) -> None:
+        """Track the goal handle and honor cancellation requested in flight."""
+        nonlocal home_pending
+        home_pending = False
+        goal = future.result()  # type: ignore[no-untyped-call]
+        if goal is None or not goal.accepted:
+            reset_home("Home canceled" if home_canceling else "Home goal rejected")
+            return
+        home_goals.append(goal)
+        goal.get_result_async().add_done_callback(finished_home)
+        if home_canceling:
+            goal.cancel_goal_async().add_done_callback(canceled_home)
+
+    def update_home() -> None:
+        """Send Home only after the previous Follow action has ended."""
+        nonlocal home_pending
+        if home_canceling:
+            topic.publish(Twist())
+        if not home_queue:
+            return
+        if pursuit[0] != pursuit[0].goal("idle"):
+            view.enabled(value=False)
+            return
+        if not navigation.server_is_ready():  # type: ignore[no-untyped-call]
+            reset_home("Nav2 unavailable")
+            return
+        view.enabled(value=False)
+        home_pending = True
+        navigation.send_goal_async(
+            NavigateToPose.Goal(
+                pose=home_queue.pop(),
+                controller_id=HOME_CONTROLLER,
+                behavior_tree=HOME_TREE,
+            )
+        ).add_done_callback(accepted_home)
+
+    def send_home(pose: PoseStamped) -> None:
+        """Queue the Home goal and release any active Follow request."""
+        keys.stop()
+        home_queue.append(pose)
+        home_view.button("Cancel home")
+        if pursuit[0].requested():
+            requested.toggle()
+        view.enabled(value=False)
+
+    def toggle_home() -> None:
+        """Start or cancel return with a single control."""
+        if home_queue or home_pending or home_goals:
+            keys.stop()
+            cancel_home()
+        else:
+            home.home()
+
+    home = Homed(
+        buffer, send_home, home_view, settings.number("home_yaw", math.pi / 2)
+    )
+    home_updates.append(update_home)
+    home_stops.append(cancel_home)
+    home_button.configure(command=toggle_home)
+    home_button.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+    home_status.grid(row=11, column=0, columnspan=2, sticky="w")
+
+
+if home_buffer is not None and navigation is not None and cube is not None:
+    configure_home(home_buffer, navigation, requested, view)
+window.bind("<KeyPress>", press)
 window.bind("<KeyRelease>", keys.release)
 window.bind("<FocusIn>", focus)
 window.bind("<FocusOut>", focus)

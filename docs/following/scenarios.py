@@ -79,6 +79,51 @@ def scenarios() -> tuple[Scenario, ...]:
     )
 
 
+def target_origin(scenario: Scenario) -> tuple[float, float, float]:
+    """Start map expansion beyond the initial range of the occupancy grid."""
+    return (1.5 if scenario.name == "map_expansion" else -1.1, -2.5, 0.0)
+
+
+def expansion() -> Scenario:
+    """Move the target through space discovered during continued following."""
+    return Scenario(
+        "map_expansion",
+        40.0,
+        (Phase(1.0, 13.0, (-0.12, 0.0), (0.0, 0.0)),),
+        (30.0, 38.0),
+    )
+
+
+def home_return() -> Scenario:
+    """Leave the initial area and return home through the current map."""
+    return Scenario(
+        "home_return",
+        45.0,
+        (Phase(0.0, 12.0, (0.18, 0.0), (0.0, 0.0)),),
+        None,
+    )
+
+
+def collision_return() -> Scenario:
+    """Hit the pallet, relocalize on known features and return home."""
+    return Scenario("collision_home", 75.0, (), None)
+
+
+def manual(scenario: Scenario, moment: float) -> Velocity:
+    """Drive the collision fixture without using pose feedback."""
+    if scenario.name != "collision_home":
+        return (0.0, 0.0)
+    if 4.0 <= moment < 6.618:
+        return (0.0, 0.6)
+    if 6.618 <= moment < 12.118:
+        return (0.26, 0.0)
+    if 12.118 <= moment < 15.118:
+        return (-0.18, 0.0)
+    if 15.118 <= moment < 17.736:
+        return (0.0, -0.6)
+    return (0.0, 0.0)
+
+
 def command(scenario: Scenario, moment: float) -> tuple[Velocity, Velocity]:
     """Select the deterministic prop commands at a simulation timestamp."""
     for phase in scenario.phases:

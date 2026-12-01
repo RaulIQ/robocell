@@ -10,7 +10,14 @@ from pathlib import Path
 
 from docs.following.execution import execute
 from docs.following.report import write
-from docs.following.scenarios import LIMITS, scenarios
+from docs.following.scenarios import (
+    LIMITS,
+    collision_return,
+    expansion,
+    home_return,
+    scenarios,
+    target_origin,
+)
 
 
 def main() -> int:
@@ -20,14 +27,22 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--domain", type=int, default=74)
     parser.add_argument(
-        "--scenario", choices=[scenario.name for scenario in scenarios()]
+        "--scenario",
+        choices=[scenario.name for scenario in scenarios()]
+        + [expansion().name, home_return().name, collision_return().name],
     )
     parser.add_argument("--show", action="store_true")
+    parser.add_argument(
+        "--slam",
+        action="store_true",
+        help="Map with D415 depth while following",
+    )
     arguments = parser.parse_args()
     selected = [
         scenario
-        for scenario in scenarios()
-        if arguments.scenario in {None, scenario.name}
+        for scenario in scenarios() + (expansion(), home_return(), collision_return())
+        if arguments.scenario == scenario.name
+        or (arguments.scenario is None and scenario.name != expansion().name)
     ]
     if not 0 <= arguments.domain <= 101 - len(selected):
         parser.error("The base ROS domain must leave room for every scenario")
@@ -43,8 +58,11 @@ def main() -> int:
         "limits": asdict(LIMITS),
         "control": "ros",
         "robot_spawn": [-2.1, -2.5, 0.0],
-        "target_spawn": [-1.1, -2.5, 0.2, 0.0],
+        "target_spawn": [*target_origin(selected[0])[:2], 0.2, 0.0],
         "show": arguments.show,
+        "slam": arguments.slam
+        or arguments.scenario
+        in {expansion().name, home_return().name, collision_return().name},
     }
     (arguments.output / "scenarios.json").write_text(
         json.dumps([asdict(scenario) for scenario in selected], indent=2) + "\n"
@@ -61,14 +79,15 @@ def main() -> int:
             arguments.seed,
             arguments.domain + index,
             arguments.show,
+            slam=arguments.slam
+            or scenario.name
+            in {expansion().name, home_return().name, collision_return().name},
         )
         records.append(record)
         failures = record.outcome["failures"]
         print(
             f"{'PASS' if not failures else 'FAIL'} {scenario.name}: "
-            + (
-                "; ".join(failures) if failures else "all acceptance limits met"
-            ),
+            + ("; ".join(failures) if failures else "all acceptance limits met"),
             flush=True,
         )
     write(arguments.output, profile, records)

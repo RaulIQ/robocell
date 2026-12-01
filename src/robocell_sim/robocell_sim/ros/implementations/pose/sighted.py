@@ -31,7 +31,10 @@ class Sighted(Sighting):
     def report(self, current: str) -> None:
         """Publish and log each target-state transition once."""
         previous, stamp = self._state[0]
-        if previous == current:
+        if previous == current or (
+            previous == "detected"
+            and self._clock.now() - stamp <= _TIMEOUT
+        ):
             return
         self._state[0] = current, stamp
         self._topics[0].publish(String(data=current))

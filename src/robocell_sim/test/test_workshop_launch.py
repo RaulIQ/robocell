@@ -48,6 +48,8 @@ def test_workshop_launch_opens_an_optional_control_panel() -> None:
                     None,
                     {
                         "fake_target": "$(var fake_target)",
+                        "slam": "$(var slam)",
+                        "home_yaw": "$(var robot_yaw)",
                         "speed": "$(var speed)",
                         "turn": "$(var turn)",
                     },
@@ -95,6 +97,7 @@ def test_workshop_launch_passes_window_flags_to_the_simulator() -> None:
                 (
                     "--headless=$(var headless) --duration=$(var duration) "
                     "--route=$(var route) --camera=$(var camera) "
+                    "--rgb-decimation=$(var rgb_decimation) "
                     "--radar=$(var radar) --survey=$(var survey) "
                     "--lidar-range-max=$(var lidar_range_max) "
                     "--scan-source=$(var scan_source) "

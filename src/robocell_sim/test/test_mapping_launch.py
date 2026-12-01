@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-import yaml
 from defusedxml import ElementTree
 from hamcrest import assert_that, equal_to
 
@@ -53,9 +52,7 @@ def test_mapping_launch_activates_slam_on_simulated_time() -> None:
 
 def test_mapping_launch_selects_the_map_view() -> None:
     """RViz uses map as its fixed frame in mapping mode."""
-    launch = ElementTree.parse(
-        Path(__file__).parents[1] / "launch/mapping.launch.xml"
-    )
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/mapping.launch.xml")
     assert_that(
         (
             [
@@ -64,9 +61,7 @@ def test_mapping_launch_selects_the_map_view() -> None:
             ],
             [
                 argument.get("value")
-                for argument in launch.findall(
-                    "./include/arg[@name='rviz_config']"
-                )
+                for argument in launch.findall("./include/arg[@name='rviz_config']")
             ],
         ),
         equal_to(
@@ -91,8 +86,7 @@ def test_mapping_launch_rectifies_driver_scans_on_simulated_time() -> None:
             for node in ElementTree.parse(
                 Path(__file__).parents[1] / "launch/mapping.launch.xml"
             ).iter("node")
-            if node.get("pkg") == "robocell_scan"
-            and node.get("exec") == "slam_scan"
+            if node.get("pkg") == "robocell_scan" and node.get("exec") == "slam_scan"
         ],
         equal_to([{"use_sim_time": "true"}]),
         "mapping did not start the fixed-grid adapter on simulated time",
@@ -118,9 +112,7 @@ def test_mapping_launch_accepts_a_recorded_slam_configuration() -> None:
 
 def test_mapping_launch_selects_the_camera_producer_for_slam() -> None:
     """The camera converter sends its sector scan to the SLAM adapter."""
-    root = ElementTree.parse(
-        Path(__file__).parents[1] / "launch/mapping.launch.xml"
-    )
+    root = ElementTree.parse(Path(__file__).parents[1] / "launch/mapping.launch.xml")
     assert_that(
         [
             node.get("to")
@@ -133,25 +125,239 @@ def test_mapping_launch_selects_the_camera_producer_for_slam() -> None:
     )
 
 
-def test_mapping_launch_keeps_depth_scans_on_the_filtered_odometry() -> None:
-    """Depth mode rejects ambiguous local matches from its narrow sector."""
-    selection = next(
-        argument
-        for argument in ElementTree.parse(
-            Path(__file__).parents[1] / "launch/mapping.launch.xml"
-        ).iter("arg")
-        if argument.get("name") == "slam_params_file"
-    ).get("default", "")
-    config = yaml.safe_load(
-        (Path(__file__).parents[1] / "config/slam_depth.yaml").read_text()
-    )["slam_toolbox"]["ros__parameters"]
+def test_mapping_launch_starts_slam_toolbox_only_for_lidar() -> None:
+    """RTAB-Map replaces SLAM Toolbox when the depth source is selected."""
+    assert_that(
+        [
+            include.get("if")
+            for include in ElementTree.parse(
+                Path(__file__).parents[1] / "launch/mapping.launch.xml"
+            ).iter("include")
+            if include.get("file", "").endswith("online_async_launch.py")
+        ],
+        equal_to(["$(eval \"'$(var scan_source)' == 'lidar'\")"]),
+        "depth mode did not leave map to odom to RTAB-Map alone",
+    )
+
+
+def test_mapping_launch_registers_and_synchronizes_rgbd_frames() -> None:
+    """Depth is reprojected into the RGB camera before exact synchronization."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
+    nodes = [
+        node
+        for node in launch.iter("node")
+        if node.get("pkg") in {"depth_image_proc", "rtabmap_sync"}
+    ]
+    assert_that(
+        [
+            (
+                node.get("exec"),
+                {
+                    parameter.get("name"): parameter.get("value")
+                    for parameter in node.iter("param")
+                    if parameter.get("name") in {"approx_sync", "decimation"}
+                },
+                {remap.get("from"): remap.get("to") for remap in node.iter("remap")},
+            )
+            for node in nodes
+        ],
+        equal_to(
+            [
+                (
+                    "register_node",
+                    {},
+                    {
+                        "depth/image_rect": "/camera/depth/image_raw",
+                        "depth/camera_info": "/camera/depth/camera_info",
+                        "rgb/camera_info": "/camera/camera_info",
+                        "depth_registered/image_rect": (
+                            "/camera/depth_registered/image_raw"
+                        ),
+                    },
+                ),
+                (
+                    "rgbd_sync",
+                    {"approx_sync": "false", "decimation": "2"},
+                    {
+                        "rgb/image": "/camera/image_raw",
+                        "depth/image": "/camera/depth_registered/image_raw",
+                        "rgb/camera_info": "/camera/camera_info",
+                        "rgbd_image": "/camera/rgbd_image",
+                    },
+                ),
+            ]
+        ),
+        "RGB and depth were not registered and synchronized into one RGB-D frame",
+    )
+
+
+def test_mapping_launch_uses_visual_pose_without_duplicate_odom_tf() -> None:
+    """Visual odometry is diagnostic and RTAB-Map alone owns map to odom."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
+    nodes = [
+        node
+        for node in launch.iter("node")
+        if node.get("exec") in {"rgbd_odometry", "rtabmap"}
+    ]
+    assert_that(
+        [
+            (
+                node.get("exec"),
+                {
+                    parameter.get("name"): parameter.get("value")
+                    for parameter in node.iter("param")
+                    if parameter.get("name")
+                    in {
+                        "frame_id",
+                        "odom_frame_id",
+                        "map_frame_id",
+                        "publish_tf",
+                        "publish_null_when_lost",
+                        "subscribe_rgbd",
+                    }
+                },
+                {
+                    remap.get("from"): remap.get("to")
+                    for remap in node.iter("remap")
+                    if remap.get("from") in {"odom", "rgbd_image"}
+                },
+            )
+            for node in nodes
+        ],
+        equal_to(
+            [
+                (
+                    "rgbd_odometry",
+                    {
+                        "frame_id": "base_footprint",
+                        "odom_frame_id": "odom",
+                        "publish_tf": "false",
+                        "publish_null_when_lost": "false",
+                        "subscribe_rgbd": "true",
+                    },
+                    {
+                        "odom": "/visual/odometry",
+                        "rgbd_image": "/camera/rgbd_image",
+                    },
+                ),
+                (
+                    "rtabmap",
+                    {
+                        "frame_id": "base_footprint",
+                        "odom_frame_id": "odom",
+                        "map_frame_id": "map",
+                        "publish_tf": "true",
+                        "subscribe_rgbd": "true",
+                    },
+                    {
+                        "odom": "/odometry/filtered",
+                        "rgbd_image": "/camera/rgbd_image",
+                    },
+                ),
+            ]
+        ),
+        "visual odometry and RTAB-Map did not get separate diagnostic and TF roles",
+    )
+
+
+def test_mapping_launch_projects_filtered_rgbd_depth_to_the_rtabmap_grid() -> None:
+    """RTAB-Map builds the planar grid using obstacle heights in the depth frame."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
+    node = launch.find("./node[@exec='rtabmap']")
+    assert_that(
+        {
+            parameter.get("name"): parameter.get("value")
+            for parameter in node.iter("param")
+            if parameter.get("name", "").startswith("Grid/")
+        },
+        equal_to(
+            {
+                "Grid/3D": "'false'",
+                "Grid/Sensor": "'2'",
+                "Grid/RangeMax": "$(var grid_range)",
+                "Grid/NormalsSegmentation": "'false'",
+                "Grid/MaxGroundHeight": "'0.02'",
+                "Grid/MaxObstacleHeight": "'0.4'",
+                "Grid/RayTracing": "'true'",
+            }
+        ),
+        "RTAB-Map did not project filtered image depth into a 2D grid",
+    )
+
+
+def test_mapping_launch_keeps_the_planar_scan_for_registration() -> None:
+    """RTAB-Map consumes the planar scan alongside RGB-D frames."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
+    node = launch.find("./node[@exec='rtabmap']")
     assert_that(
         (
-            "slam_depth.yaml" in selection,
-            "scan_source" in selection,
-            config["use_scan_matching"],
-            config["do_loop_closing"],
+            node.find("param[@name='subscribe_scan']").get("value"),
+            node.find("param[@name='approx_sync']").get("value"),
+            node.find("remap[@from='scan']").get("to"),
+            launch.find("./arg[@name='scan_topic']").get("default"),
         ),
-        equal_to((True, True, False, False)),
-        "depth SLAM did not keep mapping on filtered odometry alone",
+        equal_to(("true", "true", "$(var scan_topic)", "/scan/slam")),
+        "RTAB-Map did not align the planar depth scan with RGB-D frames",
+    )
+
+
+def test_mapping_launch_reuses_the_database_in_localization_mode() -> None:
+    """Localization loads the recorded graph and keeps it fixed."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
+    node = launch.find("./node[@exec='rtabmap']")
+    parameters = {param.get("name"): param.get("value") for param in node.iter("param")}
+    assert_that(
+        (
+            node.get("args", ""),
+            parameters.get("database_path"),
+            parameters.get("Mem/IncrementalMemory"),
+            parameters.get("Mem/InitWMWithAllNodes"),
+            parameters.get("RGBD/StartAtOrigin"),
+        ),
+        equal_to(
+            (
+                "",
+                "$(var rtabmap_database)",
+                "'$(eval \"'false' if '$(var localize)' == 'true' else 'true'\")'",
+                "'$(eval \"'true' if '$(var localize)' == 'true' else 'false'\")'",
+                "'$(eval \"'true' if '$(var localize)' == 'true' else 'false'\")'",
+            )
+        ),
+        "RTAB-Map did not retain the saved graph for localization",
+    )
+
+
+def test_mapping_launch_uses_planar_icp_for_rgbd_scan_registration() -> None:
+    """Mapping and localization use planar ICP with separate search limits."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
+    node = launch.find("./node[@exec='rtabmap']")
+    parameters = {param.get("name"): param.get("value") for param in node.iter("param")}
+    assert_that(
+        (
+            parameters.get("Reg/Strategy"),
+            parameters.get("Reg/Force3DoF"),
+            parameters.get("RGBD/NeighborLinkRefining"),
+            parameters.get("Optimizer/GravitySigma"),
+            parameters.get("RGBD/ProximityPathMaxNeighbors"),
+            parameters.get("RGBD/ProximityMaxPaths"),
+            parameters.get("RGBD/ProximityGlobalScanMap"),
+            parameters.get("Icp/MaxCorrespondenceDistance"),
+            parameters.get("Icp/MaxRotation"),
+            parameters.get("Icp/PointToPlane"),
+        ),
+        equal_to(
+            (
+                "'1'",
+                "'true'",
+                "'True'",
+                "'0'",
+                "'10'",
+                "'$(eval \"'1' if '$(var localize)' == 'true' else '3'\")'",
+                "'false'",
+                "'$(eval \"'0.2' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else '0.1'\")'",
+                "'$(eval \"'0.15' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else '0.78'\")'",
+                "'$(eval \"'false' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else 'true'\")'",
+            )
+        ),
+        "mapping and localization did not use the configured planar ICP limits",
     )

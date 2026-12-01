@@ -13,7 +13,7 @@ The limits are fixed in `scenarios.py` before the run:
 
 | Check | Limit |
 | --- | --- |
-| Robot contacts | 0 in every scenario |
+| Robot contacts | 0 in every scenario except the deliberate pallet collision |
 | Median steady following distance | 0.7–1.3 m |
 | Obstacle reaction | At most 1.0 s |
 | Stop after the last valid observation | At most 1.5 s |
@@ -56,6 +56,62 @@ See the [machine-readable summary](results/summary.json),
 CSV samples and event timestamps remain in `log/follow-174-ros` and are not
 versioned.
 
+## Map expansion
+
+The `map_expansion` scenario runs for 40 seconds with depth-only sensing.
+The scenario limits occupancy mapping to 2 m so the camera can
+observe the cube before its approach point enters the map. The cube then
+moves toward the robot. While the stand-off approach point is unknown, the approach node
+offers a reachable frontier toward it. When a known free route connects
+the robot to the stand-off point, ordinary following resumes. The scenario
+requires map growth and evidence of both goal modes.
+
+```bash
+python -m docs.following.validate \
+  --scenario map_expansion --seed 174 --output log/map-expansion-166
+```
+
+## Return home
+
+The `home_return` scenario leaves the initial area for 12 seconds, requests
+Home and gives the robot the rest of a 45-second run to return. It passes
+only when the final position is within 0.25 m of the initial pose, the map
+keeps growing and no contact occurs. Seed 174 returned within 0.131 m with
+zero contacts and 1207 new known free cells.
+
+```bash
+python -m docs.following.validate \
+  --scenario home_return --seed 174 --output log/home-return
+```
+
+The Home button uses the independent `HomePath` MPPI controller with target
+scoring disabled. A dedicated behavior tree without `GoalUpdater` prevents
+ArUco observations from replacing the home goal. A preliminary spin reveals
+surrounding space before planning. See the [summary](results/home-return-summary.json),
+[report](results/home-return-report.md),
+[trajectory](results/home-return-trajectories.png) and
+[final map](results/home-return-map.png).
+
+## Collision recovery and Home
+
+The `collision_home` scenario uses RTAB-Map with experimental recovery. It
+maps the initial view, turns toward the low pallet and drives into it until
+wheel odometry diverges from MuJoCo. It then reverses, turns back toward the
+mapped view and waits for accepted matches before requesting Home. Ground
+truth measures the error but never controls the robot or RTAB-Map.
+
+```bash
+python -m docs.following.validate \
+  --scenario collision_home --seed 174 --output log/collision-home
+```
+
+The run passes only with physical pallet contact, at least 0.30 m of drift
+during impact, a corrected map-pose error below 0.25 m before Home, new known
+free cells and a final ground-truth position within 0.25 m of the start.
+Seed 174 passed with 0.987 m impact drift, 0.0019 m corrected pose error,
+1504 new known free cells and a 0.116 m Home error. RTAB-Map switched from
+mapping to localization and back to mapping before the successful return.
+
 ## Reproduce
 
 Build the development image and run the suite from the repository root:
@@ -86,7 +142,8 @@ python -m docs.following.validate \
   --scenario loss_recovery --seed 174 --output log/follow-174-loss
 ```
 
-Add `--show` to run that scenario with the MuJoCo viewer and RViz. The
+Add `--slam` to build a global map with D415 while preserving rolling-costmap
+navigation. Add `--show` to run that scenario with the MuJoCo viewer and RViz. The
 report is written to `report.md`, `summary.json`, scenario CSV files and
 PNG plots in the selected output directory. Existing output directories
 are refused.
