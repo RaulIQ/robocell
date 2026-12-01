@@ -87,6 +87,9 @@ def measure(
     if scenario.name in {"map_expansion", "home_return", "collision_home"}:
         cells = events.get("free_cells", [])
         result["map_growth_cells"] = cells[-1] - cells[0] if len(cells) > 1 else 0.0
+    if scenario.name == "map_expansion":
+        result["frontier_goals"] = float(len(events.get("frontier_goal", [])))
+        result["direct_goals"] = float(len(events.get("direct_goal", [])))
     if scenario.name in {"home_return", "collision_home"} and samples:
         result["home_error_m"] = math.hypot(
             samples[-1].state.robot.x + 2.1,
@@ -175,6 +178,11 @@ def gates(scenario: Scenario, metrics: dict[str, float], limits: Limits) -> list
         "collision_home",
     } and not metrics.get("map_growth_cells"):
         failures.append("map_growth_cells: missing expansion evidence")
+    if scenario.name == "map_expansion":
+        if not metrics.get("frontier_goals"):
+            failures.append("map expansion did not use a reachable frontier goal")
+        if not metrics.get("direct_goals"):
+            failures.append("map expansion did not restore ordinary following")
     if (
         scenario.name in {"home_return", "collision_home"}
         and metrics.get("home_error_m", math.inf) > 0.25

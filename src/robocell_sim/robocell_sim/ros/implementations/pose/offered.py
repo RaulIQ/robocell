@@ -8,7 +8,7 @@ from typing import final, override
 from rclpy.time import Time
 
 from robocell_sim.hardware.interfaces.report import Report
-from robocell_sim.ros.implementations.pose.goal import Goal
+from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
 from robocell_sim.ros.messages import Buffer, PoseStamped, TransformException
 
 
@@ -19,7 +19,7 @@ class Offered(Report):
 
     _observations: deque[PoseStamped]
     _buffer: Buffer
-    _goal: Goal
+    _goal: Callable[[PoseStamped, tuple[float, float]], PoseStamped]
     _output: tuple[
         Callable[[PoseStamped], None],
         Callable[[int], bool],
@@ -39,6 +39,6 @@ class Offered(Report):
                 robot = self._buffer.lookup_transform(
                     "odom", "base_footprint", Time()
                 ).transform.translation
-            except TransformException:
+                topic(self._goal(observation, (robot.x, robot.y)))
+            except (TransformException, UnreachableError):
                 return
-            topic(self._goal(observation, (robot.x, robot.y)))

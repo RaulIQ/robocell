@@ -13,12 +13,21 @@ def test_boundary_uses_the_known_side_of_an_unknown_goal() -> None:
     )
 
 
+def test_boundary_starts_from_the_robots_unknown_cell() -> None:
+    """The robot pose seeds the search despite unknown occupancy."""
+    assert_that(
+        Boundary((-1, 0, -1), 3).choose((0, 0), (2, 0)),
+        equal_to(((1, 0),)),
+        "the unknown robot cell cannot prevent a frontier search",
+    )
+
+
 def test_boundary_cannot_choose_a_disconnected_frontier() -> None:
     """A frontier beyond an occupied cell is outside the reachable area."""
     assert_that(
         Boundary((0, 99, 0, -1), 4).choose((0, 0), (3, 0)),
         equal_to(()),
-        "the isolated frontier was offered",
+        "the isolated frontier cannot be offered",
     )
 
 

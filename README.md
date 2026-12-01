@@ -682,6 +682,9 @@ in `odom` and the same ArUco approach goal as without SLAM. A second RViz
 window opens with `mapping.rviz` and the global `/map` in its own `map` frame.
 RTAB-Map combines filtered odometry with RGB-D and planar-scan registration.
 The RPLIDAR driver and its `/scan` stream remain disabled in this mode.
+When the observed cube lies in unknown space, the approach node chooses the
+nearest connected frontier and updates that intermediate goal as the map
+grows. Ordinary stand-off following resumes when the target becomes known.
 
 With SLAM enabled, **Home** ends target following and returns to the initial
 map pose. Home plans on the accumulated SLAM map and uses measured robot

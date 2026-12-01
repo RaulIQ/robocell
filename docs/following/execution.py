@@ -135,6 +135,17 @@ class Collector:
         """Record valid camera acquisitions for latency measurements."""
         self._events["detection"].append(stamp(message))
 
+    def goal(self, message: PoseStamped) -> None:
+        """Distinguish intermediate frontier goals from ordinary approaches."""
+        state = self._state[0]
+        target = state.target
+        if math.hypot(target.x - state.robot.x, target.y - state.robot.y) < 1.3:
+            return
+        goal = world(message.pose.position.x, message.pose.position.y, 0.0)
+        separation = math.hypot(goal.x - target.x, goal.y - target.y)
+        name = "direct_goal" if abs(separation - 1.0) <= 0.2 else "frontier_goal"
+        self._events[name].append(self.moment())
+
     def command(self, message: Twist) -> None:
         """Record the velocity actually selected by the multiplexer."""
         moment, speed, _, status, error = self._response[0]
@@ -218,6 +229,8 @@ def collector(scenario: Scenario) -> Collector:
             "visible": [],
             "contact": [],
             "free_cells": [],
+            "frontier_goal": [],
+            "direct_goal": [],
         },
         [
             State(
@@ -298,6 +311,7 @@ def execute(
             PoseStamped, "/obstacle/ground_truth", evidence.obstacle, 1
         ),
         node.create_subscription(PoseStamped, "/target/pose", evidence.observation, 1),
+        node.create_subscription(PoseStamped, "/goal_update", evidence.goal, 1),
         node.create_subscription(Twist, "/cmd_vel", evidence.command, 10),
         node.create_subscription(String, "/contacts", evidence.contact, 10),
         node.create_subscription(

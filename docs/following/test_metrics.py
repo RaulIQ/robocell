@@ -92,11 +92,37 @@ def test_map_expansion_requires_map_growth_and_normal_following() -> None:
     assert_that(
         gates(
             scenario,
-            {"contacts": 0.0, "distance_m": 1.0, "map_growth_cells": 42.0},
+            {
+                "contacts": 0.0,
+                "distance_m": 1.0,
+                "map_growth_cells": 42.0,
+                "frontier_goals": 1.0,
+                "direct_goals": 1.0,
+            },
             Limits((0.7, 1.3), 1.0, 1.5, 3.0),
         ),
         equal_to([]),
         "the map expansion gates accepted incomplete evidence",
+    )
+
+
+def test_map_expansion_rejects_direct_goals_without_a_frontier() -> None:
+    """Map growth cannot substitute for an intermediate frontier goal."""
+    scenario = Scenario("map_expansion", 40.0, (), (30.0, 38.0))
+    assert_that(
+        gates(
+            scenario,
+            {
+                "contacts": 0.0,
+                "distance_m": 1.0,
+                "map_growth_cells": 42.0,
+                "frontier_goals": 0.0,
+                "direct_goals": 1.0,
+            },
+            LIMITS,
+        ),
+        equal_to(["map expansion did not use a reachable frontier goal"]),
+        "the map expansion gates accepted direct goals alone",
     )
 
 

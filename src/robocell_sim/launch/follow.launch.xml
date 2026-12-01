@@ -107,6 +107,7 @@
   </node>
   <node pkg="robocell_sim" exec="approached.py" output="screen">
     <param name="use_sim_time" value="true"/>
+    <param name="slam" value="$(var slam)"/>
     <param name="distance" value="$(var following_distance)"/>
   </node>
   <node pkg="nav2_planner" exec="planner_server" name="planner_server" output="screen">

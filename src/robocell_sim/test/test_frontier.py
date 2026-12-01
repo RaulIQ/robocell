@@ -1,0 +1,86 @@
+"""Tests for goals selected against the current occupancy map."""
+
+from collections import deque
+from copy import deepcopy
+from dataclasses import dataclass
+from typing import final, override
+
+import pytest
+from hamcrest import assert_that, equal_to
+from nav_msgs.msg import OccupancyGrid  # type: ignore[import-untyped]
+from rclpy.time import Time
+from robocell_sim.robot.implementations.following.approached import Approached
+from robocell_sim.ros.implementations.pose.frontier import Frontiers, _Transforms
+from robocell_sim.ros.implementations.pose.goal import Goal
+from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
+from robocell_sim.ros.messages import PoseStamped, TransformStamped
+
+
+@final
+@dataclass(frozen=True)
+class Frame(_Transforms):
+    """Provide an identity map-to-odometry transform."""
+
+    _transform: TransformStamped
+
+    @override
+    def lookup_transform(
+        self, target_frame: str, source_frame: str, time: Time
+    ) -> TransformStamped:
+        """Return the identity transform for metric map coordinates."""
+        result = deepcopy(self._transform)
+        result.header.frame_id = target_frame
+        result.child_frame_id = source_frame
+        result.header.stamp = time.to_msg()
+        return result
+
+
+def grid(cells: tuple[int, ...], width: int) -> OccupancyGrid:
+    """Create a one-meter grid with integer cell centers."""
+    message = OccupancyGrid()
+    message.header.frame_id = "map"
+    message.info.resolution = 1.0
+    message.info.width = width
+    message.info.height = len(cells) // width
+    message.info.origin.position.x = -0.5
+    message.info.origin.position.y = -0.5
+    message.data = list(cells)
+    return message
+
+
+def observation(x: float) -> PoseStamped:
+    """Place an observed cube in the odometry frame."""
+    message = PoseStamped()
+    message.header.frame_id = "odom"
+    message.pose.position.x = x
+    return message
+
+
+def test_frontier_goal_stays_on_the_reachable_side_of_unknown_space() -> None:
+    """An unknown cube produces a goal on the connected map frontier."""
+    maps = deque([grid((0, 0, 0, -1, -1, 0, 99, 99, -1, 0), 5)])
+    goal = Frontiers(maps, Frame(TransformStamped()), Goal(Approached(1.0)))
+    assert_that(
+        goal(observation(4.0), (0.0, 0.0)).pose.position.x,
+        equal_to(2.0),
+        "the unknown target did not produce a reachable frontier goal",
+    )
+
+
+def test_frontier_goal_restores_the_ordinary_approach_when_target_is_known() -> None:
+    """A known cube returns to the normal stand-off approach."""
+    maps = deque([grid((0, 0, 0, 19), 4)])
+    goal = Frontiers(maps, Frame(TransformStamped()), Goal(Approached(1.0)))
+    assert_that(
+        goal(observation(3.0), (0.0, 0.0)).pose.position.x,
+        equal_to(2.0),
+        "the known target did not restore the ordinary approach",
+    )
+
+
+def test_frontier_goal_rejects_a_disconnected_target() -> None:
+    """An isolated frontier cannot be offered to Nav2."""
+    maps = deque([grid((0, 99, 0, -1), 4)])
+    goal = Frontiers(maps, Frame(TransformStamped()), Goal(Approached(1.0)))
+    with pytest.raises(UnreachableError):
+        goal(observation(3.0), (0.0, 0.0))

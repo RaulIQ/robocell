@@ -60,19 +60,20 @@ versioned.
 
 The separate `map_expansion` scenario runs for 40 seconds with depth-only
 sensing. It checks that the robot keeps following the ArUco target through
-rolling costmaps while the background SLAM map gains known free cells. It
-does not use the SLAM map to choose goals and does not require a frontier.
+rolling costmaps while the background SLAM map gains known free cells. When
+the target is unknown, the approach node selects a reachable frontier and
+updates it with the map. Once the target becomes known, ordinary stand-off
+following resumes. The scenario requires evidence of both goal modes.
 
 ```bash
 python -m docs.following.validate \
   --scenario map_expansion --seed 174 --output log/map-expansion-166
 ```
 
-Seed 174 passed with a 1.164 m following distance, zero contacts and 2124
-new known free cells. See the [summary](results/map-expansion-summary.json),
-[report](results/map-expansion-report.md),
-[trajectories](results/map-expansion-trajectories.png) and the
-[final occupancy map](results/map-expansion.png).
+Seed 174 passed with a 1.164 m following distance, zero contacts and 1845
+new known free cells. The run published 62 intermediate frontier goals,
+then 128 ordinary approach goals as the target became known. The final
+report remains in `log/frontier-166-verified-r2/report.md` and is not versioned.
 
 ## Return home
 

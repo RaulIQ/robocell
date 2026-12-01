@@ -584,6 +584,23 @@ def test_home_tracks_the_plan_until_the_controller_finishes() -> None:
     )
 
 
+def test_follow_guides_approach_goals_with_the_slam_map() -> None:
+    """The approach node receives the switch that enables map frontiers."""
+    launch = ElementTree.parse(
+        Path(__file__).parents[1] / "launch/follow.launch.xml"
+    )
+    assert_that(
+        [
+            param.get("value")
+            for param in launch.findall(
+                "./node[@exec='approached.py']/param[@name='slam']"
+            )
+        ],
+        equal_to(["$(var slam)"]),
+        "the approach node did not receive the map-frontier switch",
+    )
+
+
 def test_home_plans_against_the_accumulated_slam_map() -> None:
     """Home uses the SLAM planner while Follow retains the default planner."""
     root = Path(__file__).parents[1]
