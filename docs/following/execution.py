@@ -433,6 +433,11 @@ def execute(
             )
         )
 
+    home = (
+        Homed(home_buffer, send_home, View({}), [])
+        if home_buffer is not None
+        else None
+    )
     completed = False
     home_cancelled = False
     home_sent = False
@@ -448,6 +453,8 @@ def execute(
         try:
             deadline = time.monotonic() + scenario.duration + 60
             while time.monotonic() < deadline:
+                if home is not None:
+                    home.observe()
                 if process.poll() is not None:
                     raise RuntimeError(
                         f"Launch exited early with code {process.returncode}"
@@ -492,14 +499,9 @@ def execute(
                         or (scenario.name == "collision_home" and elapsed >= 36.0)
                     )
                     and not home_sent
-                    and home_buffer is not None
+                    and home is not None
                 ):
-                    Homed(
-                        home_buffer,
-                        send_home,
-                        View({}),
-                        0.0,
-                    ).home()
+                    home.home()
                     home_sent = True
                 if scenario.name == "collision_home" and elapsed < 36.0:
                     publishers[2].publish(velocity(*manual(scenario, elapsed)))

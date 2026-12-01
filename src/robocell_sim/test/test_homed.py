@@ -35,7 +35,7 @@ class View(FollowView):
 
 
 def test_homed_keeps_the_goal_anchored_in_the_slam_map() -> None:
-    """Replanning can still use the Home goal after the transform changes."""
+    """Keep the spawn pose from before the localization correction."""
     buffer = Buffer()
     transform = TransformStamped(
         header=Header(frame_id="map"), child_frame_id="odom"
@@ -45,15 +45,21 @@ def test_homed_keeps_the_goal_anchored_in_the_slam_map() -> None:
     transform.transform.rotation.w = 1.0
     buffer.set_transform_static(transform, "test")
     poses: list[PoseStamped] = []
-    Homed(buffer, poses.append, View([]), 0.0).home()
+    home = Homed(buffer, poses.append, View([]), [])
+    home.observe()
+    transform.transform.translation.x = -3.2
+    transform.transform.translation.y = 5.4
+    buffer.set_transform_static(transform, "test")
+    home.observe()
+    home.home()
     assert_that(
         (
             poses[0].header.frame_id,
             poses[0].pose.position.x,
             poses[0].pose.position.y,
         ),
-        equal_to(("map", 0.0, 0.0)),
-        "the home goal was fixed in the odometry frame",
+        equal_to(("map", 1.0, 2.0)),
+        "the home goal did not retain the spawn position",
     )
 
 
@@ -69,7 +75,7 @@ def test_home_uses_its_own_controller_without_target_scoring() -> None:
 def test_homed_waits_for_a_map_transform() -> None:
     """A map-less robot cannot be given a misleading home goal."""
     poses: list[PoseStamped] = []
-    Homed(Buffer(), poses.append, View([]), 0.0).home()
+    Homed(Buffer(), poses.append, View([]), []).home()
     assert_that(
         poses,
         equal_to([]),

@@ -281,6 +281,7 @@ def configure_home(
     def update_home() -> None:
         """Send Home only after the previous Follow action has ended."""
         nonlocal home_pending
+        home.observe()
         if home_canceling:
             topic.publish(Twist())
         if not home_queue:
@@ -318,9 +319,7 @@ def configure_home(
         else:
             home.home()
 
-    home = Homed(
-        buffer, send_home, home_view, settings.number("home_yaw", math.pi / 2)
-    )
+    home = Homed(buffer, send_home, home_view, [])
     home_updates.append(update_home)
     home_stops.append(cancel_home)
     home_button.configure(command=toggle_home)

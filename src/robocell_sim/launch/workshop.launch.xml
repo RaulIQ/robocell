@@ -52,7 +52,6 @@
     <remap from="/cmd_vel" to="$(var panel_topic)"/>
     <param name="fake_target" value="$(var fake_target)"/>
     <param name="slam" value="$(var slam)"/>
-    <param name="home_yaw" value="$(var robot_yaw)"/>
     <param name="speed" value="$(var speed)"/>
     <param name="turn" value="$(var turn)"/>
   </node>
