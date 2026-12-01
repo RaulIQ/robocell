@@ -721,7 +721,8 @@ default), samples median valid depth inside the marker, rejects frames older
 than 0.5 seconds and uses TF at the image timestamp. The simulator's ground
 truth remains available only for diagnostics on `/target/ground_truth` and
 does not feed the detector. The approach node publishes the derived navigation
-goal on `/goal_update`; the cube marker retains the actual object position.
+goal on `/goal_update`. The RViz cube marker uses the physical position relative
+to the robot, so RViz applies the same localization transform to both.
 While following the cube, MPPI uses each fresh observation to favor
 trajectories that keep the marker near the center of the RGB camera. It
 favors slowing down and turning toward the target when the angle exceeds

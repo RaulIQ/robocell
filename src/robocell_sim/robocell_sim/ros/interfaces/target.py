@@ -16,6 +16,6 @@ class Goal(Protocol):
         """Advance the target by a simulation interval."""
         ...
 
-    def publish(self, moment: float) -> None:
+    def publish(self, moment: float, robot: tuple[float, float, float]) -> None:
         """Send the current target at the given simulation time."""
         ...

@@ -52,10 +52,12 @@ class Target(Goal):
                 self._cube.move((linear, angular), elapsed)
 
     @override
-    def publish(self, moment: float) -> None:
+    def publish(self, moment: float, robot: tuple[float, float, float]) -> None:
         """Publish the test target without requiring SLAM in odometry mode."""
         buffer, frame, topic, display = self._output
-        goal = pose(self._cube.pose(), self._origin)
+        world = self._cube.pose()
+        display.publish(marker(world, robot, moment))
+        goal = pose(world, self._origin)
         if frame != "odom":
             try:
                 goal = do_transform_pose_stamped(
@@ -65,7 +67,6 @@ class Target(Goal):
                 return
         goal.header.stamp = Time(nanoseconds=round(moment * 1e9)).to_msg()
         topic.publish(goal)
-        display.publish(marker(goal))
 
 
 def pose(
@@ -83,8 +84,15 @@ def pose(
     return goal
 
 
-def marker(goal: PoseStamped) -> Marker:
-    """Show the cube on the map without changing the navigation goal."""
+def marker(
+    world: tuple[float, float, float],
+    robot: tuple[float, float, float],
+    moment: float,
+) -> Marker:
+    """Show the prop at its physical position relative to the robot."""
+    goal = pose(world, robot)
+    goal.header.frame_id = "base_footprint"
+    goal.header.stamp = Time(nanoseconds=round(moment * 1e9)).to_msg()
     return Marker(
         header=goal.header,
         ns="cube",

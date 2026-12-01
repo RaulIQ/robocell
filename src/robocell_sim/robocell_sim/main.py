@@ -504,9 +504,14 @@ with (
         if data.time > previous:
             for target in targets:
                 target.advance(data.time - previous)
-            if data.time >= update:
+            if targets and data.time >= update:
+                robot = (
+                    float(data.qpos[0]),
+                    float(data.qpos[1]),
+                    2 * math.atan2(data.qpos[6], data.qpos[3]),
+                )
                 for target in targets:
-                    target.publish(data.time)
+                    target.publish(data.time, robot)
                 update = data.time + 0.2
         if not pause.is_set():
             if data.time >= sample:
