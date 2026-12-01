@@ -378,7 +378,7 @@ with (
         if options.headless == "false"
         else None
     )
-    frustum = Frustum(data, "camera_rgb", 3.0)
+    frustum = Frustum(data, "camera_depth", (0.45, 4.25))
     echoes = 0
     overlay = 0.0
     visible = False
@@ -388,7 +388,7 @@ with (
             None,
             mujoco.mjtGridPos.mjGRID_BOTTOMLEFT.value,
             "8\n9" if show_lidar else "8",
-            "RGB camera view\nLidar lines" if show_lidar else "RGB camera view",
+            "Depth camera view\nLidar lines" if show_lidar else "Depth camera view",
         ))
     shafts = (
         Actuated(data, "wheel_left", names[0], pause),

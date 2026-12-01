@@ -13,28 +13,32 @@ from robocell_sim.display.interfaces.overlay import Overlay
 @final
 @dataclass(frozen=True)
 class Frustum(Overlay):
-    """Draw the viewing pyramid from the current camera pose."""
+    """Draw the clipped field of view from the current camera pose."""
 
     _data: mujoco.MjData
     _camera: str
-    _distance: float
+    _range: tuple[float, float]
 
     @override
     def paint(self, scene: mujoco.MjvScene) -> None:
         camera = self._data.camera(self._camera)
         model = self._data.model
         width, height = model.cam_resolution[camera.id]
-        vertical = self._distance * tan(radians(model.cam_fovy[camera.id]) / 2)
+        vertical = tan(radians(model.cam_fovy[camera.id]) / 2)
         horizontal = vertical * width / height
-        corners = np.array([
-            (-horizontal, -vertical, -self._distance),
-            (horizontal, -vertical, -self._distance),
-            (horizontal, vertical, -self._distance),
-            (-horizontal, vertical, -self._distance),
-        ]) @ camera.xmat.reshape(3, 3).T + camera.xpos
+        rays = np.array([
+            (-horizontal, -vertical, -1.0),
+            (horizontal, -vertical, -1.0),
+            (horizontal, vertical, -1.0),
+            (-horizontal, vertical, -1.0),
+        ]) @ camera.xmat.reshape(3, 3).T
+        near, far = [
+            camera.xpos + distance * rays for distance in self._range
+        ]
         edges = [
-            *((camera.xpos, corner) for corner in corners),
-            *zip(corners, np.roll(corners, -1, axis=0), strict=True),
+            *zip(near, far, strict=True),
+            *zip(near, np.roll(near, -1, axis=0), strict=True),
+            *zip(far, np.roll(far, -1, axis=0), strict=True),
         ]
         for start, end in edges[: scene.maxgeom - scene.ngeom]:
             geom = scene.geoms[scene.ngeom]

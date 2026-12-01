@@ -298,8 +298,9 @@ sees it.
 
 The MuJoCo viewer marks every lidar echo with a yellow dot, repainted with
 each scan, and the 9 key adds red lines from the scanner to the dots.
-In the MuJoCo window, press **8** to toggle the cyan RGB camera field-of-view
-outline. It follows the camera and extends 3 m along its optical axis.
+In the MuJoCo window, press **8** to toggle the cyan depth-camera field-of-view
+outline. It follows the camera and marks the depth scan’s working limits
+at 0.45 and 4.25 m along the optical axis.
 
 The robot refuses to drive into what the lidar sees. While any echo lies in a
 corridor 0.3 m ahead of the scanner and 0.2 m to each side, the forward speed
