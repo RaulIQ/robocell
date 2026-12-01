@@ -14,6 +14,7 @@ services:
       - XAUTHORITY=/home/ubuntu/.Xauthority
       - ROS_DOMAIN_ID=42
       - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+      - CYCLONEDDS_URI=<CycloneDDS><Domain><General><AllowMulticast>spdp</AllowMulticast></General></Domain></CycloneDDS>
       - ROBOCELL_MODE=${ROBOCELL_MODE:-workshop}
       - ROBOCELL_SCAN_SOURCE=${ROBOCELL_SCAN_SOURCE:-lidar}
       - ROBOCELL_RECOVER=${ROBOCELL_RECOVER:-false}
