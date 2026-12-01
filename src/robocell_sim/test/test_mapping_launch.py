@@ -353,7 +353,7 @@ def test_mapping_launch_uses_planar_icp_for_rgbd_scan_registration() -> None:
                 "'0'",
                 "'10'",
                 "'$(eval \"'1' if '$(var localize)' == 'true' else '3'\")'",
-                "'$(eval \"'true' if '$(var recover)' == 'true' else 'false'\")'",
+                "'false'",
                 "'$(eval \"'0.2' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else '0.1'\")'",
                 "'$(eval \"'0.15' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else '0.78'\")'",
                 "'$(eval \"'false' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else 'true'\")'",

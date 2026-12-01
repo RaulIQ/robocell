@@ -61,7 +61,7 @@
     <param name="RGBD/StartAtOrigin" value="'$(eval &quot;'true' if '$(var localize)' == 'true' else 'false'&quot;)'"/>
     <param name="RGBD/ProximityPathMaxNeighbors" value="'10'"/>
     <param name="RGBD/ProximityMaxPaths" value="'$(eval &quot;'1' if '$(var localize)' == 'true' else '3'&quot;)'"/>
-    <param name="RGBD/ProximityGlobalScanMap" value="'$(eval &quot;'true' if '$(var recover)' == 'true' else 'false'&quot;)'"/>
+    <param name="RGBD/ProximityGlobalScanMap" value="'false'"/>
     <param name="RGBD/NeighborLinkRefining" value="'True'"/>
     <param name="Reg/Strategy" value="'1'"/>
     <param name="Reg/Force3DoF" value="'true'"/>
