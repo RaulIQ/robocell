@@ -19,11 +19,13 @@ import rclpy
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from action_msgs.msg import GoalStatus  # type: ignore[import-untyped]
 from geometry_msgs.msg import PoseStamped, Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
 from rclpy.action.client import ActionClient, ClientGoalHandle
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.task import Future
 from rclpy.time import Time
 from rclpy.utilities import try_shutdown
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
@@ -35,6 +37,7 @@ from robocell_sim.ros.implementations.command.homed import (
 from robocell_sim.ros.implementations.command.navigated import Navigated
 from robocell_sim.ros.implementations.command.requested import Requested
 from robocell_sim.ros.messages import Buffer, TransformException, TransformListener
+from rtabmap_msgs.msg import Info  # type: ignore[import-untyped]
 from sensor_msgs.msg import JointState, LaserScan  # type: ignore[import-untyped]  # ROS generates message modules without types
 from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
 
@@ -353,6 +356,9 @@ def execute(
         [TransformListener(home_buffer, node)] if home_buffer is not None else []
     )
 
+    trace: list[dict[str, object]] = []
+    results: list[tuple[int, float]] = []
+
     def localized(message: Odometry) -> None:
         """Measure corrected map pose against truth without feeding it back."""
         if home_buffer is None:
@@ -375,11 +381,41 @@ def execute(
         )
         truth = evidence._state[0].robot
         evidence.localization(math.hypot(estimate.x - truth.x, estimate.y - truth.y))
+        trace.append({
+            "event": "pose",
+            "time": stamp(message),
+            "truth_time": evidence.moment(),
+            "truth": [truth.x, truth.y, truth.yaw],
+            "map": [estimate.x, estimate.y, heading + yaw(
+                message.pose.pose.orientation.z, message.pose.pose.orientation.w
+            )],
+            "map_to_odom": [transform.translation.x, transform.translation.y, heading],
+        })
+
+    def match(message: Info) -> None:
+        trace.append({
+            "event": "match",
+            "time": Time.from_msg(message.header.stamp).nanoseconds / 1e9,
+            "loop": message.loop_closure_id,
+            "proximity": message.proximity_detection_id,
+        })
+
+    def recovery(message: String) -> None:
+        trace.append({
+            "event": "recovery", "time": evidence.moment(), "state": message.data,
+        })
 
     if home_buffer is not None:
         subscriptions.append(
             node.create_subscription(Odometry, "/odometry/filtered", localized, 10)
         )
+        subscriptions.append(
+            node.create_subscription(Info, "/info", match, qos_profile_sensor_data)
+        )
+        subscriptions.append(node.create_subscription(
+            String, "/localization/recovery", recovery,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        ))
     wheels = [False]
     subscriptions.append(
         node.create_subscription(
@@ -419,19 +455,40 @@ def execute(
         )
     )
 
+    def completed_home(future: Future) -> None:
+        response = future.result()
+        truth = evidence._state[0].robot
+        error = math.hypot(truth.x + 2.1, truth.y + 2.5)
+        results.append((response.status, error))
+        trace.append({
+            "event": "home_result", "time": evidence.moment(),
+            "status": response.status, "truth_error_m": error,
+        })
+
+    def accepted_home(future: Future) -> None:
+        goal = future.result()
+        if goal.accepted:
+            goal.get_result_async().add_done_callback(completed_home)
+        else:
+            trace.append({"event": "home_rejected", "time": evidence.moment()})
+
     def send_home(pose: PoseStamped) -> None:
         print(
             f"Home goal in {pose.header.frame_id}: "
             f"({pose.pose.position.x:.3f}, {pose.pose.position.y:.3f})",
             flush=True,
         )
+        trace.append({
+            "event": "home_goal", "time": evidence.moment(),
+            "goal": [pose.pose.position.x, pose.pose.position.y],
+        })
         navigation.send_goal_async(
             NavigateToPose.Goal(
                 pose=pose,
                 controller_id=HOME_CONTROLLER,
                 behavior_tree=HOME_TREE,
             )
-        )
+        ).add_done_callback(accepted_home)
 
     home = (
         Homed(home_buffer, send_home, View({}), [])
@@ -536,6 +593,14 @@ def execute(
     save(output, samples, events)
     metrics = measure(scenario, samples, events)
     failures = gates(scenario, metrics, LIMITS)
+    if home is not None:
+        with (output / "localization.jsonl").open("w") as stream:
+            for entry in trace:
+                stream.write(json.dumps(entry) + "\n")
+        if not results or results[-1][0] != GoalStatus.STATUS_SUCCEEDED:
+            failures.append("Nav2 did not report a successful Home result")
+        elif results[-1][1] > 0.25:
+            failures.append("Nav2 reported Home success outside the 0.25 m tolerance")
     if not completed:
         failures.append(f"scenario did not reach {scenario.duration:.1f} s")
     outcome: dict[str, object] = {**metrics, "failures": failures}
