@@ -118,16 +118,20 @@ docker compose up
 ```
 
 Compose builds the image if needed, builds the ROS workspace and starts the
-workshop. Set `DISPLAY` and `XAUTHORITY` on the host to allow the container to
+cube mode with depth scans. Set `DISPLAY` and `XAUTHORITY` on the host to allow the container to
 open windows in your X11 session. Press Ctrl+C to stop the simulator.
+
+The entrypoint detects GPU render-device groups and grants them to the
+`ubuntu` process before starting ROS. MuJoCo renders camera images through
+EGL while its interactive viewer keeps using GLFW.
 
 To start the same simulator with SLAM and the map in RViz, run:
 
 ```console
-ROBOCELL_MODE=mapping docker compose up
+ROBOCELL_MODE=mapping ROBOCELL_SCAN_SOURCE=lidar docker compose up
 ```
 
-Mapping uses lidar by default; select depth explicitly for camera-based following. To map with the D415 instead,
+Select lidar explicitly for lidar mapping. To map with the D415 instead,
 select depth when starting Compose:
 
 ```console

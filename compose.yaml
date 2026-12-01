@@ -4,6 +4,8 @@ services:
       context: .
       dockerfile: docker/Dockerfile
     image: robocell-dev
+    user: root
+    entrypoint: ["bash", "/ws/docker/entrypoint.sh"]
     command: ["bash", "/ws/docker/workshop.sh"]
     stop_signal: SIGINT
     stop_grace_period: 20s
@@ -14,9 +16,10 @@ services:
       - XAUTHORITY=/home/ubuntu/.Xauthority
       - ROS_DOMAIN_ID=42
       - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+      - MUJOCO_GL=egl
       - CYCLONEDDS_URI=<CycloneDDS><Domain><General><AllowMulticast>spdp</AllowMulticast></General></Domain></CycloneDDS>
-      - ROBOCELL_MODE=${ROBOCELL_MODE:-workshop}
-      - ROBOCELL_SCAN_SOURCE=${ROBOCELL_SCAN_SOURCE:-lidar}
+      - ROBOCELL_MODE=${ROBOCELL_MODE:-cube}
+      - ROBOCELL_SCAN_SOURCE=${ROBOCELL_SCAN_SOURCE:-depth}
       - ROBOCELL_RECOVER=${ROBOCELL_RECOVER:-false}
       - ROBOCELL_LOCALIZE=${ROBOCELL_LOCALIZE:-false}
       - ROBOCELL_RTABMAP_DATABASE=${ROBOCELL_RTABMAP_DATABASE:-}
