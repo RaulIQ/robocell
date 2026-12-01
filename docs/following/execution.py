@@ -358,6 +358,7 @@ def execute(
 
     trace: list[dict[str, object]] = []
     results: list[tuple[int, float]] = []
+    recovery_state = "ready"
 
     def localized(message: Odometry) -> None:
         """Measure corrected map pose against truth without feeding it back."""
@@ -401,6 +402,8 @@ def execute(
         })
 
     def recovery(message: String) -> None:
+        nonlocal recovery_state
+        recovery_state = message.data
         trace.append({
             "event": "recovery", "time": evidence.moment(), "state": message.data,
         })
@@ -556,6 +559,7 @@ def execute(
                         or (scenario.name == "collision_home" and elapsed >= 36.0)
                     )
                     and not home_sent
+                    and recovery_state == "ready"
                     and home is not None
                 ):
                     home.home()

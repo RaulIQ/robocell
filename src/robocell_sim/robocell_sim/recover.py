@@ -8,14 +8,15 @@ from collections import deque
 import rclpy
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
 from rtabmap_msgs.msg import Info
 from sensor_msgs.msg import LaserScan
+from std_msgs.msg import String
 from std_srvs.srv import Empty
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from robocell_sim.recovery import blocked, confirmed
+from robocell_sim.recovery import accepted, blocked, confirmed
 
 rclpy.init()
 try:
@@ -26,6 +27,13 @@ try:
         mode: node.create_client(Empty, f"/rtabmap/set_mode_{mode}")
         for mode in ("mapping", "localization")
     }
+    status = node.create_publisher(
+        String, "/localization/recovery",
+        QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+    )
+    status.publish(String(data="ready"))
+    started = 0.0
+    failed = False
     mode = "mapping"
     requested = mode
     pending = None
@@ -33,15 +41,16 @@ try:
     odometry = Odometry()
     anchor = None
     loaded = False
-    confirmations = deque(maxlen=2)
+    confirmations = deque(maxlen=1)
     last_match = 0
+    correction_due = 0
 
     def receive(message: Odometry) -> None:
         global odometry
         odometry = message
 
     def observe(message: LaserScan) -> None:
-        global anchor, requested
+        global anchor, requested, started, failed
         if not loaded or mode != "mapping" or requested != mode:
             return
         stamp = Time.from_msg(message.header.stamp).nanoseconds
@@ -61,25 +70,33 @@ try:
             travel = math.hypot(point.x - anchor[1], point.y - anchor[2])
             if blocked(anchor[3], message.ranges, travel):
                 requested = "localization"
+                started = time.monotonic()
+                failed = False
+                status.publish(String(data="recovering"))
             anchor = (stamp, point.x, point.y, message.ranges)
 
     def match(message: Info) -> None:
-        global loaded, requested, last_match
+        global loaded, last_match, correction_due
         loaded = loaded or len(message.wm_state) >= 3
         if mode != "localization" or requested != mode:
             return
         stamp = Time.from_msg(message.header.stamp).nanoseconds
-        if stamp <= last_match:
+        if not accepted(
+            stamp, last_match, message.loop_closure_id, message.proximity_detection_id
+        ):
             return
-        if not (message.loop_closure_id > 0 or message.proximity_detection_id > 0):
-            if last_match == 0:
-                return
-        else:
-            last_match = stamp
+        last_match = stamp
+        correction_due = node.get_clock().now().nanoseconds + 150_000_000
+
+    def confirm() -> None:
+        global requested, correction_due
+        if not correction_due or node.get_clock().now().nanoseconds < correction_due:
+            return
         try:
             transform = buffer.lookup_transform("map", "odom", Time()).transform
         except TransformException:
             return
+        correction_due = 0
         rotation = transform.rotation
         heading = math.atan2(
             2 * (rotation.w * rotation.z + rotation.x * rotation.y),
@@ -91,7 +108,12 @@ try:
         confirmations.append(correction)
 
     def switch() -> None:
-        global pending, sent, mode, anchor, last_match
+        global pending, sent, mode, anchor, last_match, correction_due, failed
+        confirm()
+        if not failed and (mode != "mapping" or requested != mode):
+            if time.monotonic() - started > 25:
+                failed = True
+                status.publish(String(data="failed"))
         if pending is not None:
             if pending.done():
                 response = pending.result()
@@ -100,7 +122,10 @@ try:
                     mode = requested
                     if mode == "localization":
                         last_match = 0
+                    else:
+                        status.publish(String(data="ready"))
                     anchor = None
+                    correction_due = 0
                     confirmations.clear()
                     node.get_logger().info(f"RTAB-Map switched to {mode}")
             elif time.monotonic() - sent > 5:

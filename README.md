@@ -181,7 +181,9 @@ projection.
 Experimental recovery during depth mapping can be enabled with
 `ROBOCELL_RECOVER=true`. If wheel odometry reports travel while depth
 ranges barely change, RTAB-Map temporarily switches to localization. It
-resumes mapping after an accepted match and three consistent corrections.
+resumes mapping after two accepted matches with consistent corrections.
+Home pauses while recovery is active and replans once localization is confirmed.
+If recovery exceeds 25 seconds, the panel reports the failure and ends the return.
 The `collision_home` scenario verifies map growth, pose recovery and a Home
 return after a pallet collision.
 

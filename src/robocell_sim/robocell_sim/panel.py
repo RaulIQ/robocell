@@ -17,6 +17,7 @@ from action_msgs.msg import GoalStatus  # type: ignore[import-untyped]  # ROS ge
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from rclpy.action.client import ActionClient, ClientGoalHandle
 from rclpy.executors import ExternalShutdownException
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.utilities import try_shutdown
 
 from robocell_sim.display.implementations.control.follow_view import Labeled
@@ -218,11 +219,26 @@ def configure_home(
     home_goals: list[ClientGoalHandle] = []
     home_pending = False
     home_canceling = False
+    recovery = "ready"
+    resume = False
+    destination: PoseStamped | None = None
+
+    def observe_recovery(message: String) -> None:
+        """Retain the latest localization recovery status."""
+        nonlocal recovery
+        recovery = message.data
 
     def finished_home(future: Future) -> None:
         """Release navigation ownership when Nav2 reports a terminal result."""
         response = future.result()  # type: ignore[no-untyped-call]
         result = response.status if response is not None else None
+        if resume and destination is not None:
+            pose = destination
+            reset_home("Home paused for localization")
+            home_queue.append(pose)
+            home_view.button("Cancel home")
+            view.enabled(value=False)
+            return
         reset_home(
             {
                 GoalStatus.STATUS_SUCCEEDED: "Home reached",
@@ -232,8 +248,10 @@ def configure_home(
 
     def reset_home(message: str) -> None:
         """Allow the operator to select another navigation mode."""
-        nonlocal home_pending, home_canceling
+        nonlocal home_pending, home_canceling, resume, destination
         home_pending = False
+        resume = False
+        destination = None
         home_canceling = False
         home_queue.clear()
         home_goals.clear()
@@ -243,16 +261,21 @@ def configure_home(
         if pursuit[0] != pursuit[0].goal("pending"):
             view.enabled(value=True)
 
-    def cancel_home() -> None:
+    def cancel_home(*, retry: bool = False) -> None:
         """Stop the robot even if goal acceptance is still pending."""
-        nonlocal home_canceling
+        nonlocal home_canceling, resume, destination
+        resume = retry
+        if not retry:
+            destination = None
         if home_queue:
             reset_home("Home canceled")
         elif (home_pending or home_goals) and not home_canceling:
             home_canceling = True
             topic.publish(Twist())
-            home_view.enabled(value=False)
-            home_view.status("Canceling home")
+            home_view.enabled(value=retry)
+            home_view.status(
+                "Home paused for localization" if retry else "Canceling home"
+            )
             if home_goals:
                 home_goals[0].cancel_goal_async().add_done_callback(canceled_home)
 
@@ -280,11 +303,24 @@ def configure_home(
 
     def update_home() -> None:
         """Send Home only after the previous Follow action has ended."""
-        nonlocal home_pending
+        nonlocal home_pending, destination
         home.observe()
+        if (
+            recovery != "ready"
+            and destination is not None
+            and (home_pending or home_goals)
+            and not home_canceling
+        ):
+            cancel_home(retry=True)
         if home_canceling:
             topic.publish(Twist())
         if not home_queue:
+            return
+        if recovery == "failed":
+            reset_home("Home stopped: localization recovery failed")
+            return
+        if recovery != "ready":
+            home_view.status("Home paused for localization")
             return
         if pursuit[0] != pursuit[0].goal("idle"):
             view.enabled(value=False)
@@ -294,9 +330,11 @@ def configure_home(
             return
         view.enabled(value=False)
         home_pending = True
+        destination = home_queue.pop()
+        home_view.status("Returning home")
         navigation.send_goal_async(
             NavigateToPose.Goal(
-                pose=home_queue.pop(),
+                pose=destination,
                 controller_id=HOME_CONTROLLER,
                 behavior_tree=HOME_TREE,
             )
@@ -320,6 +358,12 @@ def configure_home(
             home.home()
 
     home = Homed(buffer, send_home, home_view, [])
+    node.create_subscription(
+        String,
+        "/localization/recovery",
+        observe_recovery,
+        QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+    )
     home_updates.append(update_home)
     home_stops.append(cancel_home)
     home_button.configure(command=toggle_home)
