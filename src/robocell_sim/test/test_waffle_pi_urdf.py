@@ -1,8 +1,10 @@
 """Tests for the URDF of the TurtleBot3 Waffle Pi against its MJCF."""
 
+from math import cos, radians, sin, tan
 from pathlib import Path
 
 import mujoco
+import numpy as np
 from defusedxml import ElementTree
 from hamcrest import assert_that, empty, equal_to
 
@@ -143,4 +145,57 @@ def test_urdf_finds_every_mesh_in_the_package() -> None:
         ],
         empty(),
         "URDF did not find every mesh in the package",
+    )
+
+
+def test_rgb_camera_sees_the_floor_and_a_person_ahead() -> None:
+    """The tripod camera frames the floor and a standing person."""
+    model = mujoco.MjModel.from_xml_path(
+        str(Path(__file__).parents[1] / "models/waffle_pi/waffle_pi.xml")
+    )
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    camera = data.camera("camera_rgb")
+    rotation = camera.xmat.reshape(3, 3)
+    points = (
+        np.array([(1.0, 0.0, 0.0), (5.6, 0.0, 0.0), (5.6, 0.0, 1.8)])
+        - camera.xpos
+    ) @ rotation
+    limit = tan(radians(21.25))
+    assert_that(
+        (
+            camera.xpos[2] > 0.25,
+            rotation[2, 2] > 0.0,
+            bool(np.all(np.abs(points[:, 1]) < -points[:, 2] * limit)),
+        ),
+        equal_to((True, True, True)),
+        "the raised camera did not look down while keeping the floor and person in frame",
+    )
+
+
+def test_urdf_aligns_both_optical_frames_with_the_mjcf() -> None:
+    """The tripod joint rotates the RGB and depth cameras together."""
+    folder = Path(__file__).parents[1] / "models/waffle_pi"
+    tree = ElementTree.parse(folder / "waffle_pi.urdf")
+    model = mujoco.MjModel.from_xml_path(str(folder / "waffle_pi.xml"))
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    joint = tree.findall("joint[@name='camera_joint']/origin")[0]
+    pitch = float(joint.get("rpy", "").split()[1])
+    direction = np.array([cos(pitch), 0.0, -sin(pitch)])
+    baseline = np.array([
+        float(value) for value in
+        tree.findall("joint[@name='camera_depth_joint']/origin")[0]
+        .get("xyz", "").split()
+    ])
+    rgb = data.camera("camera_rgb")
+    depth = data.camera("camera_depth")
+    assert_that(
+        (
+            bool(np.allclose(-rgb.xmat.reshape(3, 3)[:, 2], direction)),
+            bool(np.allclose(-depth.xmat.reshape(3, 3)[:, 2], direction)),
+            bool(np.allclose(depth.xpos - rgb.xpos, baseline)),
+        ),
+        equal_to((True, True, True)),
+        "the simulated optical frames did not match the URDF pitch and baseline",
     )

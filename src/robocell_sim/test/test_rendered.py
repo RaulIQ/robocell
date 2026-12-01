@@ -63,16 +63,17 @@ def test_rendered_measures_the_front_of_the_low_pallet_in_meters() -> None:
         _, depth = Paired(
             Rendered(renderer, data, "camera_rgb"), renderer, data
         ).frame()
+    camera = data.camera("camera_depth")
+    front = data.geom("pallet").xpos[1] - model.geom("pallet").size[1]
+    rotation = camera.xmat.reshape(3, 3)
+    point = (np.array([camera.xpos[0], front, 0.09]) - camera.xpos) @ rotation
+    height, width = depth.shape
+    focal = height / (2 * math.tan(math.radians(model.cam_fovy[camera.id]) / 2))
+    row = int(height / 2 + focal * point[1] / point[2])
+    ray = -rotation[:, 2] + rotation[:, 1] * (height / 2 - row - 0.5) / focal
     assert_that(
-        float(depth[88, 80]),
-        close_to(
-            float(
-                data.geom("pallet").xpos[1]
-                - model.geom("pallet").size[1]
-                - data.camera("camera_depth").xpos[1]
-            ),
-            1e-4,
-        ),
+        float(depth[row, width // 2]),
+        close_to(float((front - camera.xpos[1]) / ray[1]), 1e-4),
         "depth did not measure the front of the low pallet in meters",
     )
 
