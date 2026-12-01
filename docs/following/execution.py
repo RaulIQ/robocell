@@ -24,6 +24,7 @@ from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # J
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
 from rclpy.action.client import ActionClient, ClientGoalHandle
 from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.time import Time
 from rclpy.utilities import try_shutdown
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.ros.implementations.command.homed import (
@@ -33,13 +34,13 @@ from robocell_sim.ros.implementations.command.homed import (
 )
 from robocell_sim.ros.implementations.command.navigated import Navigated
 from robocell_sim.ros.implementations.command.requested import Requested
-from robocell_sim.ros.messages import Buffer, TransformListener
+from robocell_sim.ros.messages import Buffer, TransformException, TransformListener
 from sensor_msgs.msg import JointState, LaserScan  # type: ignore[import-untyped]  # ROS generates message modules without types
 from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
 
 from docs.following.metrics import Pose, Sample, State, gates, measure
 from docs.following.report import Record
-from docs.following.scenarios import LIMITS, Scenario, command
+from docs.following.scenarios import LIMITS, Scenario, command, manual
 
 
 @final
@@ -70,7 +71,7 @@ class Collector:
     _samples: list[Sample]
     _events: dict[str, list[float]]
     _state: list[State]
-    _response: list[tuple[float, float, tuple[float, float], str]]
+    _response: list[tuple[float, float, tuple[float, float], str, float]]
 
     def moment(self) -> float:
         """Return the latest simulation timestamp."""
@@ -92,11 +93,15 @@ class Collector:
             state.obstacle,
         )
         self._state[0] = current
-        speed = math.hypot(
-            message.twist.twist.linear.x, message.twist.twist.linear.y
+        speed = math.hypot(message.twist.twist.linear.x, message.twist.twist.linear.y)
+        self._response[0] = (
+            moment,
+            speed,
+            response[2],
+            response[3],
+            response[4],
         )
-        self._response[0] = (moment, speed, response[2], response[3])
-        self._samples.append(Sample(moment, current, speed, response[2]))
+        self._samples.append(Sample(moment, current, speed, response[2], response[4]))
         if exposed(current) and not self._events["visible"]:
             self._events["visible"].append(moment)
 
@@ -132,20 +137,26 @@ class Collector:
 
     def command(self, message: Twist) -> None:
         """Record the velocity actually selected by the multiplexer."""
-        moment, speed, _, status = self._response[0]
+        moment, speed, _, status, error = self._response[0]
         self._response[0] = (
             moment,
             speed,
             (message.linear.x, message.angular.z),
             status,
+            error,
         )
 
     def status(self, message: String) -> None:
         """Record the transition from a detected target to a lost one."""
-        moment, speed, velocity, previous = self._response[0]
-        self._response[0] = (moment, speed, velocity, message.data)
+        moment, speed, velocity, previous, error = self._response[0]
+        self._response[0] = (moment, speed, velocity, message.data, error)
         if previous == "detected" and message.data != "detected":
             self._events["loss"].append(moment)
+
+    def localization(self, error: float) -> None:
+        """Record map-pose error without exposing it to robot control."""
+        moment, speed, velocity, status, _ = self._response[0]
+        self._response[0] = (moment, speed, velocity, status, error)
 
     def contact(self, message: String) -> None:
         """Record a named physical contact reported by MuJoCo."""
@@ -215,12 +226,17 @@ def collector(scenario: Scenario) -> Collector:
                 obstacle_origin(scenario),
             )
         ],
-        [(0.0, 0.0, (0.0, 0.0), "waiting")],
+        [(0.0, 0.0, (0.0, 0.0), "waiting", math.nan)],
     )
 
 
 def launch(
-    scenario: Scenario, seed: int, show: bool, *, slam: bool = False
+    scenario: Scenario,
+    seed: int,
+    show: bool,
+    *,
+    slam: bool = False,
+    database: Path | None = None,
 ) -> list[str]:
     """Build the bounded production launch command for one scenario."""
     obstacle = obstacle_origin(scenario)
@@ -235,6 +251,8 @@ def launch(
         f"rviz:={'true' if show else 'false'}",
         "teleop:=false",
         f"slam:={str(slam).lower()}",
+        f"recover:={str(scenario.name == 'collision_home').lower()}",
+        *([f"rtabmap_database:={database}"] if database is not None else []),
         "scan_source:=depth",
         "target_spawn:=[-1.1, -2.5, 0.0]",
         "target_height:=0.2",
@@ -256,7 +274,9 @@ def execute(
 ) -> Record:
     """Run one scenario and save raw evidence beside its computed outcome."""
     output.mkdir(parents=True, exist_ok=False)
-    commandline = launch(scenario, seed, show, slam=slam)
+    commandline = launch(
+        scenario, seed, show, slam=slam, database=output / "rtabmap.db"
+    )
     (output / "command.txt").write_text(shlex.join(commandline) + "\n")
     environment = {**os.environ, "ROS_DOMAIN_ID": str(domain)}
     evidence = collector(scenario)
@@ -270,26 +290,20 @@ def execute(
     )
     maps: deque[OccupancyGrid] = deque(maxlen=1)
     subscriptions = [
-        node.create_subscription(
-            Odometry, "/ground_truth/odom", evidence.robot, 10
-        ),
+        node.create_subscription(Odometry, "/ground_truth/odom", evidence.robot, 10),
         node.create_subscription(
             PoseStamped, "/target/ground_truth", evidence.target, 1
         ),
         node.create_subscription(
             PoseStamped, "/obstacle/ground_truth", evidence.obstacle, 1
         ),
-        node.create_subscription(
-            PoseStamped, "/target/pose", evidence.observation, 1
-        ),
+        node.create_subscription(PoseStamped, "/target/pose", evidence.observation, 1),
         node.create_subscription(Twist, "/cmd_vel", evidence.command, 10),
         node.create_subscription(String, "/contacts", evidence.contact, 10),
         node.create_subscription(
             LaserScan,
             "/scan/navigation",
-            lambda _: (
-                scan.__setitem__(0, evidence.moment()) if scan[0] < 0 else None
-            ),
+            lambda _: scan.__setitem__(0, evidence.moment()) if scan[0] < 0 else None,
             10,
         ),
         node.create_subscription(
@@ -301,12 +315,42 @@ def execute(
     ]
     navigation = ActionClient(node, NavigateToPose, "/navigate_to_pose")  # type: ignore[no-untyped-call]
 
-    home_buffer = Buffer(node=node) if scenario.name == "home_return" else None
-    home_listeners = (
-        [TransformListener(home_buffer, node)]
-        if home_buffer is not None
-        else []
+    home_buffer = (
+        Buffer(node=node)
+        if scenario.name in {"home_return", "collision_home"}
+        else None
     )
+    home_listeners = (
+        [TransformListener(home_buffer, node)] if home_buffer is not None else []
+    )
+
+    def localized(message: Odometry) -> None:
+        """Measure corrected map pose against truth without feeding it back."""
+        if home_buffer is None:
+            return
+        try:
+            transform = home_buffer.lookup_transform("map", "odom", Time()).transform
+        except TransformException:
+            return
+        rotation = transform.rotation
+        heading = yaw(rotation.z, rotation.w)
+        point = message.pose.pose.position
+        estimate = world(
+            transform.translation.x
+            + math.cos(heading) * point.x
+            - math.sin(heading) * point.y,
+            transform.translation.y
+            + math.sin(heading) * point.x
+            + math.cos(heading) * point.y,
+            0.0,
+        )
+        truth = evidence._state[0].robot
+        evidence.localization(math.hypot(estimate.x - truth.x, estimate.y - truth.y))
+
+    if home_buffer is not None:
+        subscriptions.append(
+            node.create_subscription(Odometry, "/odometry/filtered", localized, 10)
+        )
     wheels = [False]
     subscriptions.append(
         node.create_subscription(
@@ -328,15 +372,9 @@ def execute(
     )
     subscriptions.extend(
         [
-            node.create_subscription(
-                PoseStamped, "/goal_update", requested.observe, 1
-            ),
-            node.create_subscription(
-                String, "/target/status", requested.status, 1
-            ),
-            node.create_subscription(
-                String, "/target/status", evidence.status, 1
-            ),
+            node.create_subscription(PoseStamped, "/goal_update", requested.observe, 1),
+            node.create_subscription(String, "/target/status", requested.status, 1),
+            node.create_subscription(String, "/target/status", evidence.status, 1),
         ]
     )
 
@@ -393,9 +431,9 @@ def execute(
                     and scan[0] >= 0
                     and evidence.moment() - scan[0] >= 1.0
                     and publishers[0].get_subscription_count() > 0
+                    and (not slam or bool(maps))
                     and (
-                        scenario.name
-                        not in {"crossing_obstacle", "loss_recovery"}
+                        scenario.name not in {"crossing_obstacle", "loss_recovery"}
                         or publishers[1].get_subscription_count() > 0
                     )
                 ):
@@ -404,11 +442,10 @@ def execute(
                         f"Scenario starts at simulation {beginning:.3f} s",
                         flush=True,
                     )
-                    requested.toggle()
+                    if scenario.name != "collision_home":
+                        requested.toggle()
                 elapsed = (
-                    evidence.moment() - beginning
-                    if beginning is not None
-                    else 0.0
+                    evidence.moment() - beginning if beginning is not None else 0.0
                 )
                 if elapsed >= scenario.duration:
                     break
@@ -421,8 +458,10 @@ def execute(
                         requested.toggle()
                     home_cancelled = True
                 if (
-                    scenario.name == "home_return"
-                    and elapsed >= 14.0
+                    (
+                        (scenario.name == "home_return" and elapsed >= 14.0)
+                        or (scenario.name == "collision_home" and elapsed >= 36.0)
+                    )
                     and not home_sent
                     and home_buffer is not None
                 ):
@@ -433,10 +472,10 @@ def execute(
                         0.0,
                     ).home()
                     home_sent = True
+                if scenario.name == "collision_home" and elapsed < 36.0:
+                    publishers[2].publish(velocity(*manual(scenario, elapsed)))
                 velocities = command(scenario, elapsed)
-                for publisher, speeds in zip(
-                    publishers[:2], velocities, strict=True
-                ):
+                for publisher, speeds in zip(publishers[:2], velocities, strict=True):
                     publisher.publish(velocity(speeds[0], speeds[1]))
                 rclpy.spin_once(node, timeout_sec=0.02)
                 requested.expire()
@@ -460,9 +499,7 @@ def execute(
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
-    samples, events = align(
-        evidence._samples, evidence._events, beginning or 0.0
-    )
+    samples, events = align(evidence._samples, evidence._events, beginning or 0.0)
     if maps:
         save_map(output, maps[-1])
     save(output, samples, events)
@@ -488,6 +525,7 @@ def align(
                 sample.state,
                 sample.speed,
                 sample.command,
+                sample.map_error,
             )
             for sample in samples
             if sample.moment >= beginning
@@ -496,11 +534,7 @@ def align(
             name: (
                 moments
                 if name == "free_cells"
-                else [
-                    moment - beginning
-                    for moment in moments
-                    if moment >= beginning
-                ]
+                else [moment - beginning for moment in moments if moment >= beginning]
             )
             for name, moments in events.items()
         },
@@ -549,9 +583,7 @@ def save_map(output: Path, grid: OccupancyGrid) -> None:
     )
 
 
-def save(
-    output: Path, samples: list[Sample], events: dict[str, list[float]]
-) -> None:
+def save(output: Path, samples: list[Sample], events: dict[str, list[float]]) -> None:
     """Save raw metric inputs for independent recalculation."""
     with (output / "samples.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)
@@ -570,6 +602,7 @@ def save(
                 "speed",
                 "command_linear",
                 "command_angular",
+                "map_error",
             ]
         )
         for sample in samples:
@@ -588,6 +621,7 @@ def save(
                     sample.speed,
                     sample.command[0],
                     sample.command[1],
+                    sample.map_error,
                 ]
             )
     (output / "events.json").write_text(json.dumps(events, indent=2) + "\n")

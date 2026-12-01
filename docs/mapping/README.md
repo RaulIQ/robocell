@@ -1,4 +1,4 @@
-# Workshop mapping with SLAM Toolbox
+# Workshop mapping
 
 Issue #136 builds an occupancy map from the UART A1 driver, wheel encoders
 and calibrated IMU. Issue #148 supplies `/scan/slam`: a fixed angular grid
@@ -16,13 +16,14 @@ ros2 launch robocell_sim mapping.launch.xml
 ```
 
 Drive with the control panel. RViz uses `map` as its fixed frame and receives
-the occupancy map on `/map`. Mapping starts the simulator, drivers, EKF,
-robot description and asynchronous SLAM Toolbox on simulated time. AMCL is
-not started. There is one transform owner for each link:
+the occupancy map on `/map`. Mapping starts the simulator, drivers, EKF and
+robot description on simulated time. The default lidar profile starts
+asynchronous SLAM Toolbox; `scan_source:=depth` starts RTAB-Map instead. AMCL
+is not started. There is one transform owner for each link:
 
 | Transform | Owner |
 | --- | --- |
-| `map -> odom` | SLAM Toolbox |
+| `map -> odom` | SLAM Toolbox with lidar, RTAB-Map with D415 |
 | `odom -> base_footprint` | EKF |
 | `base_footprint -> base_link -> base_scan` | robot_state_publisher |
 
@@ -83,11 +84,14 @@ python docs/mapping/analyze.py log/mapping-136/verification
 ```
 
 Append `--scan-source depth` to both commands to record and evaluate the D415
-pipeline. The analyzer then measures scan age on `/scan/slam` and occupancy
-against solid geometry in the camera's scan band, including the low pallet.
-Depth mapping relies on filtered odometry without scan matching or loop
-closure, so its validation requires pose and occupancy accuracy instead of
-loop evidence.
+pipeline. The analyzer measures scan age on `/scan/slam` and compares
+occupancy with the workshop geometry between 2 and 40 cm above the floor,
+including the low pallet.
+RTAB-Map registers RGB-D frames with the planar scan and builds occupancy
+from both sources with ground and obstacle height filters. The EKF uses
+wheel odometry and gyro yaw rate. Validation compares the filtered pose
+and occupancy grid with the simulator. The recorder saves visual odometry
+for diagnostics. Karto graph export applies to the lidar pipeline.
 
 The script starts the headless mapping stack with RViz and keyboard control
 disabled and seed 422. It waits for wheel feedback, gyro calibration, scans,

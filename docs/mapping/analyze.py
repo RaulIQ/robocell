@@ -24,7 +24,7 @@ parser.add_argument("recording", type=Path)
 parser.add_argument("--scan-source", choices=("lidar", "depth"), default="lidar")
 args = parser.parse_args()
 scan_topic = "/scan" if args.scan_source == "lidar" else "/scan/slam"
-plane = 0.132 if args.scan_source == "lidar" else 0.09
+heights = (0.132, 0.132) if args.scan_source == "lidar" else (0.02, 0.4)
 connection = sqlite3.connect(args.recording / "bag/bag_0.db3")
 topics = {
     id: (name, get_message(typename))
@@ -55,6 +55,7 @@ for topic, data in connection.execute(
     if name in {
         "/ground_truth/odom",
         "/odometry/filtered",
+        "/visual/odometry",
         "/pose",
         "/slam_toolbox/graph_visualization",
         "/scan",
@@ -88,7 +89,10 @@ def row(message):
 truth = np.array([row(message) for message in records["/ground_truth/odom"]])
 estimates = {
     name: np.array([row(message) for message in records[topic]])
-    for name, topic in (("ekf", "/odometry/filtered"), ("slam", "/pose"))
+    for name, topic in (
+        ("ekf", "/odometry/filtered"),
+        ("slam", "/visual/odometry" if args.scan_source == "depth" else "/pose"),
+    )
 }
 
 
@@ -198,7 +202,8 @@ optimized = np.array(
     [(time, x, y, heading) for _, time, x, y, heading in saved["nodes"]]
 )
 online = {
-    round(stamp(message) * 1e9): row(message) for message in records["/pose"]
+    round(stamp(message) * 1e9): row(message)
+    for message in records.get("/pose", [])
 }
 corrections = [
     math.dist((x, y), online[round(time * 1e9)][1:3])
@@ -235,13 +240,12 @@ for geom in range(model.ngeom):
     size = model.geom_size[geom]
     height = size[2] if kind == mujoco.mjtGeom.mjGEOM_BOX else size[1]
     if (
-        not data.geom_xpos[geom, 2] - height
-        <= plane
-        <= data.geom_xpos[geom, 2] + height
+        data.geom_xpos[geom, 2] - height > heights[1]
+        or data.geom_xpos[geom, 2] + height < heights[0]
     ):
         continue
     local = (
-        np.column_stack((points, np.full(len(points), plane)))
+        np.column_stack((points, np.full(len(points), heights[0])))
         - data.geom_xpos[geom]
     ) @ data.geom_xmat[geom].reshape(3, 3)
     if kind == mujoco.mjtGeom.mjGEOM_BOX:
@@ -331,7 +335,11 @@ result["validation"] = {
         valid if args.scan_source == "lidar" else None
     ),
     "raw_scans_remain_fresh": min(ages) >= -0.02 and max(ages) < 0.5,
-    "pose_rmse_below_10cm": result["slam_online"]["position_rmse_m"] < 0.1,
+    "pose_rmse_below_10cm": (
+        result["ekf" if args.scan_source == "depth" else "slam_online"][
+            "position_rmse_m"
+        ] < 0.1
+    ),
     "map_surface_p95_below_15cm": result["map"]["surface_p95_m"] < 0.15,
 }
 (args.recording / "analysis.json").write_text(json.dumps(result, indent=2))

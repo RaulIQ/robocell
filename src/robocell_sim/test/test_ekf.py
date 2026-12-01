@@ -14,11 +14,7 @@ def test_ekf_fuses_wheel_velocities_without_reusing_their_pose() -> None:
     assert_that(
         (
             config["odom0"],
-            [
-                index
-                for index, value in enumerate(config["odom0_config"])
-                if value
-            ],
+            [index for index, value in enumerate(config["odom0_config"]) if value],
         ),
         equal_to(("/wheel/odometry", [6, 11])),
         "filter did not select only forward and yaw velocities from the wheels",
@@ -33,14 +29,26 @@ def test_ekf_uses_the_gyro_without_orientation_or_acceleration() -> None:
     assert_that(
         (
             config["imu0"],
-            [
-                index
-                for index, value in enumerate(config["imu0_config"])
-                if value
-            ],
+            [index for index, value in enumerate(config["imu0_config"]) if value],
         ),
         equal_to(("/imu/calibrated", [11])),
         "filter did not select only the yaw rate from the IMU",
+    )
+
+
+def test_ekf_accepts_only_wheel_and_gyro_inputs() -> None:
+    """Mapping uses wheel velocities and gyro yaw rate for the robot pose."""
+    config = yaml.safe_load(
+        (Path(__file__).parents[1] / "config/ekf.yaml").read_text()
+    )["ekf_filter_node"]["ros__parameters"]
+    assert_that(
+        {
+            name
+            for name in config
+            if name.startswith(("odom", "imu")) and name[-1].isdigit()
+        },
+        equal_to({"odom0", "imu0"}),
+        "filter cannot accept an input besides wheel odometry and the gyro",
     )
 
 
@@ -71,6 +79,5 @@ def test_ekf_publishes_the_planar_footprint_transform() -> None:
                 "base_link_frame": "base_footprint",
             }
         ),
-        "filter did not publish the planar footprint transform "
-        "on simulated time",
+        "filter did not publish the planar footprint transform on simulated time",
     )

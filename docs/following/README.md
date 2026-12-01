@@ -13,7 +13,7 @@ The limits are fixed in `scenarios.py` before the run:
 
 | Check | Limit |
 | --- | --- |
-| Robot contacts | 0 in every scenario |
+| Robot contacts | 0 in every scenario except the deliberate pallet collision |
 | Median steady following distance | 0.7–1.3 m |
 | Obstacle reaction | At most 1.0 s |
 | Stop after the last valid observation | At most 1.5 s |
@@ -94,6 +94,26 @@ surrounding space before planning. See the [summary](results/home-return-summary
 [report](results/home-return-report.md),
 [trajectory](results/home-return-trajectories.png) and
 [final map](results/home-return-map.png).
+
+## Collision recovery and Home
+
+The `collision_home` scenario uses RTAB-Map with experimental recovery. It
+maps the initial view, turns toward the low pallet and drives into it until
+wheel odometry diverges from MuJoCo. It then reverses, turns back toward the
+mapped view and waits for accepted matches before requesting Home. Ground
+truth measures the error but never controls the robot or RTAB-Map.
+
+```bash
+python -m docs.following.validate \
+  --scenario collision_home --seed 174 --output log/collision-home
+```
+
+The run passes only with physical pallet contact, at least 0.30 m of drift
+during impact, a corrected map-pose error below 0.25 m before Home, new known
+free cells and a final ground-truth position within 0.25 m of the start.
+Seed 174 passed with 0.987 m impact drift, 0.0019 m corrected pose error,
+1504 new known free cells and a 0.116 m Home error. RTAB-Map switched from
+mapping to localization and back to mapping before the successful return.
 
 ## Reproduce
 

@@ -1,7 +1,10 @@
 <launch>
+  <arg name="recover" default="false" description="Enable experimental recovery while mapping with depth"/>
+  <arg name="localize" default="false" description="Localize against an existing RTAB-Map database"/>
+  <arg name="rtabmap_database" default="$(env HOME)/.ros/robocell-rtabmap.db" description="RTAB-Map session database"/>
   <arg name="scan_source" default="lidar" description="Source of SLAM scans: lidar or depth"/>
   <arg name="fake_target" default="false" description="Enable the movable follow cube"/>
-  <arg name="slam_params_file" default="$(eval &quot;'$(find-pkg-share robocell_sim)/config/slam_depth.yaml' if '$(var scan_source)' == 'depth' else '$(find-pkg-share robocell_sim)/config/slam.yaml'&quot;)" description="SLAM configuration for this mapping session"/>
+  <arg name="slam_params_file" default="$(find-pkg-share robocell_sim)/config/slam.yaml" description="SLAM configuration for lidar mapping"/>
   <arg name="rviz_config" default="$(find-pkg-share robocell_sim)/rviz/mapping.rviz" description="RViz configuration"/>
   <arg name="panel_topic" default="/cmd_vel" description="Control panel velocity topic"/>
   <arg name="rviz" default="true" description="Show the occupancy map in RViz"/>
@@ -41,7 +44,12 @@
     <remap from="depth_camera_info" to="/camera/depth/camera_info"/>
     <remap from="scan" to="/scan/depth"/>
   </node>
-  <include file="$(find-pkg-share slam_toolbox)/launch/online_async_launch.py">
+  <include if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" file="$(find-pkg-share robocell_sim)/launch/rtabmap.launch.xml">
+    <arg name="recover" value="$(var recover)"/>
+    <arg name="localize" value="$(var localize)"/>
+    <arg name="rtabmap_database" value="$(var rtabmap_database)"/>
+  </include>
+  <include if="$(eval &quot;'$(var scan_source)' == 'lidar'&quot;)" file="$(find-pkg-share slam_toolbox)/launch/online_async_launch.py">
     <arg name="autostart" value="true"/>
     <arg name="use_lifecycle_manager" value="false"/>
     <arg name="use_sim_time" value="true"/>

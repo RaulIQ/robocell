@@ -135,13 +135,51 @@ ROBOCELL_MODE=mapping ROBOCELL_SCAN_SOURCE=depth docker compose up --build
 ROBOCELL_MODE=cube ROBOCELL_SCAN_SOURCE=depth docker compose up --build
 ```
 
-The depth converter projects a band around the optical axis into a planar
-scan. In depth mode the lidar driver and emulator are disabled, and SLAM
-and both Nav2 obstacle layers receive `/scan/slam`. The scan covers only
-the camera sector. Depth mapping uses filtered odometry without local scan
-matching or loop closure, because matches from the narrow sector can move
-the map away from accurate odometry. The D415 profile has a 0.45 m minimum
-depth.
+Depth mode registers the 720p depth image into the 1080p RGB camera and
+synchronizes both into 960 by 540 RGB-D frames. RTAB-Map combines image depth
+and the planar scan within 3 m into a 2D occupancy grid. It treats points up
+to 2 cm above the floor as ground, projects obstacles up to 40 cm, and traces
+free space along sensor rays. The D415 profile has a 0.45 m minimum depth.
+
+The depth converter projects a band around the optical axis into
+`/scan/depth`. The adapter supplies `/scan/slam` in mapping mode and
+`/scan/navigation` in follow and cube modes for RTAB-Map registration and both
+Nav2 obstacle layers.
+The lidar driver and emulator are disabled in depth mode. The EKF uses
+wheel odometry and gyro yaw rate for `odom -> base_footprint`, and RTAB-Map
+owns `map -> odom`. Visual odometry is available for diagnostics.
+
+The simulator includes a workshop map for depth localization. Compose
+copies the reference database for each session so RTAB-Map can update
+the working copy.
+
+```console
+ROBOCELL_MODE=cube ROBOCELL_SCAN_SOURCE=depth ROBOCELL_LOCALIZE=true docker compose up
+```
+
+This command uses the saved graph and starts at the simulator's map origin.
+RTAB-Map uses planar ICP to refine neighboring odometry links while mapping.
+In localization mode it checks one nearby candidate path at a time using
+merged local scans.
+
+After contact, back away and turn toward mapped features. This is local
+relocalization near the expected pose. A straight reverse can leave the
+camera looking at the same feature-poor view.
+
+To build a custom map, start depth mapping and stop the session with Ctrl+C
+to save it to `log/rtabmap.db`. Set
+`ROBOCELL_RTABMAP_DATABASE=/ws/log/rtabmap.db` when starting localization
+to use that database. Choose a different path under `/ws` for a separate
+map. RTAB-Map keeps the occupancy data stored in existing databases, so
+start with an empty database to rebuild a custom map with the new depth
+projection.
+
+Experimental recovery during depth mapping can be enabled with
+`ROBOCELL_RECOVER=true`. If wheel odometry reports travel while depth
+ranges barely change, RTAB-Map temporarily switches to localization. It
+resumes mapping after an accepted match and three consistent corrections.
+The `collision_home` scenario verifies map growth, pose recovery and a Home
+return after a pallet collision.
 
 Inside a development container, you can still build and launch manually to
 use custom ROS arguments:
@@ -637,14 +675,13 @@ Enable online SLAM with the D415 depth profile:
 ros2 launch robocell_sim follow.launch.xml slam:=true scan_source:=depth
 ```
 
-SLAM Toolbox publishes `/map` and the `map → odom` transform. Add a Map
+RTAB-Map publishes `/map` and the `map → odom` transform. Add a Map
 display for `/map` in RViz and set the fixed frame to `map` to view the map
 as it grows. The planner and MPPI controller keep using rolling costmaps
 in `odom` and the same ArUco approach goal as without SLAM. A second RViz
 window opens with `mapping.rviz` and the global `/map` in its own `map` frame.
-The depth profile builds the global map using filtered odometry, with scan
-matching and loop closure disabled. The RPLIDAR driver and its `/scan` stream
-remain disabled in this mode.
+RTAB-Map combines filtered odometry with RGB-D and planar-scan registration.
+The RPLIDAR driver and its `/scan` stream remain disabled in this mode.
 
 With SLAM enabled, **Home** ends target following and returns to the initial
 map pose. Home plans on the accumulated SLAM map and uses measured robot

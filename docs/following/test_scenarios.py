@@ -2,7 +2,14 @@
 
 from hamcrest import assert_that, equal_to
 
-from docs.following.scenarios import command, expansion, home_return, scenarios
+from docs.following.scenarios import (
+    collision_return,
+    command,
+    expansion,
+    home_return,
+    manual,
+    scenarios,
+)
 
 
 def test_scenarios_cover_only_the_four_acceptance_behaviors() -> None:
@@ -52,4 +59,13 @@ def test_scenarios_begin_without_startup_rotation() -> None:
             ]
         ),
         "the scenarios retained a timing-sensitive opening rotation",
+    )
+
+
+def test_collision_return_hits_the_pallet_then_faces_mapped_features() -> None:
+    """The fixture induces wheel slip before stopping for relocalization."""
+    assert_that(
+        (manual(collision_return(), 9.0), manual(collision_return(), 20.0)),
+        equal_to(((0.26, 0.0), (0.0, 0.0))),
+        "the collision fixture did not provide impact and recovery phases",
     )
