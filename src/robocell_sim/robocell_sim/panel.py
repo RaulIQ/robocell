@@ -18,8 +18,8 @@ from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # J
 from rclpy.action.client import ActionClient, ClientGoalHandle
 from rclpy.executors import ExternalShutdownException
 from rclpy.qos import DurabilityPolicy, QoSProfile
-from rclpy.utilities import try_shutdown
 
+from robocell_sim.display.implementations.control.deferred import Deferred
 from robocell_sim.display.implementations.control.follow_view import Labeled
 from robocell_sim.display.implementations.control.intent import Intent
 from robocell_sim.display.implementations.control.keyboard import Keyboard
@@ -28,6 +28,7 @@ from robocell_sim.display.implementations.control.readings import Readings
 from robocell_sim.robot.implementations.command.held import Held
 from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
+from robocell_sim.ros.implementations.clock.spinning import Spinning
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.command.homed import (
     HOME_CONTROLLER,
@@ -68,6 +69,7 @@ if not math.isfinite(speed) or not _LINEAR[0] <= speed <= _LINEAR[1]:
 if not math.isfinite(turn) or not _ANGULAR[0] <= turn <= _ANGULAR[1]:
     error = "Control panel turn must be between 0.1 and 1.8 rad/s"
     raise ValueError(error)
+events = Deferred(queue.SimpleQueue())
 commands: queue.SimpleQueue[Held] = queue.SimpleQueue()
 commands.put(Held(frozenset(), frozenset(), speed, turn))
 topic = node.create_publisher(Twist, "/cmd_vel", 1)
@@ -152,7 +154,7 @@ def pulse() -> None:
     if not node.context.ok():
         close()
         return
-    rclpy.spin_once(node, timeout_sec=0)
+    events.dispatch()
     if requests:
         requests[0].expire()
     for update in home_updates:
@@ -163,18 +165,29 @@ def pulse() -> None:
 
 
 def stop() -> None:
-    """Stop manual motion and cancel a return in progress."""
+    """Stop manual motion and cancel autonomous navigation."""
     keys.stop()
+    stop_navigation()
+
+
+def stop_navigation() -> None:
+    """Cancel Follow and Home from the panel thread."""
+    if not node.context.ok():
+        return
+    if selected[0] is not topic:
+        topic.publish(Twist())
+    if requests:
+        requests[0].stop()
     for cancel in home_stops:
         cancel()
 
 
 def press(event: tk.Event[tk.Misc]) -> str:
-    """Apply the stop shortcuts to Home as well as manual motion."""
+    """Apply the stop shortcuts to manual and autonomous motion."""
+    result = keys.press(event)
     if focused.is_set() and event.keysym in {"Escape", "space", "k"}:
-        for cancel in home_stops:
-            cancel()
-    return keys.press(event)
+        stop_navigation()
+    return result
 
 
 def close() -> None:
@@ -197,15 +210,19 @@ if cube is not None:
     requested = Requested(target, pursuit, view, transition)
     requests.append(requested)
     follow_button.configure(command=requested.toggle)
-    node.create_subscription(PoseStamped, "/goal_update", requested.observe, 1)
-    node.create_subscription(String, "/target/status", requested.status, 1)
+    node.create_subscription(
+        PoseStamped, "/goal_update", events.callback(requested.observe), 1
+    )
+    node.create_subscription(
+        String, "/target/status", events.callback(requested.status), 1
+    )
     if navigation is not None:
         actions.append(
             Navigated(
                 navigation,
                 (target, goals, pursuit),
                 view,
-                (keys.stop, requested.lose),
+                (keys.stop, requested.lose, events.callback),
             )
         )
     follow_button.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(8, 0))
@@ -286,7 +303,9 @@ def configure_home(
                 else "Canceling home"
             )
             if home_goals:
-                home_goals[0].cancel_goal_async().add_done_callback(canceled_home)
+                home_goals[0].cancel_goal_async().add_done_callback(
+                    events.callback(canceled_home)
+                )
 
     def canceled_home(future: Future) -> None:
         """Restore the cancel control if Nav2 rejects the request."""
@@ -308,9 +327,11 @@ def configure_home(
             reset_home("Home canceled" if home_canceling else "Home goal rejected")
             return
         home_goals.append(goal)
-        goal.get_result_async().add_done_callback(finished_home)
+        goal.get_result_async().add_done_callback(events.callback(finished_home))
         if home_canceling:
-            goal.cancel_goal_async().add_done_callback(canceled_home)
+            goal.cancel_goal_async().add_done_callback(
+                events.callback(canceled_home)
+            )
 
     def update_home() -> None:
         """Cancel Home without fresh SLAM and send it only when safe."""
@@ -364,15 +385,14 @@ def configure_home(
                 controller_id=HOME_CONTROLLER,
                 behavior_tree=HOME_TREE,
             )
-        ).add_done_callback(accepted_home)
+        ).add_done_callback(events.callback(accepted_home))
 
     def send_home(pose: PoseStamped) -> None:
         """Queue the Home goal and release any active Follow request."""
         keys.stop()
         home_queue.append(pose)
         home_view.button("Cancel home")
-        if pursuit[0].requested():
-            requested.toggle()
+        requested.stop()
         view.enabled(value=False)
 
     def toggle_home() -> None:
@@ -397,7 +417,7 @@ def configure_home(
     node.create_subscription(
         String,
         "/localization/recovery",
-        observe_recovery,
+        events.callback(observe_recovery),
         QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
     )
     home_updates.append(update_home)
@@ -416,9 +436,9 @@ window.bind("<FocusOut>", focus)
 window.protocol("WM_DELETE_WINDOW", close)
 readings(intent())
 window.after(50, pulse)
-try:
-    with suppress(KeyboardInterrupt, ExternalShutdownException):
-        window.mainloop()
-finally:
-    close()
-    try_shutdown()
+with Spinning(node):
+    try:
+        with suppress(KeyboardInterrupt, ExternalShutdownException):
+            window.mainloop()
+    finally:
+        close()

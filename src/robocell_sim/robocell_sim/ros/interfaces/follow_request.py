@@ -28,6 +28,10 @@ class FollowRequest(Protocol):
         """Toggle the operator's follow request."""
         ...
 
+    def stop(self) -> None:
+        """Cancel following and require a new operator request to resume."""
+        ...
+
     def expire(self) -> None:
         """Discard a target if no fresh goal has arrived."""
         ...

@@ -524,7 +524,7 @@ def execute(
             navigation,
             (target, goals, pursuit),
             View({}),
-            (stop, requested.lose),
+            (stop, requested.lose, lambda callback: callback),
         )
     )
 

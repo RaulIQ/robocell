@@ -243,7 +243,8 @@ to stop it. Escape, Space, `k` or the STOP button stop all movement. Leaving
 or closing the panel sends zero immediately. After losing focus, release
 movement keys and press them again to resume; old held input cannot restart
 motion. The panel sends held intent at 20 Hz without relying on keyboard
-character repeat, while the driver retains its 250 ms stale-input stop.
+character repeat, while ROS callbacks run independently in the background and
+the driver retains its 250 ms stale-input stop.
 
 The panel displays linear and angular speed settings. With an English layout,
 `w`/`x` or the +/- buttons adjust linear speed by 0.01 m/s; `e`/`c` adjust
