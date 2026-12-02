@@ -163,6 +163,49 @@ with cloud registration. Existing databases default to planar scans.
 RTAB-Map modifies the selected database, so use
 a copy for each experiment and keep a separate output directory.
 
+## Continuous mapping after impact
+
+Run the same collision trajectory without the recovery service or mode changes:
+
+```bash
+python -m docs.following.validate \
+  --scenario collision_home --no-recovery --depth-cloud \
+  --seed 174 --output log/mapping-drift-174
+```
+
+Fresh SLAM databases select depth clouds automatically. The mapping profile
+combines visual matching with ICP (`Reg/Strategy=2`), processes observations at
+4 Hz, requires 17 visual inliers and uses point-to-point cloud registration.
+Its correspondence distance is 0.2 m, maximum ICP translation correction is
+1.0 m and maximum rotation correction is 0.15 rad. The limits apply to ICP
+registration, not to the total displacement of the robot. The explicit recovery
+and existing planar-map profiles retain their previous settings.
+The [RTAB-Map parameter definitions](https://github.com/introlab/rtabmap/blob/master/corelib/include/rtabmap/core/Parameters.h)
+describe these settings; the [Kinect mapping example](https://github.com/introlab/rtabmap/wiki/Kinect-mapping)
+demonstrates loop closures while constructing a map.
+
+The run requires at least 0.30 m of wheel drift, an accepted map match between
+impact and Home, map-pose error at Home below 0.25 m, and new free cells after
+that corrected pose. Nav2 must succeed with a physical Home error below 0.25 m.
+Any recovery activation fails this mode. Contact and ground truth are used
+only for scoring; the trajectory and Home request are scripted.
+Home is requested at 36 seconds, so this test proves correction and subsequent
+navigation, not an automatic decision about when localization is trustworthy.
+
+Fresh-map runs with seeds 174, 175 and 176 passed without recovery activations.
+Wheel drift reached 98.1, 98.1 and 98.4 cm; map-pose errors before Home were
+0.36, 0.37 and 0.28 cm. Final physical Home errors were 8.15, 9.18 and 8.35 cm.
+The maps gained another 452, 505 and 477 free cells after the corrected Home
+pose. Evidence is under `log/185-mapping-drift/mapping-<seed>/collision_home`.
+The ordinary `map_expansion` scenario also passed, gaining 775 free cells
+without contacts. All 557 Python tests passed in the ROS Jazzy container.
+
+The same impact fixture failed with the original profile, with visual matching
+alone, and with visual matching plus 4 Hz processing. Their map-pose errors
+before Home were 90, 80 and 50 cm respectively. These comparisons support
+using the complete cloud profile for this scene; three seeds do not establish
+reliability in other environments.
+
 ## Reproduce
 
 Build the development image and run the suite from the repository root:

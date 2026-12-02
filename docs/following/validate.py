@@ -45,7 +45,7 @@ def main() -> int:
     parser.add_argument(
         "--depth-cloud",
         action=argparse.BooleanOptionalAction,
-        help="Use 3D scan registration when reusing a cloud database",
+        help="Use RGB-D and 3D cloud registration for continuous mapping",
     )
     parser.add_argument(
         "--database",
@@ -56,7 +56,7 @@ def main() -> int:
         "--no-recovery",
         dest="recovery",
         action="store_false",
-        help="Disable experimental recovery in the collision scenario",
+        help="Validate continuous mapping without a recovery signal or mode switch",
     )
     arguments = parser.parse_args()
     selected = [
@@ -83,6 +83,7 @@ def main() -> int:
         "show": arguments.show,
         "landmarks": arguments.landmarks,
         "recovery": arguments.recovery,
+        "depth_cloud": arguments.depth_cloud,
         "database": (
             str(arguments.database) if arguments.database is not None else None
         ),

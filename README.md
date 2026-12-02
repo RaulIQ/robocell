@@ -165,7 +165,7 @@ ROBOCELL_MODE=cube ROBOCELL_SCAN_SOURCE=depth ROBOCELL_LOCALIZE=true docker comp
 ```
 
 This command uses the saved graph and starts at the simulator's map origin.
-RTAB-Map uses planar ICP to refine neighboring odometry links while mapping.
+Existing planar maps use ICP to refine neighboring odometry links while mapping.
 In localization mode it checks one nearby candidate path at a time using
 merged local scans.
 
@@ -179,6 +179,24 @@ it. Set `ROBOCELL_RTABMAP_DATABASE=/ws/log/<database>.db` to continue that map
 or use it for localization. RTAB-Map keeps the occupancy data stored in
 existing databases, so omit the variable when rebuilding a map with new depth
 projection settings.
+
+New depth maps use RGB-D visual matching followed by 3D cloud registration.
+RTAB-Map corrects `map -> odom` when it recognizes mapped features and keeps
+adding nodes with `Mem/IncrementalMemory=true`. Wheel odometry can still drift
+during a collision; the correction restores the robot's pose in the map.
+Back away and show the camera previously mapped features after contact.
+No impact signal or localization-mode switch is needed for this correction.
+
+```console
+ROBOCELL_MODE=cube ROBOCELL_SCAN_SOURCE=depth ROBOCELL_RECOVER=false ROBOCELL_LOCALIZE=false docker compose up
+```
+
+The container selects cloud registration for a fresh database. To continue
+one of these maps, set both `ROBOCELL_RTABMAP_DATABASE=/ws/log/<database>.db`
+and `ROBOCELL_DEPTH_CLOUD=true`. Existing databases otherwise retain planar
+registration for compatibility with the bundled map. For a direct ROS launch,
+select `slam:=true depth_cloud:=true recover:=false localize:=false` with
+`follow.launch.xml`.
 
 Experimental recovery during depth mapping can be enabled with
 `ROBOCELL_RECOVER=true`. If wheel odometry reports travel while depth
@@ -195,7 +213,7 @@ RTAB-Map can confirm the correction from independent references.
 ros2 service call /localization/recover std_srvs/srv/Empty '{}'
 ```
 
-Fresh recovery sessions register a 3D depth cloud. When reusing a database,
+Fresh mapping and recovery sessions register a 3D depth cloud. When reusing a database,
 select the geometry used to build it with `depth_cloud:=false` for planar
 scans or `depth_cloud:=true` for clouds.
 Home pauses while recovery is active and replans once localization is confirmed.

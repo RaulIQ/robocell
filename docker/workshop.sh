@@ -82,10 +82,21 @@ set -- "landmarks:=$landmarks" "$@"
 if [[ "$source_scan" == depth && "$mode" != workshop ]]; then
     mkdir -p -- "$(dirname -- "$database")"
     printf 'RTAB-Map database: %s\n' "$database"
-    if [[ "$recover" == true && ! -s "$database" ]]; then
-        set -- "depth_cloud:=true" "$@"
-    fi
-    set -- "recover:=$recover" "localize:=$localize" "rtabmap_database:=$database" "$@"
+    cloud=${ROBOCELL_DEPTH_CLOUD:-}
+    case "$cloud" in
+        '')
+            cloud=false
+            if [[ ! -s "$database" ]]; then
+                cloud=true
+            fi
+            ;;
+        true|false) ;;
+        *)
+            printf 'Invalid ROBOCELL_DEPTH_CLOUD "%s", expected true or false\n' "$cloud" >&2
+            exit 2
+            ;;
+    esac
+    set -- "depth_cloud:=$cloud" "recover:=$recover" "localize:=$localize" "rtabmap_database:=$database" "$@"
 fi
 cd /ws
 source /opt/ros/jazzy/setup.bash

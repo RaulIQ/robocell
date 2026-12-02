@@ -13,6 +13,7 @@ from hamcrest import (
     close_to,
     equal_to,
     greater_than,
+    has_item,
     less_than,
 )
 
@@ -192,7 +193,7 @@ def commands(tmp_path: Path) -> Path:
     return executables
 
 
-def databases(tmp_path: Path, count: int, database: str) -> list[str]:
+def databases(tmp_path: Path, count: int, database: str, cloud: str) -> list[str]:
     """Capture database arguments without building or launching ROS."""
     executables = commands(tmp_path)
     paths: list[str] = []
@@ -206,6 +207,7 @@ def databases(tmp_path: Path, count: int, database: str) -> list[str]:
             "ROBOCELL_MODE": "mapping",
             "ROBOCELL_SCAN_SOURCE": "depth",
             "ROBOCELL_RTABMAP_DATABASE": database,
+            "ROBOCELL_DEPTH_CLOUD": cloud,
         }
         status = os.spawnve(
             os.P_WAIT,
@@ -232,7 +234,7 @@ def test_workshop_gives_each_new_mapping_run_its_own_database(
     tmp_path: Path,
 ) -> None:
     """Default mapping cannot silently continue the previous session."""
-    paths = databases(tmp_path, 2, "")
+    paths = databases(tmp_path, 2, "", "")
     assert_that(
         (
             len(paths),
@@ -250,7 +252,51 @@ def test_workshop_reuses_only_an_explicitly_selected_database(
 ) -> None:
     """An existing map remains available through its explicit path."""
     assert_that(
-        databases(tmp_path, 1, "/ws/log/existing.db"),
+        databases(tmp_path, 1, "/ws/log/existing.db", ""),
         equal_to(["/ws/log/existing.db"]),
         "the explicitly selected RTAB-Map database was not reused",
+    )
+
+
+def test_workshop_uses_depth_clouds_for_a_new_mapping_database(tmp_path: Path) -> None:
+    """New depth maps use the profile that corrects drift while mapping."""
+    databases(tmp_path, 1, "", "")
+    assert_that(
+        (tmp_path / "arguments-0").read_text().splitlines(),
+        has_item("depth_cloud:=true"),
+        "new mapping did not select depth cloud registration",
+    )
+
+
+def test_workshop_preserves_planar_registration_for_existing_maps(tmp_path: Path) -> None:
+    """Existing planar databases retain their compatible scan input."""
+    database = tmp_path / "existing.db"
+    database.write_bytes(b"existing planar database")
+    databases(tmp_path, 1, str(database), "")
+    assert_that(
+        (tmp_path / "arguments-0").read_text().splitlines(),
+        has_item("depth_cloud:=false"),
+        "existing maps lost their planar scan registration",
+    )
+
+
+def test_workshop_can_continue_an_existing_cloud_map(tmp_path: Path) -> None:
+    """The selected database can retain cloud registration across sessions."""
+    database = tmp_path / "existing.db"
+    database.write_bytes(b"existing cloud database")
+    databases(tmp_path, 1, str(database), "true")
+    assert_that(
+        (tmp_path / "arguments-0").read_text().splitlines(),
+        has_item("depth_cloud:=true"),
+        "the existing cloud map did not keep its selected registration",
+    )
+
+
+def test_workshop_can_select_planar_registration_for_a_fresh_map(tmp_path: Path) -> None:
+    """An explicit input selection takes precedence over the fresh-map default."""
+    databases(tmp_path, 1, "", "false")
+    assert_that(
+        (tmp_path / "arguments-0").read_text().splitlines(),
+        has_item("depth_cloud:=false"),
+        "fresh mapping ignored the explicit planar registration selection",
     )

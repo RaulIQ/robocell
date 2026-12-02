@@ -270,6 +270,8 @@ def collector(scenario: Scenario) -> Collector:
             "free_cells": [],
             "recovery_cells": [],
             "home_goal": [],
+            "home_cells": [],
+            "match": [],
             "frontier_goal": [],
             "direct_goal": [],
         },
@@ -299,10 +301,7 @@ def launch(
     obstacle = obstacle_origin(scenario)
     target = target_origin(scenario)
     if depth_cloud is None:
-        depth_cloud = (
-            scenario.name == "collision_home" and recovery
-            and (database is None or not database.exists())
-        )
+        depth_cloud = slam and (database is None or not database.exists())
     return [
         "ros2",
         "launch",
@@ -485,8 +484,9 @@ def execute(
         trace.append(entry)
         if recognized:
             last_match = moment
+            evidence._events["match"].append(moment / 1e9)
 
-    def recovery(message: String) -> None:
+    def recovering(message: String) -> None:
         nonlocal recovery_state
         cells = evidence._events["free_cells"]
         if message.data == "ready" and recovery_state != "ready":
@@ -516,7 +516,7 @@ def execute(
             node.create_subscription(Info, "/info", match, qos_profile_sensor_data)
         )
         subscriptions.append(node.create_subscription(
-            String, "/localization/recovery", recovery,
+            String, "/localization/recovery", recovering,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         ))
     wheels = [False]
@@ -583,6 +583,8 @@ def execute(
         )
         moment = evidence.moment()
         evidence._events["home_goal"].append(moment)
+        if maps:
+            evidence._events["home_cells"].append(float(maps[-1].data.count(0)))
         trace.append({
             "event": "home_goal", "time": moment,
             "goal": [pose.pose.position.x, pose.pose.position.y],
@@ -713,7 +715,7 @@ def execute(
         save_map(output, maps[-1])
     save(output, samples, events)
     metrics = measure(scenario, samples, events)
-    failures = gates(scenario, metrics, LIMITS)
+    failures = gates(scenario, metrics, LIMITS, recovery=recovery)
     if home is not None:
         with (output / "localization.jsonl").open("w") as stream:
             for entry in trace:
@@ -751,7 +753,7 @@ def align(
         {
             name: (
                 moments
-                if name in {"free_cells", "recovery_cells"}
+                if name in {"free_cells", "recovery_cells", "home_cells"}
                 else [moment - beginning for moment in moments if moment >= beginning]
             )
             for name, moments in events.items()

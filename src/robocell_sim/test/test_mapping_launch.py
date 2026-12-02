@@ -347,7 +347,7 @@ def test_recovery_accepts_sparse_visual_matches_with_confirmation() -> None:
     assert_that(
         parameters.get("Vis/MinInliers"),
         equal_to(
-            "'$(eval \"'17' if '$(var recover)' == 'true' else '20'\")'"
+            "'$(eval \"'17' if '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '20'\")'"
         ),
         "recovery did not set the sparse visual matching threshold",
     )
@@ -373,16 +373,16 @@ def test_mapping_launch_uses_planar_icp_for_rgbd_scan_registration() -> None:
         ),
         equal_to(
             (
-                "'1'",
+                "'$(eval \"'2' if '$(var cloud_mapping)' == 'true' else '1'\")'",
                 "'true'",
                 "'$(eval \"'false' if '$(var recover)' == 'true' else 'true'\")'",
                 "'0'",
                 "'10'",
                 "'$(eval \"'1' if '$(var localize)' == 'true' else '3'\")'",
                 "'false'",
-                "'$(eval \"'0.2' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else '0.1'\")'",
-                "'$(eval \"'0.15' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else '0.78'\")'",
-                "'$(eval \"'false' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else 'true'\")'",
+                "'$(eval \"'0.2' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '0.1'\")'",
+                "'$(eval \"'0.15' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '0.78'\")'",
+                "'$(eval \"'false' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else 'true'\")'",
             )
         ),
         "mapping and localization did not use the configured planar ICP limits",

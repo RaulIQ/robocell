@@ -127,6 +127,17 @@ def test_collision_launch_can_disable_recovery() -> None:
     )
 
 
+def test_fresh_mapping_selects_clouds_without_the_recovery_node() -> None:
+    """The autonomous mapping fixture matches the fresh container profile."""
+    assert_that(
+        launch(collision_return(), 175, False, slam=True, recovery=False).count(
+            "depth_cloud:=true"
+        ),
+        equal_to(1),
+        "fresh mapping required the recovery node to select depth clouds",
+    )
+
+
 def test_collision_launch_can_select_the_landmark_experiment() -> None:
     """The same collision fixture can run with and without added landmarks."""
     assert_that(

@@ -7,6 +7,7 @@
   <arg name="rtabmap_database" default="$(env HOME)/.ros/robocell-rtabmap.db" description="RTAB-Map session database"/>
   <arg name="register_depth" default="true" description="Register depth when no camera pipeline already provides it"/>
   <arg name="scan_topic" default="/scan/slam" description="Time-aligned planar scan for registration"/>
+  <let name="cloud_mapping" value="$(eval &quot;'true' if '$(var depth_cloud)' == 'true' and '$(var recover)' == 'false' and '$(var localize)' == 'false' else 'false'&quot;)"/>
   <node if="$(var register_depth)" pkg="depth_image_proc" exec="register_node" output="screen">
     <param name="use_sim_time" value="true"/>
     <param name="queue_size" value="10"/>
@@ -77,19 +78,19 @@
     <param name="RGBD/ProximityMaxPaths" value="'$(eval &quot;'1' if '$(var localize)' == 'true' else '3'&quot;)'"/>
     <param name="RGBD/ProximityGlobalScanMap" value="'false'"/>
     <param name="RGBD/NeighborLinkRefining" value="'$(eval &quot;'false' if '$(var recover)' == 'true' else 'true'&quot;)'"/>
-    <param name="Reg/Strategy" value="'1'"/>
+    <param name="Reg/Strategy" value="'$(eval &quot;'2' if '$(var cloud_mapping)' == 'true' else '1'&quot;)'"/>
     <param name="Reg/Force3DoF" value="'true'"/>
     <param name="RGBD/MaxOdomCacheSize" value="'$(eval &quot;'0' if '$(var recover)' == 'true' and '$(var depth_cloud)' == 'true' else '10'&quot;)'"/>
-    <param name="Vis/MinInliers" value="'$(eval &quot;'17' if '$(var recover)' == 'true' else '20'&quot;)'"/>
+    <param name="Vis/MinInliers" value="'$(eval &quot;'17' if '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '20'&quot;)'"/>
     <param name="Optimizer/GravitySigma" value="'0'"/>
-    <param name="Icp/MaxCorrespondenceDistance" value="'$(eval &quot;'0.2' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else '0.1'&quot;)'"/>
-    <param name="Icp/MaxTranslation" value="'$(eval &quot;'1.0' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else '0.2'&quot;)'"/>
-    <param name="Icp/MaxRotation" value="'$(eval &quot;'0.15' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else '0.78'&quot;)'"/>
-    <param name="Icp/PointToPlane" value="'$(eval &quot;'false' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else 'true'&quot;)'"/>
+    <param name="Icp/MaxCorrespondenceDistance" value="'$(eval &quot;'0.2' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '0.1'&quot;)'"/>
+    <param name="Icp/MaxTranslation" value="'$(eval &quot;'1.0' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '0.2'&quot;)'"/>
+    <param name="Icp/MaxRotation" value="'$(eval &quot;'0.15' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '0.78'&quot;)'"/>
+    <param name="Icp/PointToPlane" value="'$(eval &quot;'false' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else 'true'&quot;)'"/>
     <param name="qos_image" value="2"/>
     <param name="qos_camera_info" value="1"/>
     <param name="qos_odom" value="1"/>
-    <param name="Rtabmap/DetectionRate" value="'$(eval &quot;'4.0' if '$(var recover)' == 'true' and '$(var depth_cloud)' == 'true' else '1.0'&quot;)'"/>
+    <param name="Rtabmap/DetectionRate" value="'$(eval &quot;'4.0' if ('$(var recover)' == 'true' and '$(var depth_cloud)' == 'true') or '$(var cloud_mapping)' == 'true' else '1.0'&quot;)'"/>
     <param name="Grid/3D" value="'false'"/>
     <param name="Grid/Sensor" value="'2'"/>
     <param name="Grid/RangeMax" value="$(var grid_range)" type="str"/>

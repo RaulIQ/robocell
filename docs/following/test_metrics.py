@@ -208,6 +208,76 @@ def test_collision_return_requires_new_map_cells_after_recovery() -> None:
     )
 
 
+def test_mapping_drift_requires_correction_without_a_recovery_signal() -> None:
+    """Continuous SLAM proves correction and map growth without mode changes."""
+    assert_that(
+        gates(
+            collision_return(),
+            {
+                "pallet_contacts": 23.0,
+                "impact_error_m": 0.97,
+                "recovered_error_m": 0.047,
+                "home_error_m": 0.11,
+                "home_start_m": 0.53,
+                "map_growth_cells": 371.0,
+                "mapping_growth_cells": 83.0,
+                "mapping_matches": 3.0,
+            },
+            LIMITS,
+            recovery=False,
+        ),
+        equal_to([]),
+        "continuous mapping required an external recovery signal",
+    )
+
+
+def test_mapping_drift_cannot_pass_without_map_matches() -> None:
+    """An accurate final pose alone cannot demonstrate a map correction."""
+    assert_that(
+        gates(collision_return(), {}, LIMITS, recovery=False),
+        has_item("mapping did not accept a match after impact and before Home"),
+        "continuous mapping accepted missing map match evidence",
+    )
+
+
+def test_mapping_drift_cannot_pass_without_continued_map_growth() -> None:
+    """A map built before the correction cannot prove continued mapping."""
+    assert_that(
+        gates(collision_return(), {"map_growth_cells": 800.0}, LIMITS, recovery=False),
+        has_item("map did not grow after the corrected Home pose"),
+        "continuous mapping accepted growth only before correction",
+    )
+
+
+def test_mapping_drift_cannot_use_an_explicit_recovery() -> None:
+    """The autonomous mapping run cannot be rescued by the recovery service."""
+    assert_that(
+        gates(collision_return(), {"recovery_events": 1.0}, LIMITS, recovery=False),
+        has_item("continuous mapping received a recovery notification"),
+        "continuous mapping accepted an explicit recovery",
+    )
+
+
+def test_mapping_evidence_excludes_matches_outside_the_impact_interval() -> None:
+    """Only matches after impact and before Home support autonomous correction."""
+    metrics = measure(
+        collision_return(),
+        [],
+        {
+            "pallet": [8.26],
+            "match": [4.1, 23.7, 29.8, 39.2],
+            "home_goal": [36.0],
+            "free_cells": [100.0, 180.0, 267.0],
+            "home_cells": [180.0],
+        },
+    )
+    assert_that(
+        (metrics["mapping_matches"], metrics["mapping_growth_cells"]),
+        equal_to((2.0, 87.0)),
+        "continuous mapping counted matches or map growth outside the measured interval",
+    )
+
+
 def test_collision_return_measures_pose_when_home_is_sent() -> None:
     """A late recovery must be measured before the actual return starts."""
     state = sample(10.0, 0.0).state

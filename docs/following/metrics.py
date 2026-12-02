@@ -114,6 +114,15 @@ def measure(
             and math.isfinite(sample.odom_error)
         ]
         goals = events.get("home_goal", [])
+        result["recovery_events"] = float(len(triggers))
+        result["mapping_matches"] = float(sum(
+            bool(hits and goals and hits[0] <= moment <= goals[0])
+            for moment in events.get("match", [])
+        ))
+        baselines = events.get("home_cells", [])
+        result["mapping_growth_cells"] = (
+            cells[-1] - baselines[-1] if cells and baselines else 0.0
+        )
         if goals:
             ready = events.get("recovered", [])
             result["release_error_m"] = max(
@@ -180,7 +189,10 @@ def reaction(samples: list[Sample], visible: list[float]) -> float:
     return math.inf
 
 
-def gates(scenario: Scenario, metrics: dict[str, float], limits: Limits) -> list[str]:
+def gates(
+    scenario: Scenario, metrics: dict[str, float], limits: Limits,
+    *, recovery: bool = True,
+) -> list[str]:
     """Return every unmet predeclared acceptance condition."""
     failures = []
     if scenario.name != "collision_home" and metrics.get("contacts", math.inf) != 0:
@@ -222,11 +234,11 @@ def gates(scenario: Scenario, metrics: dict[str, float], limits: Limits) -> list
     ):
         failures.append("robot did not return within 0.25 m of home")
     if scenario.name == "collision_home":
-        if metrics.get("release_error_m", 0.0) > 0.25:
+        if recovery and metrics.get("release_error_m", 0.0) > 0.25:
             failures.append("Home permission preceded stable localization")
         if metrics.get("home_start_m", math.inf) <= 0.25:
             failures.append("Home started inside the arrival radius")
-        if metrics.get("pallet_contacts"):
+        if recovery and metrics.get("pallet_contacts"):
             if "trigger_delay_s" not in metrics:
                 failures.append("collision did not trigger recovery")
             elif metrics["trigger_delay_s"] < 0:
@@ -235,6 +247,13 @@ def gates(scenario: Scenario, metrics: dict[str, float], limits: Limits) -> list
             failures.append("collision did not produce at least 0.30 m of drift")
         if not metrics.get("recovered_error_m", math.inf) <= 0.25:
             failures.append("RTAB-Map did not recover the pose within 0.25 m")
-        if metrics.get("recovery_map_growth_cells", 0.0) <= 0:
+        if recovery and metrics.get("recovery_map_growth_cells", 0.0) <= 0:
             failures.append("map did not grow after localization recovery")
+        if not recovery:
+            if metrics.get("recovery_events", 0.0):
+                failures.append("continuous mapping received a recovery notification")
+            if metrics.get("mapping_matches", 0.0) <= 0:
+                failures.append("mapping did not accept a match after impact and before Home")
+            if metrics.get("mapping_growth_cells", 0.0) <= 0:
+                failures.append("map did not grow after the corrected Home pose")
     return failures
