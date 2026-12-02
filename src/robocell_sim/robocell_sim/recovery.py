@@ -39,10 +39,20 @@ def accepted(stamp: int, previous: int, loop: int, proximity: int) -> bool:
     return stamp > previous and (loop > 0 or proximity > 0)
 
 
+def retained(match: Match, history: Sequence[Match]) -> Match:
+    """Keep a visual reference until another visual observation replaces it."""
+    if history and history[-1].loop > 0 and match.loop <= 0:
+        return history[-1]
+    return match
+
+
 def confirmed(match: Match, history: Sequence[Match]) -> bool:
-    """Require agreement across reference nodes or matching mechanisms."""
+    """Require agreement across distinct map reference nodes."""
     return len(history) == _CONFIRMATIONS and all(
-        (match.loop, match.proximity) != (previous.loop, previous.proximity)
+        any(
+            node > 0 and node not in (previous.loop, previous.proximity)
+            for node in (match.loop, match.proximity)
+        )
         and dist(match.correction[:2], previous.correction[:2]) < _TOLERANCE
         and abs(remainder(match.correction[2] - previous.correction[2], tau))
         < _TOLERANCE

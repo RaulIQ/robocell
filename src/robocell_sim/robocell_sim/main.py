@@ -68,7 +68,6 @@ from robocell_sim.robot.implementations.odometry.compared import Compared
 from robocell_sim.robot.implementations.odometry.gyroscopic import Gyroscopic
 from robocell_sim.robot.interfaces.odometry import Odometry
 from robocell_sim.robot.interfaces.slip import Slip
-from robocell_sim.ros.implementations.camera.calibrated import Calibrated
 from robocell_sim.ros.implementations.camera.streamed import Streamed
 from robocell_sim.ros.implementations.clock.clocked import Clocked
 from robocell_sim.ros.implementations.clock.frozen import Frozen, SetBool
@@ -416,6 +415,14 @@ with (
             harness.picture(
                 stream="depth", reliable=fake or options.scan_source == "depth"
             ),
+            (
+                (lens, harness.calibration(), "camera_rgb_optical_frame"),
+                (
+                    projection,
+                    harness.calibration(stream="depth"),
+                    "camera_depth_optical_frame",
+                ),
+            ),
         ).streaming()
     )
     step = Serviced(
@@ -447,29 +454,6 @@ with (
                         ),
                     ),
                     Periodic(data, 1 / 30, images),
-                    Periodic(
-                        data,
-                        1 / 30,
-                        Calibrated(
-                            data,
-                            lens,
-                            color,
-                            (harness.calibration(), "camera_rgb_optical_frame"),
-                        ),
-                    ),
-                    Periodic(
-                        data,
-                        1 / 30,
-                        Calibrated(
-                            data,
-                            projection,
-                            depth,
-                            (
-                                harness.calibration(stream="depth"),
-                                "camera_depth_optical_frame",
-                            ),
-                        ),
-                    ),
                 )
             ),
         ),

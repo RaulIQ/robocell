@@ -141,6 +141,7 @@
     <remap from="cmd_vel" to="/cmd_vel_nav"/>
   </node>
   <node pkg="nav2_behaviors" exec="behavior_server" name="behavior_server" output="screen">
+    <remap from="cmd_vel" to="/cmd_vel_nav"/>
     <param from="$(var nav_params)"/>
   </node>
   <node pkg="nav2_bt_navigator" exec="bt_navigator" name="bt_navigator" output="screen">

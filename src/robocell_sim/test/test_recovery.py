@@ -1,7 +1,7 @@
 """Tests for detecting an odometry discrepancy and confirming recovery."""
 
 from hamcrest import assert_that, equal_to
-from robocell_sim.recovery import Match, accepted, blocked, confirmed
+from robocell_sim.recovery import Match, accepted, blocked, confirmed, retained
 
 
 def test_unchanged_ranges_disagree_with_wheel_travel() -> None:
@@ -94,25 +94,50 @@ def test_repeated_proximity_to_one_node_cannot_confirm_recovery() -> None:
     )
 
 
-def test_loop_closure_and_proximity_can_confirm_the_same_node() -> None:
-    """Keep distinct match mechanisms usable on a sparsely mapped route."""
+def test_two_methods_on_one_reference_cannot_confirm_the_wrong_pose() -> None:
+    """Reject the same-node confirmation seen 38 cm from the simulated pose."""
     assert_that(
         confirmed(
-            Match(0, 1, (-0.017, -0.979, 0.003)),
-            [Match(1, 0, (-0.016, -0.981, 0.004))],
+            Match(8, 8, (-0.27510, 0.00039, -0.00073)),
+            [Match(8, 0, (-0.27509, 0.00034, -0.00066))],
         ),
-        equal_to(obj=True),
-        "loop closure and proximity did not confirm the same node",
+        equal_to(obj=False),
+        "two methods on the same node confirmed an inaccurate pose",
     )
 
 
-def test_added_proximity_confirms_a_repeated_loop_closure() -> None:
-    """Keep both match IDs when RTAB-Map reports them in the same frame."""
+def test_a_second_node_can_confirm_a_repeated_loop_closure() -> None:
+    """Accept an independent reference appearing alongside the repeated one."""
     assert_that(
         confirmed(
-            Match(loop=1, proximity=1, correction=(-0.0245, -0.977, 0.0024)),
-            [Match(1, 0, (-0.0297, -0.9768, -0.0025))],
+            Match(8, 19, (-0.65, 0.01, 0.0)),
+            [Match(8, 0, (-0.64, 0.01, 0.0))],
         ),
         equal_to(obj=True),
-        "a new proximity match was lost when a frame also closed a loop",
+        "a new proximity reference failed to confirm a consistent pose",
+    )
+
+
+def test_dropped_proximity_cannot_confirm_a_repeated_loop_closure() -> None:
+    """Require a new match when a frame only repeats earlier evidence."""
+    assert_that(
+        confirmed(
+            Match(loop=47, proximity=0, correction=(-0.64, -0.02, 0.01)),
+            [Match(47, 19, (-0.65, -0.02, 0.01))],
+        ),
+        equal_to(obj=False),
+        "a repeated loop closure confirmed recovery after losing proximity",
+    )
+
+
+def test_repeated_proximity_keeps_the_visual_reference_for_confirmation() -> None:
+    """Preserve the global reference across an initially inconsistent scan."""
+    reference = Match(7, 0, (-0.65, 0.02, 0.0))
+    assert_that(
+        confirmed(
+            Match(0, 20, (-0.64, 0.02, 0.05)),
+            [retained(Match(0, 20, (-0.62, 0.02, 0.09)), [reference])],
+        ),
+        equal_to(obj=True),
+        "a repeated scan displaced the visual reference",
     )

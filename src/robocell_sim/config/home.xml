@@ -7,7 +7,17 @@
         </RateController>
         <FollowPath path="{path}" controller_id="HomePath" error_code_id="{follow_path_error_code}"/>
       </PipelineSequence>
-      <Wait wait_duration="1.0"/>
+      <Sequence>
+        <Wait wait_duration="1.0"/>
+        <ForceSuccess>
+          <Sequence>
+            <WouldAPlannerRecoveryHelp error_code="{compute_path_error_code}"/>
+            <RunOnce then_skip="false">
+              <BackUp backup_dist="-0.15" backup_speed="0.06" time_allowance="5.0"/>
+            </RunOnce>
+          </Sequence>
+        </ForceSuccess>
+      </Sequence>
     </RecoveryNode>
   </BehaviorTree>
 </root>

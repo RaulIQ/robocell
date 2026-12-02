@@ -319,8 +319,10 @@ def test_recovery_loads_all_map_nodes() -> None:
                 "",
                 "$(var rtabmap_database)",
                 "'$(eval \"'false' if '$(var localize)' == 'true' else 'true'\")'",
-                "'$(eval \"'true' if '$(var localize)' == 'true' "
-                "or '$(var recover)' == 'true' else 'false'\")'",
+                (
+                    "'$(eval \"'true' if '$(var localize)' == 'true' "
+                    "or '$(var recover)' == 'true' else 'false'\")'"
+                ),
                 "'$(eval \"'true' if '$(var localize)' == 'true' else 'false'\")'",
             )
         ),
@@ -366,7 +368,7 @@ def test_mapping_launch_uses_planar_icp_for_rgbd_scan_registration() -> None:
             (
                 "'1'",
                 "'true'",
-                "'True'",
+                "'$(eval \"'false' if '$(var recover)' == 'true' else 'true'\")'",
                 "'0'",
                 "'10'",
                 "'$(eval \"'1' if '$(var localize)' == 'true' else '3'\")'",

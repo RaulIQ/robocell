@@ -94,17 +94,24 @@ surrounding space before planning. See the [summary](results/home-return-summary
 
 ## Collision recovery and Home
 
+If Nav2 reports a recoverable Home planning failure, the robot can back up
+once per Home request. Nav2 checks the retreat for collisions and sends the
+command through the navigation velocity mux. The retreat is limited to 15 cm
+at 0.06 m/s before the planner retries.
+
 The `collision_home` scenario uses RTAB-Map with experimental recovery. It
 maps the initial view, turns toward the low pallet and drives into it until
 wheel odometry diverges from MuJoCo. It then reverses, turns back toward the
 mapped view and waits for accepted matches before requesting Home. Recovery
 loads the whole graph because the last odometry estimate cannot restrict the
 search to nearby nodes. Sparse recovery views require 17 visual inliers.
-Mapping resumes after two consistent corrections that match different nodes
-or use both loop closure and proximity matching. Repeated proximity matches
-against the same node are insufficient. The scenario
+Mapping resumes after two consistent corrections. The second observation
+must add a new reference node. A scan match can confirm the last visual
+reference even after an intervening inconsistent scan. The scenario
 separately requires new free cells after mapping resumes. Ground
 truth measures the error but never controls the robot or RTAB-Map.
+The experimental recovery profile disables ICP refinement of neighboring
+nodes so its wider search limits apply to matching against the map.
 Each `match` in `localization.jsonl` records its recovery decision, current
 `map_to_odom` correction and latest `map_error`; recovery transitions carry the
 same evidence. The recovery node also writes structured JSON events for its

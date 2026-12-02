@@ -17,7 +17,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Empty
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from robocell_sim.recovery import Match, accepted, blocked, confirmed
+from robocell_sim.recovery import Match, accepted, blocked, confirmed, retained
 
 rclpy.init()
 try:
@@ -142,7 +142,7 @@ try:
             (transform.translation.x, transform.translation.y, heading),
         )
         consistent = confirmed(observation, confirmations)
-        confirmations.append(observation)
+        confirmations.append(retained(observation, confirmations))
         report(
             "localization_correction",
             correction=list(observation.correction),
