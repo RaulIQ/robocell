@@ -28,7 +28,12 @@ services:
     volumes:
       - ./:/ws
       - /tmp/.X11-unix:/tmp/.X11-unix
-      - ${XAUTHORITY:?set XAUTHORITY on the host to the X11 cookie file}:/home/ubuntu/.Xauthority:ro
+      - type: bind
+        source: ${XAUTHORITY:-${HOME}/.Xauthority}
+        target: /home/ubuntu/.Xauthority
+        read_only: true
+        bind:
+          create_host_path: false
     devices:
       - /dev/dri:/dev/dri
     stdin_open: true

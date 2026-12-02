@@ -117,9 +117,11 @@ From the repository root on the host, start the simulator with:
 docker compose up
 ```
 
-Compose builds the image if needed, builds the ROS workspace and starts the
-cube mode with depth scans. Set `DISPLAY` and `XAUTHORITY` on the host to allow the container to
-open windows in your X11 session. Press Ctrl+C to stop the simulator.
+Compose builds the image if needed, builds the ROS workspace and starts cube
+mode with RGB-D cloud mapping and Home. Run the command from a graphical
+session with `DISPLAY` set. Compose uses `$HOME/.Xauthority` by default.
+Set `XAUTHORITY` if your session stores the X11 cookie elsewhere.
+Press Ctrl+C to stop the simulator.
 
 The entrypoint detects GPU render-device groups and grants them to the
 `ubuntu` process before starting ROS. MuJoCo renders camera images through
@@ -187,11 +189,7 @@ during a collision; the correction restores the robot's pose in the map.
 Back away and show the camera previously mapped features after contact.
 No impact signal or localization-mode switch is needed for this correction.
 
-```console
-ROBOCELL_MODE=cube ROBOCELL_SCAN_SOURCE=depth ROBOCELL_RECOVER=false ROBOCELL_LOCALIZE=false docker compose up
-```
-
-The container selects cloud registration for a fresh database. To continue
+The default `docker compose up` selects cloud registration for a fresh database. To continue
 one of these maps, set both `ROBOCELL_RTABMAP_DATABASE=/ws/log/<database>.db`
 and `ROBOCELL_DEPTH_CLOUD=true`. Existing databases otherwise retain planar
 registration for compatibility with the bundled map. For a direct ROS launch,
