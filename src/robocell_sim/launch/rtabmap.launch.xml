@@ -75,13 +75,13 @@
     <param name="Mem/InitWMWithAllNodes" value="'$(eval &quot;'true' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else 'false'&quot;)'"/>
     <param name="RGBD/StartAtOrigin" value="'$(eval &quot;'true' if '$(var localize)' == 'true' else 'false'&quot;)'"/>
     <param name="RGBD/ProximityPathMaxNeighbors" value="'10'"/>
-    <param name="RGBD/ProximityMaxPaths" value="'$(eval &quot;'1' if '$(var localize)' == 'true' else '3'&quot;)'"/>
+    <param name="RGBD/ProximityMaxPaths" value="'$(eval &quot;'1' if '$(var localize)' == 'true' or '$(var cloud_mapping)' == 'true' else '3'&quot;)'"/>
     <param name="RGBD/ProximityGlobalScanMap" value="'false'"/>
     <param name="RGBD/NeighborLinkRefining" value="'$(eval &quot;'false' if '$(var recover)' == 'true' else 'true'&quot;)'"/>
     <param name="Reg/Strategy" value="'$(eval &quot;'2' if '$(var cloud_mapping)' == 'true' else '1'&quot;)'"/>
     <param name="Reg/Force3DoF" value="'true'"/>
     <param name="Vis/CorGuessWinSize" value="'$(eval &quot;'0' if '$(var cloud_mapping)' == 'true' else '40'&quot;)'"/>
-    <param name="RGBD/OptimizeMaxErrorRepairRadius" value="'$(eval &quot;'2.0' if '$(var cloud_mapping)' == 'true' else '0.0'&quot;)'"/>
+    <param name="RGBD/OptimizeMaxErrorRepairRadius" value="'0.0'"/>
     <param name="RGBD/MaxOdomCacheSize" value="'$(eval &quot;'0' if '$(var recover)' == 'true' and '$(var depth_cloud)' == 'true' else '10'&quot;)'"/>
     <param name="Vis/MinInliers" value="'$(eval &quot;'17' if '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '20'&quot;)'"/>
     <param name="Optimizer/GravitySigma" value="'0'"/>

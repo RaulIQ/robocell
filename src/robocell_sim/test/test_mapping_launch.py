@@ -378,7 +378,7 @@ def test_mapping_launch_uses_planar_icp_for_rgbd_scan_registration() -> None:
                 "'$(eval \"'false' if '$(var recover)' == 'true' else 'true'\")'",
                 "'0'",
                 "'10'",
-                "'$(eval \"'1' if '$(var localize)' == 'true' else '3'\")'",
+                "'$(eval \"'1' if '$(var localize)' == 'true' or '$(var cloud_mapping)' == 'true' else '3'\")'",
                 "'false'",
                 "'$(eval \"'0.2' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '0.1'\")'",
                 "'$(eval \"'0.15' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '0.78'\")'",
@@ -389,8 +389,8 @@ def test_mapping_launch_uses_planar_icp_for_rgbd_scan_registration() -> None:
     )
 
 
-def test_cloud_mapping_can_recover_from_a_wrong_visual_guess() -> None:
-    """A bad wheel projection and an old loop must both be revisable."""
+def test_cloud_mapping_keeps_loop_links_available_for_statistics() -> None:
+    """A wide visual search verifies one proximity path without deleting links."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
     parameters = {
         parameter.get("name"): parameter.get("value")
@@ -402,7 +402,7 @@ def test_cloud_mapping_can_recover_from_a_wrong_visual_guess() -> None:
         )),
         equal_to((
             "'$(eval \"'0' if '$(var cloud_mapping)' == 'true' else '40'\")'",
-            "'$(eval \"'2.0' if '$(var cloud_mapping)' == 'true' else '0.0'\")'",
+            "'0.0'",
         )),
-        "cloud mapping could not revisit inconsistent visual constraints",
+        "cloud mapping could delete a loop link needed for statistics",
     )
