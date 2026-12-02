@@ -24,27 +24,42 @@ from geometry_msgs.msg import PoseStamped, Twist  # type: ignore[import-untyped]
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
 from rclpy.action.client import ActionClient, ClientGoalHandle
+from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.task import Future
 from rclpy.time import Time
 from rclpy.utilities import try_shutdown
+from robocell_sim.recovery import accepted
+from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
+from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.command.homed import (
     HOME_CONTROLLER,
+    HOME_MAP_SKEW,
+    HOME_MAP_TIMEOUT,
     HOME_TREE,
     Homed,
 )
 from robocell_sim.ros.implementations.command.navigated import Navigated
 from robocell_sim.ros.implementations.command.requested import Requested
-from robocell_sim.recovery import accepted
-from robocell_sim.ros.messages import Buffer, TransformException, TransformListener
+from robocell_sim.ros.messages import (
+    Buffer,
+    TransformException,
+    TransformListener,
+)
 from rtabmap_msgs.msg import Info  # type: ignore[import-untyped]
 from sensor_msgs.msg import JointState, LaserScan  # type: ignore[import-untyped]  # ROS generates message modules without types
 from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
 
 from docs.following.metrics import Pose, Sample, State, gates, measure
 from docs.following.report import Record
-from docs.following.scenarios import LIMITS, Scenario, command, manual, target_origin
+from docs.following.scenarios import (
+    LIMITS,
+    Scenario,
+    command,
+    manual,
+    target_origin,
+)
 
 
 @final
@@ -268,6 +283,7 @@ def launch(
     *,
     slam: bool = False,
     landmarks: bool = False,
+    recovery: bool = True,
     database: Path | None = None,
 ) -> list[str]:
     """Build the bounded production launch command for one scenario."""
@@ -285,7 +301,7 @@ def launch(
         "teleop:=false",
         f"slam:={str(slam).lower()}",
         f"landmarks:={str(landmarks).lower()}",
-        f"recover:={str(scenario.name == 'collision_home').lower()}",
+        "recover:=" + str(scenario.name == "collision_home" and recovery).lower(),
         *([f"rtabmap_database:={database}"] if database is not None else []),
         "scan_source:=depth",
         *(["grid_range:=2.0"] if scenario.name == "map_expansion" else []),
@@ -307,6 +323,8 @@ def execute(
     *,
     slam: bool = False,
     landmarks: bool = False,
+    recovery: bool = True,
+    database: Path | None = None,
 ) -> Record:
     """Run one scenario and save raw evidence beside its computed outcome."""
     output.mkdir(parents=True, exist_ok=False)
@@ -316,14 +334,18 @@ def execute(
         show,
         slam=slam,
         landmarks=landmarks,
-        database=output / "rtabmap.db",
+        recovery=recovery,
+        database=database if database is not None else output / "rtabmap.db",
     )
     (output / "command.txt").write_text(shlex.join(commandline) + "\n")
     environment = {**os.environ, "ROS_DOMAIN_ID": str(domain)}
     evidence = collector(scenario)
     scan = [-1.0]
     rclpy.init(domain_id=domain)
-    node = rclpy.create_node(f"validation_{scenario.name}")
+    node = rclpy.create_node(
+        f"validation_{scenario.name}",
+        parameter_overrides=[Parameter("use_sim_time", value=True)],
+    )
     publishers = (
         node.create_publisher(Twist, "/cube/cmd_vel", 1),
         node.create_publisher(Twist, "/obstacle/cmd_vel", 1),
@@ -538,7 +560,12 @@ def execute(
         ).add_done_callback(accepted_home)
 
     home = (
-        Homed(home_buffer, send_home, View({}), [])
+        Homed(
+            home_buffer,
+            send_home,
+            [],
+            Recent(Timed(node), HOME_MAP_TIMEOUT, HOME_MAP_SKEW),
+        )
         if home_buffer is not None
         else None
     )
@@ -605,6 +632,7 @@ def execute(
                     and not home_sent
                     and recovery_state == "ready"
                     and home is not None
+                    and home.available()
                 ):
                     home.home()
                     home_sent = True

@@ -1,6 +1,7 @@
 """Tests for the workshop room the robot drives in."""
 
 import math
+import os
 import secrets
 from pathlib import Path
 
@@ -171,4 +172,85 @@ def test_landmarks_leave_the_initial_robot_clear() -> None:
         ],
         equal_to([]),
         "a landmark touched the robot at its starting pose",
+    )
+
+
+def commands(tmp_path: Path) -> Path:
+    """Create commands that capture launch arguments without starting ROS."""
+    executables = tmp_path / "bin"
+    executables.mkdir()
+    (executables / "python").write_text("#!/bin/bash\nexit 0\n")
+    (executables / "ros2").write_text(
+        '#!/bin/bash\nprintf \'%s\\n\' "$@" > "$CAPTURE"\n'
+    )
+    (executables / "mktemp").write_text(
+        "#!/bin/bash\nexec /usr/bin/mktemp "
+        '--tmpdir="$CAPTURE_DIR" database.XXXXXX\n'
+    )
+    for executable in executables.iterdir():
+        executable.chmod(0o755)
+    return executables
+
+
+def databases(tmp_path: Path, count: int, database: str) -> list[str]:
+    """Capture database arguments without building or launching ROS."""
+    executables = commands(tmp_path)
+    paths: list[str] = []
+    for index in range(count):
+        capture = tmp_path / f"arguments-{index}"
+        environment = {
+            **os.environ,
+            "PATH": f"{executables}:{os.environ['PATH']}",
+            "CAPTURE": str(capture),
+            "CAPTURE_DIR": str(tmp_path),
+            "ROBOCELL_MODE": "mapping",
+            "ROBOCELL_SCAN_SOURCE": "depth",
+            "ROBOCELL_RTABMAP_DATABASE": database,
+        }
+        status = os.spawnve(
+            os.P_WAIT,
+            "/usr/bin/timeout",
+            [
+                "timeout",
+                "30",
+                "/bin/bash",
+                str(Path(__file__).parents[3] / "docker/workshop.sh"),
+            ],
+            environment,
+        )
+        if status:
+            raise RuntimeError(f"Workshop launcher exited with {status}")
+        paths.extend(
+            line.removeprefix("rtabmap_database:=")
+            for line in capture.read_text().splitlines()
+            if line.startswith("rtabmap_database:=")
+        )
+    return paths
+
+
+def test_workshop_gives_each_new_mapping_run_its_own_database(
+    tmp_path: Path,
+) -> None:
+    """Default mapping cannot silently continue the previous session."""
+    paths = databases(tmp_path, 2, "")
+    assert_that(
+        (
+            len(paths),
+            len(set(paths)),
+            all(path.startswith(str(tmp_path)) for path in paths),
+            all(not Path(path).exists() for path in paths),
+        ),
+        equal_to((2, 2, True, True)),
+        "separate mapping runs did not receive independent RTAB-Map databases",
+    )
+
+
+def test_workshop_reuses_only_an_explicitly_selected_database(
+    tmp_path: Path,
+) -> None:
+    """An existing map remains available through its explicit path."""
+    assert_that(
+        databases(tmp_path, 1, "/ws/log/existing.db"),
+        equal_to(["/ws/log/existing.db"]),
+        "the explicitly selected RTAB-Map database was not reused",
     )

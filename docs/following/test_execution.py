@@ -116,6 +116,17 @@ def test_collision_launch_enables_rtabmap_recovery() -> None:
     )
 
 
+def test_collision_launch_can_disable_recovery() -> None:
+    """The collision fixture can isolate recovery from database reuse."""
+    assert_that(
+        launch(
+            collision_return(), 174, False, slam=True, recovery=False
+        ).count("recover:=false"),
+        equal_to(1),
+        "the collision scenario did not allow disabled RTAB-Map recovery",
+    )
+
+
 def test_collision_launch_can_select_the_landmark_experiment() -> None:
     """The same collision fixture can run with and without added landmarks."""
     assert_that(

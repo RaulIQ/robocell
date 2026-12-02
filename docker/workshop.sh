@@ -28,7 +28,13 @@ recover=${ROBOCELL_RECOVER:-false}
 landmarks=${ROBOCELL_LANDMARKS:-false}
 database=${ROBOCELL_RTABMAP_DATABASE:-}
 case "$localize" in
-    false) database=${database:-/ws/log/rtabmap.db} ;;
+    false)
+        if [[ -z "$database" ]]; then
+            mkdir -p /ws/log
+            database=$(mktemp --suffix=.db /ws/log/rtabmap.XXXXXX)
+            rm -- "$database"
+        fi
+        ;;
     true)
         if [[ "$source_scan" != depth || "$mode" == workshop ]]; then
             printf 'ROBOCELL_LOCALIZE=true requires depth scans and mapping, follow or cube mode\n' >&2
@@ -75,6 +81,7 @@ esac
 set -- "landmarks:=$landmarks" "$@"
 if [[ "$source_scan" == depth && "$mode" != workshop ]]; then
     mkdir -p -- "$(dirname -- "$database")"
+    printf 'RTAB-Map database: %s\n' "$database"
     set -- "recover:=$recover" "localize:=$localize" "rtabmap_database:=$database" "$@"
 fi
 cd /ws

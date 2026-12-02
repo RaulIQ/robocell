@@ -55,6 +55,7 @@
     <param name="slam" value="$(var slam)"/>
     <param name="speed" value="$(var speed)"/>
     <param name="turn" value="$(var turn)"/>
+    <param name="use_sim_time" value="true"/>
   </node>
   <node if="$(eval &quot;'$(var scan_source)' == 'lidar'&quot;)" pkg="robocell_sim" exec="lidar.py" output="screen">
     <param name="use_sim_time" value="true"/>

@@ -8,7 +8,7 @@ from ament_index_python.packages import get_package_share_directory
 from rclpy.time import Time
 from tf2_geometry_msgs import do_transform_pose_stamped  # type: ignore[import-untyped]
 
-from robocell_sim.display.interfaces.follow_view import FollowView
+from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.ros.interfaces.home import Home
 from robocell_sim.ros.messages import (
     Buffer,
@@ -19,6 +19,8 @@ from robocell_sim.ros.messages import (
 
 HOME_CONTROLLER = "HomePath"
 HOME_TREE = f"{get_package_share_directory('robocell_sim')}/config/home.xml"
+HOME_MAP_TIMEOUT = 3_000_000_000
+HOME_MAP_SKEW = 500_000_000
 
 
 @final
@@ -28,8 +30,8 @@ class Homed(Home):
 
     _buffer: Buffer
     _topic: Callable[[PoseStamped], None]
-    _view: FollowView
     _spawn: list[PoseStamped]
+    _recent: Recent
 
     @override
     def observe(self) -> None:
@@ -47,10 +49,16 @@ class Homed(Home):
         self._spawn.append(goal)
 
     @override
+    def available(self) -> bool:
+        """Accept only a recently published map-to-odometry transform."""
+        try:
+            transform = self._buffer.lookup_transform("map", "odom", Time())
+        except TransformException:
+            return False
+        return self._recent(Time.from_msg(transform.header.stamp).nanoseconds)
+
+    @override
     def home(self) -> None:
-        """Send the recorded start pose once it is available."""
-        if not self._spawn:
-            self._view.status("Home map unavailable")
-            return
-        self._topic(self._spawn[0])
-        self._view.status("Returning home")
+        """Send the recorded start pose only while SLAM is available."""
+        if self._spawn and self.available():
+            self._topic(self._spawn[0])

@@ -26,9 +26,13 @@ from robocell_sim.display.implementations.control.keyboard import Keyboard
 from robocell_sim.display.implementations.control.layout import Layout, controls
 from robocell_sim.display.implementations.control.readings import Readings
 from robocell_sim.robot.implementations.command.held import Held
+from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
+from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.command.homed import (
     HOME_CONTROLLER,
+    HOME_MAP_SKEW,
+    HOME_MAP_TIMEOUT,
     HOME_TREE,
     Homed,
 )
@@ -220,6 +224,7 @@ def configure_home(
     home_pending = False
     home_canceling = False
     recovery = "ready"
+    slam = False
     resume = False
     destination: PoseStamped | None = None
 
@@ -256,8 +261,8 @@ def configure_home(
         home_queue.clear()
         home_goals.clear()
         home_view.button("Home")
-        home_view.enabled(value=True)
-        home_view.status(message)
+        home_view.enabled(value=slam)
+        home_view.status(message if slam else "SLAM unavailable")
         if pursuit[0] != pursuit[0].goal("pending"):
             view.enabled(value=True)
 
@@ -272,9 +277,13 @@ def configure_home(
         elif (home_pending or home_goals) and not home_canceling:
             home_canceling = True
             topic.publish(Twist())
-            home_view.enabled(value=retry)
+            home_view.enabled(value=retry and slam)
             home_view.status(
-                "Home paused for localization" if retry else "Canceling home"
+                "SLAM unavailable"
+                if not slam
+                else "Home paused for localization"
+                if retry
+                else "Canceling home"
             )
             if home_goals:
                 home_goals[0].cancel_goal_async().add_done_callback(canceled_home)
@@ -285,8 +294,10 @@ def configure_home(
         response = future.result()  # type: ignore[no-untyped-call]
         if home_goals and (response is None or not response.goals_canceling):
             home_canceling = False
-            home_view.enabled(value=True)
-            home_view.status("Nav2 did not cancel Home")
+            home_view.enabled(value=slam)
+            home_view.status(
+                "Nav2 did not cancel Home" if slam else "SLAM unavailable",
+            )
 
     def accepted_home(future: Future) -> None:
         """Track the goal handle and honor cancellation requested in flight."""
@@ -302,9 +313,24 @@ def configure_home(
             goal.cancel_goal_async().add_done_callback(canceled_home)
 
     def update_home() -> None:
-        """Send Home only after the previous Follow action has ended."""
-        nonlocal home_pending, destination
+        """Cancel Home without fresh SLAM and send it only when safe."""
+        nonlocal home_pending, destination, slam
         home.observe()
+        if not home.available():
+            slam = False
+            if home_queue or home_pending or home_goals:
+                cancel_home()
+            home_view.enabled(value=False)
+            home_view.status("SLAM unavailable")
+            if home_canceling:
+                topic.publish(Twist())
+            return
+        if not slam:
+            slam = True
+            home_view.enabled(value=not home_canceling)
+            home_view.status(
+                "Canceling home" if home_canceling else "Home ready",
+            )
         if (
             recovery != "ready"
             and destination is not None
@@ -354,10 +380,20 @@ def configure_home(
         if home_queue or home_pending or home_goals:
             keys.stop()
             cancel_home()
-        else:
+        elif home.available():
             home.home()
+        else:
+            home_view.enabled(value=False)
+            home_view.status("SLAM unavailable")
 
-    home = Homed(buffer, send_home, home_view, [])
+    home = Homed(
+        buffer,
+        send_home,
+        [],
+        Recent(Timed(node), HOME_MAP_TIMEOUT, HOME_MAP_SKEW),
+    )
+    home_view.enabled(value=False)
+    home_view.status("SLAM unavailable")
     node.create_subscription(
         String,
         "/localization/recovery",

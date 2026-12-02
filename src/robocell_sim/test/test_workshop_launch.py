@@ -51,6 +51,7 @@ def test_workshop_launch_opens_an_optional_control_panel() -> None:
                         "slam": "$(var slam)",
                         "speed": "$(var speed)",
                         "turn": "$(var turn)",
+                        "use_sim_time": "true",
                     },
                 )
             ]

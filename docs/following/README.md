@@ -130,6 +130,9 @@ python -m docs.following.validate \
 
 Compare accepted matches, recovery transitions and `map_error` in the two
 `localization.jsonl` files. The landmarks are disabled by default.
+To isolate database reuse and recovery, pass `--database /ws/log/<copy>.db`
+and optionally `--no-recovery`. RTAB-Map modifies the selected database, so use
+a copy for each experiment and keep a separate output directory.
 
 ## Reproduce
 

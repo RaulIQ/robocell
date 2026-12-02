@@ -173,19 +173,20 @@ After contact, back away and turn toward mapped features. This is local
 relocalization near the expected pose. A straight reverse can leave the
 camera looking at the same feature-poor view.
 
-To build a custom map, start depth mapping and stop the session with Ctrl+C
-to save it to `log/rtabmap.db`. Set
-`ROBOCELL_RTABMAP_DATABASE=/ws/log/rtabmap.db` when starting localization
-to use that database. Choose a different path under `/ws` for a separate
-map. RTAB-Map keeps the occupancy data stored in existing databases, so
-start with an empty database to rebuild a custom map with the new depth
-projection.
+To build a custom map, start depth mapping. Each new session creates its own
+database under `log` and prints its path. Stop the session with Ctrl+C to save
+it. Set `ROBOCELL_RTABMAP_DATABASE=/ws/log/<database>.db` to continue that map
+or use it for localization. RTAB-Map keeps the occupancy data stored in
+existing databases, so omit the variable when rebuilding a map with new depth
+projection settings.
 
 Experimental recovery during depth mapping can be enabled with
 `ROBOCELL_RECOVER=true`. If wheel odometry reports travel while depth
 ranges barely change, RTAB-Map temporarily switches to localization. It
 resumes mapping after two accepted matches with consistent corrections.
 Home pauses while recovery is active and replans once localization is confirmed.
+If `map -> odom` is stale for more than three seconds, the panel cancels Home,
+disables the button and reports `SLAM unavailable` until a fresh transform arrives.
 If recovery exceeds 25 seconds, the panel reports the failure and ends the return.
 The `collision_home` scenario verifies map growth, pose recovery and a Home
 return after a pallet collision.

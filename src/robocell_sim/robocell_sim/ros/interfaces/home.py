@@ -10,6 +10,10 @@ class Home(Protocol):
         """Record the start pose when the map first becomes available."""
         ...
 
+    def available(self) -> bool:
+        """Check whether SLAM still publishes a current map transform."""
+        ...
+
     def home(self) -> None:
         """Send the home goal when its map transform is available."""
         ...

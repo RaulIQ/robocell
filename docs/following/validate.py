@@ -42,6 +42,17 @@ def main() -> int:
         action="store_true",
         help="Add visual and geometric localization landmarks",
     )
+    parser.add_argument(
+        "--database",
+        type=Path,
+        help="Reuse an explicit RTAB-Map database instead of a fresh one",
+    )
+    parser.add_argument(
+        "--no-recovery",
+        dest="recovery",
+        action="store_false",
+        help="Disable experimental recovery in the collision scenario",
+    )
     arguments = parser.parse_args()
     selected = [
         scenario
@@ -66,6 +77,10 @@ def main() -> int:
         "target_spawn": [*target_origin(selected[0])[:2], 0.2, 0.0],
         "show": arguments.show,
         "landmarks": arguments.landmarks,
+        "recovery": arguments.recovery,
+        "database": (
+            str(arguments.database) if arguments.database is not None else None
+        ),
         "slam": arguments.slam
         or arguments.scenario
         in {expansion().name, home_return().name, collision_return().name},
@@ -86,6 +101,8 @@ def main() -> int:
             arguments.domain + index,
             arguments.show,
             landmarks=arguments.landmarks,
+            recovery=arguments.recovery,
+            database=arguments.database,
             slam=arguments.slam
             or scenario.name
             in {expansion().name, home_return().name, collision_return().name},
