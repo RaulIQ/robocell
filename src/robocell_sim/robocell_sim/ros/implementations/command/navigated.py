@@ -67,7 +67,11 @@ class Navigated(Following):
     _navigation: ActionClient
     _state: State
     _view: FollowView
-    _controls: tuple[Callable[[], None], Callable[[str], None]]
+    _controls: tuple[
+        Callable[[], None],
+        Callable[[str], None],
+        Callable[[Callable[[Future], None]], Callable[[Future], None]],
+    ]
 
     @override
     def transition(self) -> None:
@@ -80,7 +84,9 @@ class Navigated(Following):
                 if pursuit[0].requested()
                 else "Canceling follow"
             )
-            goals[0].cancel_goal_async().add_done_callback(self.cancelled)  # type: ignore[no-untyped-call]  # Jazzy action client lacks annotations
+            goals[0].cancel_goal_async().add_done_callback(  # type: ignore[no-untyped-call]  # Jazzy action client lacks annotations
+                self._controls[2](self.cancelled)
+            )
         elif pursuit[0].decision() == "start":
             self.start()
 
@@ -97,7 +103,9 @@ class Navigated(Following):
         pending(pursuit, self._view, self._controls[0])
         self._navigation.send_goal_async(
             NavigateToPose.Goal(pose=pose)
-        ).add_done_callback(self.accepted)  # type: ignore[no-untyped-call]  # Jazzy action client lacks annotations
+        ).add_done_callback(  # type: ignore[no-untyped-call]  # Jazzy action client lacks annotations
+            self._controls[2](self.accepted)
+        )
 
     @override
     def accepted(self, future: Future) -> None:
@@ -109,7 +117,7 @@ class Navigated(Following):
             self._view.status("Nav2 rejected the cube goal")
             return
         active(self._state, self._view, goal)
-        watch(goal, self.finished)
+        watch(goal, self._controls[2](self.finished))
         self.transition()
 
     @override

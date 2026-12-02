@@ -1,12 +1,21 @@
 """Tests for placing and observing scenario evidence in one frame."""
 
-from geometry_msgs.msg import Twist  # type: ignore[import-untyped]
+from geometry_msgs.msg import TransformStamped, Twist  # type: ignore[import-untyped]
 from hamcrest import assert_that, close_to, equal_to
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]
 
-from docs.following.execution import align, collector, exposed, launch, save_map, world
+from docs.following.execution import (
+    align,
+    collector,
+    exposed,
+    launch,
+    map_correction,
+    save_map,
+    world,
+)
 from docs.following.metrics import Pose, Sample, State
 from docs.following.scenarios import collision_return, expansion
+from robocell_sim.ros.messages import Buffer
 
 
 def test_world_restores_the_simulated_target_to_mujoco_coordinates() -> None:
@@ -19,6 +28,23 @@ def test_world_restores_the_simulated_target_to_mujoco_coordinates() -> None:
     )
 
 
+def test_localization_trace_reads_the_current_map_correction() -> None:
+    """Match evidence carries the same map transform used by recovery."""
+    buffer = Buffer()
+    transform = TransformStamped()
+    transform.header.frame_id = "map"
+    transform.child_frame_id = "odom"
+    transform.transform.translation.x = 1.25
+    transform.transform.translation.y = -0.75
+    transform.transform.rotation.w = 1.0
+    buffer.set_transform_static(transform, "test")
+    assert_that(
+        map_correction(buffer),
+        equal_to((1.25, -0.75, 0.0)),
+        "localization trace did not read the current map correction",
+    )
+
+
 def test_align_removes_startup_and_rebases_evidence_time() -> None:
     """Scenario timing starts after prop command discovery, not process startup."""
     state = State(Pose(0.0, 0.0, 0.0), Pose(0.0, 1.0, 0.0), Pose(2.0, 2.0, 0.0))
@@ -27,7 +53,7 @@ def test_align_removes_startup_and_rebases_evidence_time() -> None:
             Sample(0.4, state, 0.0, (0.0, 0.0)),
             Sample(1.4, state, 0.0, (0.0, 0.0)),
         ],
-        {"detection": [0.5, 1.2]},
+        {"detection": [0.5, 1.2], "recovery_cells": [140.0]},
         1.0,
     )
     assert_that(
@@ -38,7 +64,7 @@ def test_align_removes_startup_and_rebases_evidence_time() -> None:
                 for name, moments in events.items()
             },
         ),
-        equal_to(([0.4], {"detection": [0.2]})),
+        equal_to(([0.4], {"detection": [0.2], "recovery_cells": [140.0]})),
         "startup discovery leaked into the scenario timeline",
     )
 
@@ -90,14 +116,74 @@ def test_collision_launch_enables_rtabmap_recovery() -> None:
     )
 
 
+def test_collision_launch_can_disable_recovery() -> None:
+    """The collision fixture can isolate recovery from database reuse."""
+    assert_that(
+        launch(
+            collision_return(), 174, False, slam=True, recovery=False
+        ).count("recover:=false"),
+        equal_to(1),
+        "the collision scenario did not allow disabled RTAB-Map recovery",
+    )
+
+
+def test_fresh_mapping_selects_clouds_without_the_recovery_node() -> None:
+    """The autonomous mapping fixture matches the fresh container profile."""
+    assert_that(
+        launch(collision_return(), 175, False, slam=True, recovery=False).count(
+            "depth_cloud:=true"
+        ),
+        equal_to(1),
+        "fresh mapping required the recovery node to select depth clouds",
+    )
+
+
+def test_collision_launch_can_select_the_landmark_experiment() -> None:
+    """The same collision fixture can run with and without added landmarks."""
+    assert_that(
+        (
+            launch(
+                collision_return(), 174, False, slam=True, landmarks=True
+            ).count("landmarks:=true"),
+            launch(collision_return(), 174, False, slam=True).count(
+                "landmarks:=false"
+            ),
+        ),
+        equal_to((1, 1)),
+        "the collision scenario did not expose the landmark experiment",
+    )
+
+
 def test_collector_retains_map_error_when_a_command_arrives() -> None:
     """Command sampling cannot discard the latest localization evidence."""
     evidence = collector(collision_return())
-    evidence.localization(0.4)
+    evidence.localization(0.4, 0.95)
     evidence.robot(Odometry())
     evidence.command(Twist())
     assert_that(
         evidence._samples[-1].map_error,
         equal_to(0.4),
         "a velocity command discarded the latest map-pose error",
+    )
+
+
+def test_collision_fixture_requests_recovery_at_impact() -> None:
+    """The scenario supplies the impact trigger independently of wheel slip."""
+    assert_that(
+        launch(collision_return(), 174, False, slam=True).count("detect_slip:=false"),
+        equal_to(1),
+        "the collision scenario depended on automatic slip detection",
+    )
+
+
+def test_saved_planar_maps_keep_their_registration_geometry(tmp_path) -> None:
+    """An existing database keeps its planar scans during recovery."""
+    database = tmp_path / "session.db"
+    database.touch()
+    assert_that(
+        "depth_cloud:=true" in launch(
+            collision_return(), 175, False, slam=True, database=database
+        ),
+        equal_to(False),
+        "reusing a saved planar map switched its scan geometry",
     )

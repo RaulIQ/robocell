@@ -1,6 +1,6 @@
 """Tests for safety and following metrics derived from recorded evidence."""
 
-from hamcrest import assert_that, close_to, equal_to
+from hamcrest import assert_that, close_to, equal_to, has_item
 
 from docs.following.metrics import (
     Pose,
@@ -161,14 +161,217 @@ def test_collision_return_requires_pose_recovery_and_actual_home_arrival() -> No
     metrics = measure(
         scenario,
         [
-            Sample(10.0, sample(10.0, 0.0).state, 0.0, (0.26, 0.0), 0.8),
+            Sample(10.0, sample(10.0, 0.0).state, 0.0, (0.26, 0.0), 0.8, 0.88),
             Sample(28.0, sample(28.0, 0.0).state, 0.0, (0.0, 0.0), 0.12),
         ],
-        {"contact": [8.0], "free_cells": [100.0, 180.0]},
+        {
+            "contact": [8.0],
+            "pallet": [8.0],
+            "recovering": [8.5],
+            "recovered": [24.0],
+            "home_goal": [36.0],
+            "free_cells": [100.0, 180.0, 240.0],
+            "recovery_cells": [180.0],
+        },
     )
     metrics["home_error_m"] = 0.1
     assert_that(
         gates(scenario, metrics, LIMITS),
         equal_to([]),
         "the collision scenario rejected recovered pose and Home evidence",
+    )
+
+
+def test_collision_return_requires_new_map_cells_after_recovery() -> None:
+    """Earlier map growth cannot substitute for resumed mapping."""
+    metrics = measure(
+        collision_return(),
+        [
+            Sample(10.0, sample(10.0, 0.0).state, 0.0, (0.26, 0.0), 0.8, 0.88),
+            Sample(28.0, sample(28.0, 0.0).state, 0.0, (0.0, 0.0), 0.12),
+        ],
+        {
+            "contact": [8.0],
+            "pallet": [8.0],
+            "recovering": [8.5],
+            "recovered": [24.0],
+            "home_goal": [36.0],
+            "free_cells": [100.0, 240.0, 235.0],
+            "recovery_cells": [240.0],
+        },
+    )
+    metrics["home_error_m"] = 0.1
+    assert_that(
+        gates(collision_return(), metrics, LIMITS),
+        equal_to(["map did not grow after localization recovery"]),
+        "the collision scenario did not reject a shrinking map after recovery",
+    )
+
+
+def test_mapping_drift_requires_correction_without_a_recovery_signal() -> None:
+    """Continuous SLAM proves correction and map growth without mode changes."""
+    assert_that(
+        gates(
+            collision_return(),
+            {
+                "pallet_contacts": 23.0,
+                "impact_error_m": 0.97,
+                "recovered_error_m": 0.047,
+                "home_error_m": 0.11,
+                "home_start_m": 0.53,
+                "map_growth_cells": 371.0,
+                "mapping_growth_cells": 83.0,
+                "mapping_matches": 3.0,
+            },
+            LIMITS,
+            recovery=False,
+        ),
+        equal_to([]),
+        "continuous mapping required an external recovery signal",
+    )
+
+
+def test_mapping_drift_cannot_pass_without_map_matches() -> None:
+    """An accurate final pose alone cannot demonstrate a map correction."""
+    assert_that(
+        gates(collision_return(), {}, LIMITS, recovery=False),
+        has_item("mapping did not accept a match after impact and before Home"),
+        "continuous mapping accepted missing map match evidence",
+    )
+
+
+def test_mapping_drift_cannot_pass_without_continued_map_growth() -> None:
+    """A map built before the correction cannot prove continued mapping."""
+    assert_that(
+        gates(collision_return(), {"map_growth_cells": 800.0}, LIMITS, recovery=False),
+        has_item("map did not grow after the corrected Home pose"),
+        "continuous mapping accepted growth only before correction",
+    )
+
+
+def test_mapping_drift_cannot_use_an_explicit_recovery() -> None:
+    """The autonomous mapping run cannot be rescued by the recovery service."""
+    assert_that(
+        gates(collision_return(), {"recovery_events": 1.0}, LIMITS, recovery=False),
+        has_item("continuous mapping received a recovery notification"),
+        "continuous mapping accepted an explicit recovery",
+    )
+
+
+def test_mapping_evidence_excludes_matches_outside_the_impact_interval() -> None:
+    """Only matches after impact and before Home support autonomous correction."""
+    metrics = measure(
+        collision_return(),
+        [],
+        {
+            "pallet": [8.26],
+            "match": [4.1, 23.7, 29.8, 39.2],
+            "home_goal": [36.0],
+            "free_cells": [100.0, 180.0, 267.0],
+            "home_cells": [180.0],
+        },
+    )
+    assert_that(
+        (metrics["mapping_matches"], metrics["mapping_growth_cells"]),
+        equal_to((2.0, 87.0)),
+        "continuous mapping counted matches or map growth outside the measured interval",
+    )
+
+
+def test_collision_return_measures_pose_when_home_is_sent() -> None:
+    """A late recovery must be measured before the actual return starts."""
+    state = sample(10.0, 0.0).state
+    metrics = measure(
+        collision_return(),
+        [
+            Sample(29.0, state, 0.0, (0.0, 0.0), 0.98),
+            Sample(37.8, state, 0.0, (0.0, 0.0), 0.023),
+            Sample(39.1, state, 0.0, (0.0, 0.0), 0.50),
+        ],
+        {"home_goal": [38.0]},
+    )
+    assert_that(
+        metrics["recovered_error_m"],
+        close_to(0.023, 1e-12),
+        "recovery was scored before localization finished or after Home began",
+    )
+
+
+def test_recovery_cannot_start_during_the_approach_to_the_pallet() -> None:
+    """Replay the early trigger observed while chassis and wheels agreed."""
+    scenario = collision_return()
+    metrics = measure(
+        scenario, [], {"contact": [13.26], "pallet": [13.26], "recovering": [13.01]}
+    )
+    assert_that(
+        gates(scenario, metrics, LIMITS),
+        has_item("recovery started before pallet contact"),
+        "the collision scenario accepted recovery before impact",
+    )
+
+
+def test_a_wall_contact_cannot_stand_in_for_the_pallet() -> None:
+    """Only the named obstacle establishes the time of impact."""
+    scenario = collision_return()
+    assert_that(
+        gates(scenario, measure(scenario, [], {"contact": [8.1]}), LIMITS),
+        has_item("collision scenario did not hit the pallet"),
+        "a different obstacle satisfied the pallet contact requirement",
+    )
+
+
+def test_missing_drift_samples_cannot_prove_impact() -> None:
+    """The collision must produce a measured odometry discrepancy."""
+    scenario = collision_return()
+    assert_that(
+        gates(scenario, measure(scenario, [], {}), LIMITS),
+        has_item("collision did not produce at least 0.30 m of drift"),
+        "missing impact samples passed the drift requirement",
+    )
+
+
+def test_a_collision_requires_a_recovery_notification() -> None:
+    """A physical impact alone cannot establish automatic recovery."""
+    scenario = collision_return()
+    assert_that(
+        gates(scenario, measure(scenario, [], {"pallet": [8.26]}), LIMITS),
+        has_item("collision did not trigger recovery"),
+        "missing recovery evidence passed the collision scenario",
+    )
+
+
+def test_home_cannot_pass_by_starting_within_the_arrival_radius() -> None:
+    """The successful action must return from outside the destination."""
+    assert_that(
+        gates(collision_return(), {"home_start_m": 0.12}, LIMITS),
+        has_item("Home started inside the arrival radius"),
+        "starting inside the arrival radius passed as a physical return",
+    )
+
+
+def test_slam_can_compensate_wheel_drift_during_the_impact() -> None:
+    """A correct map estimate can coexist with a large odometry error."""
+    measured = Sample(11.3, sample(11.3, 0).state, 0.0, (0.26, 0.0), 0.02, 0.83)
+    assert_that(
+        measure(collision_return(), [measured], {"pallet": [8.2]})["impact_error_m"],
+        equal_to(0.83),
+        "a successful SLAM correction concealed the induced drift",
+    )
+
+
+def test_home_permission_requires_accurate_localization_from_release() -> None:
+    """A later correction cannot justify an earlier permission to drive Home."""
+    state = sample(0, 0).state
+    metrics = measure(
+        collision_return(),
+        [
+            Sample(24.1, state, 0.0, (0.0, 0.0), 0.95),
+            Sample(35.9, state, 0.0, (0.0, 0.0), 0.02),
+        ],
+        {"recovered": [24.0], "home_goal": [36.0]},
+    )
+    assert_that(
+        gates(collision_return(), metrics, LIMITS),
+        has_item("Home permission preceded stable localization"),
+        "an inaccurate pose at release passed after a later correction",
     )

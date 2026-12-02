@@ -8,6 +8,7 @@ from typing import Any
 import mujoco
 import numpy as np
 from hamcrest import assert_that, close_to, equal_to, less_than
+from robocell_sim.hardware.implementations.camera.pinhole import Pinhole
 from robocell_sim.ros.implementations.camera.streamed import Snapshot, Streamed
 
 from test.kept import Kept
@@ -56,6 +57,7 @@ def test_streamed_publishes_a_synchronized_pair_from_the_worker() -> None:
     pictures: list[Any] = []
     depths: list[Any] = []
     frames: queue.Queue[Snapshot | None] = queue.Queue(maxsize=1)
+    calibration: list[Any] = []
     camera = Streamed(
         data,
         frames,
@@ -63,6 +65,10 @@ def test_streamed_publishes_a_synchronized_pair_from_the_worker() -> None:
         (80, 60),
         Kept(pictures),
         Kept(depths),
+        (
+            (Pinhole(1.0, 64, 48), Kept(calibration), "rgb"),
+            (Pinhole(1.0, 80, 60), Kept(calibration), "depth"),
+        ),
     )
     started = time.monotonic()
     with camera.streaming() as stream:
@@ -70,6 +76,11 @@ def test_streamed_publishes_a_synchronized_pair_from_the_worker() -> None:
         deadline = started + 5
         while (not pictures or not depths) and time.monotonic() < deadline:
             time.sleep(0.005)
+    assert_that(
+        [msg.header.stamp for msg in calibration],
+        equal_to([pictures[0].header.stamp, depths[0].header.stamp]),
+        "rendered frames lost their matching calibration",
+    )
     assert_that(len(pictures), equal_to(1), "worker did not publish RGB")
     assert_that(len(depths), equal_to(1), "worker did not publish depth")
     assert_that(

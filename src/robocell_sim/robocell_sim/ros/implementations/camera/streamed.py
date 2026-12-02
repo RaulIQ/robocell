@@ -15,7 +15,9 @@ import numpy.typing as npt
 
 from robocell_sim.hardware.implementations.camera.paired import Paired
 from robocell_sim.hardware.implementations.camera.rendered import Rendered
+from robocell_sim.hardware.interfaces.intrinsics import Intrinsics
 from robocell_sim.hardware.interfaces.report import Report
+from robocell_sim.ros.implementations.camera.calibrated import Calibrated
 from robocell_sim.ros.implementations.camera.filmed import Filmed
 from robocell_sim.ros.interfaces.topic import Topic
 
@@ -40,6 +42,7 @@ class Streamed(Report):
     _depth: tuple[int, int]
     _topic: Topic
     _sensor: Topic
+    _calibration: tuple[tuple[Intrinsics, Topic, str], ...] = ()
 
     @override
     def publish(self) -> None:
@@ -86,6 +89,12 @@ class Streamed(Report):
                 self._topic,
                 self._sensor,
             )
+            calibration = tuple(
+                Calibrated(data, lens, size, (topic, frame))
+                for size, (lens, topic, frame) in zip(
+                    (self._color, self._depth), self._calibration
+                )
+            )
             published = 0
             dropped = 0
             delayed = 0.0
@@ -113,6 +122,8 @@ class Streamed(Report):
                 previous = stamp
                 mujoco.mj_forward(data.model, data)
                 images.publish()
+                for report in calibration:
+                    report.publish()
                 published += 1
             if published:
                 logging.getLogger("robocell.camera").info(

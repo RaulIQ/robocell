@@ -94,23 +94,153 @@ surrounding space before planning. See the [summary](results/home-return-summary
 
 ## Collision recovery and Home
 
-The `collision_home` scenario uses RTAB-Map with experimental recovery. It
-maps the initial view, turns toward the low pallet and drives into it until
-wheel odometry diverges from MuJoCo. It then reverses, turns back toward the
-mapped view and waits for accepted matches before requesting Home. Ground
-truth measures the error but never controls the robot or RTAB-Map.
+If Nav2 reports a recoverable Home planning failure, the robot can back up
+once per Home request. Nav2 checks the retreat for collisions and sends the
+command through the navigation velocity mux. The retreat is limited to 15 cm
+at 0.06 m/s before the planner retries.
+
+The `collision_home` scenario maps several viewpoints near the start, turns
+toward the pallet and drives into it. On first pallet contact the test calls
+`/localization/recover`. It keeps driving long enough for the encoders to
+accumulate drift, reverses and turns back toward the mapped area. The robot
+surveys that sector again and drives away from the start before requesting
+Home. The controller receives RGB-D and odometry. MuJoCo supplies the contact
+event to the test and the reference position for scoring.
+
+Recovery loads the whole graph. RTAB-Map uses the depth cloud to register
+surfaces at different heights and processes up to four observations per
+second. The localization profile discards cached odometry constraints after
+impact. For an explicit request, the node waits for the wheels to stop or
+reverse before counting fresh map observations. Two consistent corrections
+referencing different map nodes release Home once RTAB-Map acknowledges the switch back to mapping. A visual loop
+closure requires at least 17 inliers.
+The experimental recovery profile disables ICP refinement of neighboring
+nodes so its wider search limits apply to matching against the map.
+Each `match` in `localization.jsonl` records its recovery decision, current
+`map_to_odom` correction and latest `map_error`; recovery transitions carry the
+same evidence. The recovery node also writes structured JSON events for its
+trigger, candidates, corrections, mode changes and timeout to `launch.log`.
 
 ```bash
 python -m docs.following.validate \
   --scenario collision_home --seed 174 --output log/collision-home
 ```
 
-The run passes only with physical pallet contact, at least 0.30 m of drift
-during impact, a corrected map-pose error below 0.25 m before Home, new known
-free cells and a final ground-truth position within 0.25 m of the start.
-Seed 174 passed with 0.987 m impact drift, 0.0019 m corrected pose error,
-1504 new known free cells and a 0.116 m Home error. RTAB-Map switched from
-mapping to localization and back to mapping before the successful return.
+The run requires a recovery trigger at or after the first named pallet contact.
+The `trigger_delay_s` metric is the time between the two notifications on the
+scenario clock. A negative value fails the run. The scenario also requires at
+least 0.30 m of measured drift after impact, a corrected map-pose error within
+0.25 m before Home, a net increase in free cells after recovery and a final
+ground-truth position within 0.25 m of the start.
+The robot must also begin Home outside the 0.25 m arrival radius, and Nav2
+must report success while the robot is physically within that radius.
+The largest sampled position error between release and the Home request
+must also stay within 0.25 m.
+
+Three fresh maps with seeds 174, 175 and 176 passed. Uncorrected odometry
+drifted by 0.98 m in all three collisions. The largest position errors
+between release and Home were 4.6, 3.1 and 0.9 cm respectively. Nav2
+started each return 0.53 m from home and succeeded. The final physical
+distances from the start were 8.8, 8.2 and 7.8 cm.
+
+To repeat the collision fixture with four visual and geometric landmarks, add
+`--landmarks`. Keep the same seed and use separate output directories for the
+baseline and experiment:
+
+```bash
+python -m docs.following.validate \
+  --scenario collision_home --seed 174 --output log/collision-home-base
+python -m docs.following.validate \
+  --scenario collision_home --seed 174 --landmarks \
+  --output log/collision-home-landmarks
+```
+
+Compare accepted matches, recovery transitions and `map_error` in the two
+`localization.jsonl` files. The landmarks are disabled by default.
+To isolate database reuse and recovery, pass `--database /ws/log/<copy>.db`
+and optionally `--no-recovery`. Include `--depth-cloud` for a database built
+with cloud registration. Existing databases default to planar scans.
+RTAB-Map modifies the selected database, so use
+a copy for each experiment and keep a separate output directory.
+
+## Continuous mapping after impact
+
+Run the same collision trajectory without the recovery service or mode changes:
+
+```bash
+python -m docs.following.validate \
+  --scenario collision_home --no-recovery --depth-cloud \
+  --seed 174 --output log/mapping-drift-174
+```
+
+Fresh SLAM databases select depth clouds automatically. The mapping profile
+combines visual matching with ICP (`Reg/Strategy=2`), processes observations at
+4 Hz, requires 17 visual inliers and uses point-to-point cloud registration.
+Its correspondence distance is 0.2 m, maximum ICP translation correction is
+1.0 m and maximum rotation correction is 0.15 rad. The limits apply to ICP
+registration, not to the total displacement of the robot. The explicit recovery
+and existing planar-map profiles retain their previous settings.
+The [RTAB-Map parameter definitions](https://github.com/introlab/rtabmap/blob/master/corelib/include/rtabmap/core/Parameters.h)
+describe these settings; the [Kinect mapping example](https://github.com/introlab/rtabmap/wiki/Kinect-mapping)
+demonstrates loop closures while constructing a map.
+
+The run requires at least 0.30 m of wheel drift, an accepted map match between
+impact and Home, map-pose error at Home below 0.25 m, and new free cells after
+that corrected pose. Nav2 must succeed with a physical Home error below 0.25 m.
+Any recovery activation fails this mode. Contact and ground truth are used
+only for scoring; the trajectory and Home request are scripted.
+Home is requested at 36 seconds, so this test proves correction and subsequent
+navigation, not an automatic decision about when localization is trustworthy.
+
+Fresh-map runs with seeds 174, 175 and 176 passed without recovery activations.
+Wheel drift reached 98.1, 98.1 and 98.4 cm; map-pose errors before Home were
+0.36, 0.37 and 0.28 cm. Final physical Home errors were 8.15, 9.18 and 8.35 cm.
+The maps gained another 452, 505 and 477 free cells after the corrected Home
+pose. Evidence is under `log/185-mapping-drift/mapping-<seed>/collision_home`.
+The ordinary `map_expansion` scenario also passed, gaining 775 free cells
+without contacts. All 557 Python tests passed in the ROS Jazzy container.
+
+The same impact fixture failed with the original profile, with visual matching
+alone, and with visual matching plus 4 Hz processing. Their map-pose errors
+before Home were 90, 80 and 50 cm respectively. These comparisons support
+using the complete cloud profile for this scene; three seeds do not establish
+reliability in other environments.
+
+On the saved manual run, wheel drift shifted the visual search window and
+RTAB-Map repeatedly rejected loop closures. Cloud mapping now searches for
+visual correspondences across the image when odometry supplies a guess.
+On RTAB-Map 0.23.14, one live run aborted while looking up a missing
+loop link for statistics (Rtabmap.cpp:4290). The last committed frame
+was 764. Cloud mapping now checks one proximity path per observation
+and disables automatic deletion of graph links during optimization.
+Home retains its 0.1 m planner tolerance.
+
+To replay the manual drive with the recorded frames and wheel odometry, run
+the following in the ROS container using a fresh output filename:
+
+```bash
+rtabmap-reprocess -g2 -db --Vis/CorGuessWinSize 0 \
+  --RGBD/OptimizeMaxErrorRepairRadius 0 --RGBD/ProximityMaxPaths 1 \
+  log/rtabmap.1CzqSF.db log/manual-repaired.db
+```
+
+All 1,736 frames yielded a final position of (1.06, -2.65) m in one replay.
+The final simulator position, expressed in the map frame using the initial
+robot pose, was (1.09, -2.59) m. Nav2 found a path from the corrected pose
+to (0, 0) on the reconstructed occupancy grid.
+With the current settings and the Compose render device, seed 174 accumulated
+0.99 m of wheel drift at the pallet. RTAB-Map accepted 51 matches before Home
+and reduced the position error to 1.1 cm. Nav2 returned within 8.7 cm of the
+start. Two runs using software rendering missed the acceptance limits while
+scan updates were delayed.
+
+In an earlier MuJoCo return test with graph repair enabled, the robot started
+at the measured final world position with the heading estimated by the replay. The test fixed the
+initial map-to-odom transform from the reconstructed pose and used the saved
+grid, live depth scans and the production Home behavior tree. Nav2 succeeded
+8.8 cm from the original physical start. Fresh continuous mapping runs with
+seeds 174–176 also returned Home when run sequentially. Concurrent runs
+had sensor and costmap timeouts and did not all complete.
 
 ## Reproduce
 

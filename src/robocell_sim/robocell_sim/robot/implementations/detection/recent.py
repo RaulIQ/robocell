@@ -13,7 +13,8 @@ class Recent:
 
     _clock: Clock
     _limit: int = 500_000_000
+    _skew: int = 0
 
     def __call__(self, stamp: int) -> bool:
-        """Check that the observation has arrived and is still usable."""
-        return 0 <= self._clock.now() - stamp <= self._limit
+        """Check that the observation is recent within the clock skew."""
+        return -self._skew <= self._clock.now() - stamp <= self._limit

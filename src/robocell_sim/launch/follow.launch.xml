@@ -1,6 +1,8 @@
 <launch>
   <arg name="following_distance" default="1.0" description="Distance in meters between the approach point and target"/>
   <arg name="recover" default="false" description="Enable experimental recovery while mapping with depth"/>
+  <arg name="depth_cloud" default="false" description="Register 3D depth clouds with the map"/>
+  <arg name="detect_slip" default="true" description="Trigger recovery from depth and wheel slip"/>
   <arg name="localize" default="false" description="Localize against an existing RTAB-Map database"/>
   <arg name="grid_range" default="3.0" description="Maximum occupancy-grid depth range in meters"/>
   <arg name="rtabmap_database" default="$(env HOME)/.ros/robocell-rtabmap.db" description="RTAB-Map session database"/>
@@ -16,6 +18,7 @@
   <arg name="seed" default="-1" description="Seed of the simulated noise generator"/>
   <arg name="duration" default="0" description="Wall duration in seconds, zero runs until interrupted"/>
   <arg name="robot_yaw" default="1.5707963267948966" description="Initial robot heading in the world frame"/>
+  <arg name="landmarks" default="false" description="Add visual and geometric localization landmarks"/>
   <arg name="marker_id" default="0" description="ArUco marker ID to follow from DICT_4X4_50"/>
   <arg name="rviz" default="true" description="Open the follow view"/>
   <arg name="headless" default="false" description="Run without the MuJoCo viewer"/>
@@ -38,6 +41,7 @@
     <arg name="seed" value="$(var seed)"/>
     <arg name="duration" value="$(var duration)"/>
     <arg name="robot_yaw" value="$(var robot_yaw)"/>
+    <arg name="landmarks" value="$(var landmarks)"/>
     <arg name="rviz" value="$(var rviz)"/>
     <arg name="headless" value="$(var headless)"/>
     <arg name="teleop" value="$(var teleop)"/>
@@ -59,6 +63,8 @@
       <arg name="slam_params_file" value="$(var slam_params_file)"/>
       <arg name="scan_source" value="$(var scan_source)"/>
       <arg name="recover" value="$(var recover)"/>
+      <arg name="depth_cloud" value="$(var depth_cloud)"/>
+      <arg name="detect_slip" value="$(var detect_slip)"/>
       <arg name="localize" value="$(var localize)"/>
       <arg name="rtabmap_database" value="$(var rtabmap_database)"/>
       <arg name="grid_range" value="$(var grid_range)"/>
@@ -139,6 +145,7 @@
     <remap from="cmd_vel" to="/cmd_vel_nav"/>
   </node>
   <node pkg="nav2_behaviors" exec="behavior_server" name="behavior_server" output="screen">
+    <remap from="cmd_vel" to="/cmd_vel_nav"/>
     <param from="$(var nav_params)"/>
   </node>
   <node pkg="nav2_bt_navigator" exec="bt_navigator" name="bt_navigator" output="screen">

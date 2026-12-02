@@ -1,6 +1,7 @@
 """Tests for the workshop room the robot drives in."""
 
 import math
+import os
 import secrets
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from hamcrest import (
     close_to,
     equal_to,
     greater_than,
+    has_item,
     less_than,
 )
 
@@ -97,4 +99,204 @@ def test_workshop_hides_the_pallet_under_the_lidar() -> None:
         ),
         greater_than(1.0),
         "lidar scan plane did not pass over the low pallet",
+    )
+
+
+def test_landmarks_provide_four_low_distinct_fixtures() -> None:
+    """The optional scene adds four fixtures within the depth grid height."""
+    model = mujoco.MjModel.from_xml_path(
+        str(
+            Path(__file__).parents[1]
+            / "models"
+            / "waffle_pi"
+            / "workshop_landmarks.xml"
+        )
+    )
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
+    mujoco.mj_forward(model, data)
+    bodies = [
+        model.body(index).name
+        for index in range(model.nbody)
+        if model.body(index).name.startswith("landmark_")
+    ]
+    geometries = [
+        index
+        for index in range(model.ngeom)
+        if model.geom(index).name.startswith("landmark_")
+    ]
+    assert_that(
+        (
+            bodies,
+            len(geometries),
+            all(
+                0.0
+                < data.geom(index).xpos[2] + model.geom(index).size[2]
+                <= 0.4
+                for index in geometries
+            ),
+        ),
+        equal_to(
+            (
+                [
+                    "landmark_west",
+                    "landmark_south",
+                    "landmark_east",
+                    "landmark_north",
+                ],
+                7,
+                True,
+            )
+        ),
+        "landmarks did not provide four distinct fixtures below 0.4 m",
+    )
+
+
+def test_landmarks_leave_the_initial_robot_clear() -> None:
+    """The experiment does not create a contact at the starting pose."""
+    model = mujoco.MjModel.from_xml_path(
+        str(
+            Path(__file__).parents[1]
+            / "models"
+            / "waffle_pi"
+            / "workshop_landmarks.xml"
+        )
+    )
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
+    mujoco.mj_forward(model, data)
+    assert_that(
+        [
+            pair
+            for pair in data.contact.geom.tolist()
+            if model.geom("floor").id not in pair
+        ],
+        equal_to([]),
+        "a landmark touched the robot at its starting pose",
+    )
+
+
+def commands(tmp_path: Path) -> Path:
+    """Create commands that capture launch arguments without starting ROS."""
+    executables = tmp_path / "bin"
+    executables.mkdir()
+    (executables / "python").write_text("#!/bin/bash\nexit 0\n")
+    (executables / "ros2").write_text(
+        '#!/bin/bash\nprintf \'%s\\n\' "$@" > "$CAPTURE"\n'
+    )
+    (executables / "mktemp").write_text(
+        "#!/bin/bash\nexec /usr/bin/mktemp "
+        '--tmpdir="$CAPTURE_DIR" database.XXXXXX\n'
+    )
+    for executable in executables.iterdir():
+        executable.chmod(0o755)
+    return executables
+
+
+def databases(tmp_path: Path, count: int, database: str, cloud: str) -> list[str]:
+    """Capture database arguments without building or launching ROS."""
+    executables = commands(tmp_path)
+    paths: list[str] = []
+    for index in range(count):
+        capture = tmp_path / f"arguments-{index}"
+        environment = {
+            **os.environ,
+            "PATH": f"{executables}:{os.environ['PATH']}",
+            "CAPTURE": str(capture),
+            "CAPTURE_DIR": str(tmp_path),
+            "ROBOCELL_MODE": "mapping",
+            "ROBOCELL_SCAN_SOURCE": "depth",
+            "ROBOCELL_RTABMAP_DATABASE": database,
+            "ROBOCELL_DEPTH_CLOUD": cloud,
+        }
+        status = os.spawnve(
+            os.P_WAIT,
+            "/usr/bin/timeout",
+            [
+                "timeout",
+                "30",
+                "/bin/bash",
+                str(Path(__file__).parents[3] / "docker/workshop.sh"),
+            ],
+            environment,
+        )
+        if status:
+            raise RuntimeError(f"Workshop launcher exited with {status}")
+        paths.extend(
+            line.removeprefix("rtabmap_database:=")
+            for line in capture.read_text().splitlines()
+            if line.startswith("rtabmap_database:=")
+        )
+    return paths
+
+
+def test_workshop_gives_each_new_mapping_run_its_own_database(
+    tmp_path: Path,
+) -> None:
+    """Default mapping cannot silently continue the previous session."""
+    paths = databases(tmp_path, 2, "", "")
+    assert_that(
+        (
+            len(paths),
+            len(set(paths)),
+            all(path.startswith(str(tmp_path)) for path in paths),
+            all(not Path(path).exists() for path in paths),
+        ),
+        equal_to((2, 2, True, True)),
+        "separate mapping runs did not receive independent RTAB-Map databases",
+    )
+
+
+def test_workshop_reuses_only_an_explicitly_selected_database(
+    tmp_path: Path,
+) -> None:
+    """An existing map remains available through its explicit path."""
+    assert_that(
+        databases(tmp_path, 1, "/ws/log/existing.db", ""),
+        equal_to(["/ws/log/existing.db"]),
+        "the explicitly selected RTAB-Map database was not reused",
+    )
+
+
+def test_workshop_uses_depth_clouds_for_a_new_mapping_database(tmp_path: Path) -> None:
+    """New depth maps use the profile that corrects drift while mapping."""
+    databases(tmp_path, 1, "", "")
+    assert_that(
+        (tmp_path / "arguments-0").read_text().splitlines(),
+        has_item("depth_cloud:=true"),
+        "new mapping did not select depth cloud registration",
+    )
+
+
+def test_workshop_preserves_planar_registration_for_existing_maps(tmp_path: Path) -> None:
+    """Existing planar databases retain their compatible scan input."""
+    database = tmp_path / "existing.db"
+    database.write_bytes(b"existing planar database")
+    databases(tmp_path, 1, str(database), "")
+    assert_that(
+        (tmp_path / "arguments-0").read_text().splitlines(),
+        has_item("depth_cloud:=false"),
+        "existing maps lost their planar scan registration",
+    )
+
+
+def test_workshop_can_continue_an_existing_cloud_map(tmp_path: Path) -> None:
+    """The selected database can retain cloud registration across sessions."""
+    database = tmp_path / "existing.db"
+    database.write_bytes(b"existing cloud database")
+    databases(tmp_path, 1, str(database), "true")
+    assert_that(
+        (tmp_path / "arguments-0").read_text().splitlines(),
+        has_item("depth_cloud:=true"),
+        "the existing cloud map did not keep its selected registration",
+    )
+
+
+def test_workshop_can_select_planar_registration_for_a_fresh_map(tmp_path: Path) -> None:
+    """An explicit input selection takes precedence over the fresh-map default."""
+    databases(tmp_path, 1, "", "false")
+    assert_that(
+        (tmp_path / "arguments-0").read_text().splitlines(),
+        has_item("depth_cloud:=false"),
+        "fresh mapping ignored the explicit planar registration selection",
     )

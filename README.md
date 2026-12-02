@@ -117,9 +117,11 @@ From the repository root on the host, start the simulator with:
 docker compose up
 ```
 
-Compose builds the image if needed, builds the ROS workspace and starts the
-cube mode with depth scans. Set `DISPLAY` and `XAUTHORITY` on the host to allow the container to
-open windows in your X11 session. Press Ctrl+C to stop the simulator.
+Compose builds the image if needed, builds the ROS workspace and starts cube
+mode with RGB-D cloud mapping and Home. Run the command from a graphical
+session with `DISPLAY` set. Compose uses `$HOME/.Xauthority` by default.
+Set `XAUTHORITY` if your session stores the X11 cookie elsewhere.
+Press Ctrl+C to stop the simulator.
 
 The entrypoint detects GPU render-device groups and grants them to the
 `ubuntu` process before starting ROS. MuJoCo renders camera images through
@@ -144,6 +146,9 @@ synchronizes both into 960 by 540 RGB-D frames. RTAB-Map combines image depth
 and the planar scan within 3 m into a 2D occupancy grid. It treats points up
 to 2 cm above the floor as ground, projects obstacles up to 40 cm, and traces
 free space along sensor rays. The D415 profile has a 0.45 m minimum depth.
+For an A/B localization experiment, `ROBOCELL_LANDMARKS=true` adds four optional
+wall-side fixtures with distinct colors and depth geometry. The default scene
+remains unchanged.
 
 The depth converter projects a band around the optical axis into
 `/scan/depth`. The adapter supplies `/scan/slam` in mapping mode and
@@ -162,7 +167,7 @@ ROBOCELL_MODE=cube ROBOCELL_SCAN_SOURCE=depth ROBOCELL_LOCALIZE=true docker comp
 ```
 
 This command uses the saved graph and starts at the simulator's map origin.
-RTAB-Map uses planar ICP to refine neighboring odometry links while mapping.
+Existing planar maps use ICP to refine neighboring odometry links while mapping.
 In localization mode it checks one nearby candidate path at a time using
 merged local scans.
 
@@ -170,18 +175,49 @@ After contact, back away and turn toward mapped features. This is local
 relocalization near the expected pose. A straight reverse can leave the
 camera looking at the same feature-poor view.
 
-To build a custom map, start depth mapping and stop the session with Ctrl+C
-to save it to `log/rtabmap.db`. Set
-`ROBOCELL_RTABMAP_DATABASE=/ws/log/rtabmap.db` when starting localization
-to use that database. Choose a different path under `/ws` for a separate
-map. RTAB-Map keeps the occupancy data stored in existing databases, so
-start with an empty database to rebuild a custom map with the new depth
-projection.
+To build a custom map, start depth mapping. Each new session creates its own
+database under `log` and prints its path. Stop the session with Ctrl+C to save
+it. Set `ROBOCELL_RTABMAP_DATABASE=/ws/log/<database>.db` to continue that map
+or use it for localization. RTAB-Map keeps the occupancy data stored in
+existing databases, so omit the variable when rebuilding a map with new depth
+projection settings.
+
+New depth maps use RGB-D visual matching followed by 3D cloud registration.
+RTAB-Map corrects `map -> odom` when it recognizes mapped features and keeps
+adding nodes with `Mem/IncrementalMemory=true`. Wheel odometry can still drift
+during a collision; the correction restores the robot's pose in the map.
+Back away and show the camera previously mapped features after contact.
+No impact signal or localization-mode switch is needed for this correction.
+
+The default `docker compose up` selects cloud registration for a fresh database. To continue
+one of these maps, set both `ROBOCELL_RTABMAP_DATABASE=/ws/log/<database>.db`
+and `ROBOCELL_DEPTH_CLOUD=true`. Existing databases otherwise retain planar
+registration for compatibility with the bundled map. For a direct ROS launch,
+select `slam:=true depth_cloud:=true recover:=false localize:=false` with
+`follow.launch.xml`.
 
 Experimental recovery during depth mapping can be enabled with
 `ROBOCELL_RECOVER=true`. If wheel odometry reports travel while depth
-ranges barely change, RTAB-Map temporarily switches to localization. It
-resumes mapping after an accepted match and three consistent corrections.
+ranges barely change, RTAB-Map temporarily switches to localization and loads
+the whole graph so a wrong odometry estimate cannot exclude earlier views. It
+resumes mapping after two accepted matches with consistent corrections.
+For a known impact, call the recovery service after contact. In a direct
+launch on a fresh map, `recover:=true detect_slip:=false depth_cloud:=true`
+selects explicit triggering and cloud registration.
+Back away from the obstacle and turn toward previously mapped views so
+RTAB-Map can confirm the correction from independent references.
+
+```bash
+ros2 service call /localization/recover std_srvs/srv/Empty '{}'
+```
+
+Fresh mapping and recovery sessions register a 3D depth cloud. When reusing a database,
+select the geometry used to build it with `depth_cloud:=false` for planar
+scans or `depth_cloud:=true` for clouds.
+Home pauses while recovery is active and replans once localization is confirmed.
+If `map -> odom` is stale for more than three seconds, the panel cancels Home,
+disables the button and reports `SLAM unavailable` until a fresh transform arrives.
+If recovery exceeds 25 seconds, the panel reports the failure and ends the return.
 The `collision_home` scenario verifies map growth, pose recovery and a Home
 return after a pallet collision.
 
@@ -236,7 +272,8 @@ to stop it. Escape, Space, `k` or the STOP button stop all movement. Leaving
 or closing the panel sends zero immediately. After losing focus, release
 movement keys and press them again to resume; old held input cannot restart
 motion. The panel sends held intent at 20 Hz without relying on keyboard
-character repeat, while the driver retains its 250 ms stale-input stop.
+character repeat, while ROS callbacks run independently in the background and
+the driver retains its 250 ms stale-input stop.
 
 The panel displays linear and angular speed settings. With an English layout,
 `w`/`x` or the +/- buttons adjust linear speed by 0.01 m/s; `e`/`c` adjust
@@ -721,7 +758,8 @@ default), samples median valid depth inside the marker, rejects frames older
 than 0.5 seconds and uses TF at the image timestamp. The simulator's ground
 truth remains available only for diagnostics on `/target/ground_truth` and
 does not feed the detector. The approach node publishes the derived navigation
-goal on `/goal_update`; the cube marker retains the actual object position.
+goal on `/goal_update`. The RViz cube marker uses the physical position relative
+to the robot, so RViz applies the same localization transform to both.
 While following the cube, MPPI uses each fresh observation to favor
 trajectories that keep the marker near the center of the RGB camera. It
 favors slowing down and turning toward the target when the angle exceeds

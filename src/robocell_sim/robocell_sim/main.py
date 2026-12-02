@@ -68,7 +68,6 @@ from robocell_sim.robot.implementations.odometry.compared import Compared
 from robocell_sim.robot.implementations.odometry.gyroscopic import Gyroscopic
 from robocell_sim.robot.interfaces.odometry import Odometry
 from robocell_sim.robot.interfaces.slip import Slip
-from robocell_sim.ros.implementations.camera.calibrated import Calibrated
 from robocell_sim.ros.implementations.camera.streamed import Streamed
 from robocell_sim.ros.implementations.clock.clocked import Clocked
 from robocell_sim.ros.implementations.clock.frozen import Frozen, SetBool
@@ -108,6 +107,7 @@ for name, description in (
     ("camera", "Show the robot camera in a separate window"),
     ("radar", "Show the lidar scan"),
     ("survey", "Show the maps by true pose and odometry"),
+    ("landmarks", "Add visual and geometric localization landmarks"),
 ):
     arguments.add_argument(
         f"--{name}",
@@ -138,8 +138,9 @@ if not math.isfinite(options.robot_yaw):
     arguments.error("Robot yaw must be finite")
 if not _MIN_RANGE < options.lidar_range_max <= _MAX_RANGE:
     arguments.error("Maximum lidar range must be above 0.15 m and at most 12 m")
+scene = "workshop_landmarks" if options.landmarks == "true" else "workshop"
 model = mujoco.MjModel.from_xml_path(
-    f"{get_package_share_directory('robocell_sim')}/models/waffle_pi/workshop.xml"
+    f"{get_package_share_directory('robocell_sim')}/models/waffle_pi/{scene}.xml"
 )
 data = mujoco.MjData(model)
 mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
@@ -414,6 +415,14 @@ with (
             harness.picture(
                 stream="depth", reliable=fake or options.scan_source == "depth"
             ),
+            (
+                (lens, harness.calibration(), "camera_rgb_optical_frame"),
+                (
+                    projection,
+                    harness.calibration(stream="depth"),
+                    "camera_depth_optical_frame",
+                ),
+            ),
         ).streaming()
     )
     step = Serviced(
@@ -445,29 +454,6 @@ with (
                         ),
                     ),
                     Periodic(data, 1 / 30, images),
-                    Periodic(
-                        data,
-                        1 / 30,
-                        Calibrated(
-                            data,
-                            lens,
-                            color,
-                            (harness.calibration(), "camera_rgb_optical_frame"),
-                        ),
-                    ),
-                    Periodic(
-                        data,
-                        1 / 30,
-                        Calibrated(
-                            data,
-                            projection,
-                            depth,
-                            (
-                                harness.calibration(stream="depth"),
-                                "camera_depth_optical_frame",
-                            ),
-                        ),
-                    ),
                 )
             ),
         ),
@@ -504,9 +490,14 @@ with (
         if data.time > previous:
             for target in targets:
                 target.advance(data.time - previous)
-            if data.time >= update:
+            if targets and data.time >= update:
+                robot = (
+                    float(data.qpos[0]),
+                    float(data.qpos[1]),
+                    2 * math.atan2(data.qpos[6], data.qpos[3]),
+                )
                 for target in targets:
-                    target.publish(data.time)
+                    target.publish(data.time, robot)
                 update = data.time + 0.2
         if not pause.is_set():
             if data.time >= sample:

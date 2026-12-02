@@ -113,6 +113,10 @@ def manual(scenario: Scenario, moment: float) -> Velocity:
     """Drive the collision fixture without using pose feedback."""
     if scenario.name != "collision_home":
         return (0.0, 0.0)
+    if 0.0 < moment < 1.8:
+        return (0.16, 0.0)
+    if 2.0 <= moment < 3.8:
+        return (-0.16, 0.0)
     if 4.0 <= moment < 6.618:
         return (0.0, 0.6)
     if 6.618 <= moment < 12.118:
@@ -121,6 +125,12 @@ def manual(scenario: Scenario, moment: float) -> Velocity:
         return (-0.18, 0.0)
     if 15.118 <= moment < 17.736:
         return (0.0, -0.6)
+    if 21.0 <= moment < 26.0:
+        return (0.0, 0.22)
+    if 26.0 <= moment < 31.0:
+        return (0.0, -0.22)
+    if 31.0 <= moment < 35.0:
+        return (0.13, 0.0)
     return (0.0, 0.0)
 
 

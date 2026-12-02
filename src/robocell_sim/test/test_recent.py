@@ -18,3 +18,13 @@ def test_recent_rejects_delayed_and_future_frames() -> None:
         equal_to((True, False, False)),
         "the age window did not reject delayed and future observations",
     )
+
+
+def test_recent_accepts_only_the_configured_clock_skew() -> None:
+    """Sensor timestamps can slightly lead the node's clock within a limit."""
+    recent = Recent(Instant(12.5), 430_000_000, 200_000_000)
+    assert_that(
+        (recent(12_700_000_000), recent(12_700_000_001)),
+        equal_to((True, False)),
+        "the clock skew window did not reject an excessive future timestamp",
+    )

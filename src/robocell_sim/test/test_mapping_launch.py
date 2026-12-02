@@ -296,13 +296,20 @@ def test_mapping_launch_keeps_the_planar_scan_for_registration() -> None:
             node.find("remap[@from='scan']").get("to"),
             launch.find("./arg[@name='scan_topic']").get("default"),
         ),
-        equal_to(("true", "true", "$(var scan_topic)", "/scan/slam")),
+        equal_to(
+            (
+                "$(eval \"'$(var depth_cloud)' != 'true'\")",
+                "true",
+                "$(var scan_topic)",
+                "/scan/slam",
+            )
+        ),
         "RTAB-Map did not align the planar depth scan with RGB-D frames",
     )
 
 
-def test_mapping_launch_reuses_the_database_in_localization_mode() -> None:
-    """Localization loads the recorded graph and keeps it fixed."""
+def test_recovery_loads_all_map_nodes() -> None:
+    """Localization and recovery can match beyond the last estimated pose."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
     node = launch.find("./node[@exec='rtabmap']")
     parameters = {param.get("name"): param.get("value") for param in node.iter("param")}
@@ -319,11 +326,30 @@ def test_mapping_launch_reuses_the_database_in_localization_mode() -> None:
                 "",
                 "$(var rtabmap_database)",
                 "'$(eval \"'false' if '$(var localize)' == 'true' else 'true'\")'",
-                "'$(eval \"'true' if '$(var localize)' == 'true' else 'false'\")'",
+                (
+                    "'$(eval \"'true' if '$(var localize)' == 'true' "
+                    "or '$(var recover)' == 'true' else 'false'\")'"
+                ),
                 "'$(eval \"'true' if '$(var localize)' == 'true' else 'false'\")'",
             )
         ),
-        "RTAB-Map did not retain the saved graph for localization",
+        "RTAB-Map did not load the graph for localization and recovery",
+    )
+
+
+def test_recovery_accepts_sparse_visual_matches_with_confirmation() -> None:
+    """Recovery tolerates sparse views but still requires two corrections."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
+    parameters = {
+        parameter.get("name"): parameter.get("value")
+        for parameter in launch.find("./node[@exec='rtabmap']").iter("param")
+    }
+    assert_that(
+        parameters.get("Vis/MinInliers"),
+        equal_to(
+            "'$(eval \"'17' if '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '20'\")'"
+        ),
+        "recovery did not set the sparse visual matching threshold",
     )
 
 
@@ -347,17 +373,36 @@ def test_mapping_launch_uses_planar_icp_for_rgbd_scan_registration() -> None:
         ),
         equal_to(
             (
-                "'1'",
+                "'$(eval \"'2' if '$(var cloud_mapping)' == 'true' else '1'\")'",
                 "'true'",
-                "'True'",
+                "'$(eval \"'false' if '$(var recover)' == 'true' else 'true'\")'",
                 "'0'",
                 "'10'",
-                "'$(eval \"'1' if '$(var localize)' == 'true' else '3'\")'",
+                "'$(eval \"'1' if '$(var localize)' == 'true' or '$(var cloud_mapping)' == 'true' else '3'\")'",
                 "'false'",
-                "'$(eval \"'0.2' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else '0.1'\")'",
-                "'$(eval \"'0.15' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else '0.78'\")'",
-                "'$(eval \"'false' if '$(var localize)' == 'true' or '$(var recover)' == 'true' else 'true'\")'",
+                "'$(eval \"'0.2' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '0.1'\")'",
+                "'$(eval \"'0.15' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '0.78'\")'",
+                "'$(eval \"'false' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else 'true'\")'",
             )
         ),
         "mapping and localization did not use the configured planar ICP limits",
+    )
+
+
+def test_cloud_mapping_keeps_loop_links_available_for_statistics() -> None:
+    """A wide visual search verifies one proximity path without deleting links."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
+    parameters = {
+        parameter.get("name"): parameter.get("value")
+        for parameter in launch.find("./node[@exec='rtabmap']").iter("param")
+    }
+    assert_that(
+        tuple(parameters.get(name) for name in (
+            "Vis/CorGuessWinSize", "RGBD/OptimizeMaxErrorRepairRadius"
+        )),
+        equal_to((
+            "'$(eval \"'0' if '$(var cloud_mapping)' == 'true' else '40'\")'",
+            "'0.0'",
+        )),
+        "cloud mapping could delete a loop link needed for statistics",
     )

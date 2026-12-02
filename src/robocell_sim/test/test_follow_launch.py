@@ -98,6 +98,7 @@ def test_follow_forwards_reproducible_scenario_options() -> None:
                 "duration",
                 "target_spawn",
                 "robot_yaw",
+                "landmarks",
             }
         },
         equal_to(
@@ -109,6 +110,7 @@ def test_follow_forwards_reproducible_scenario_options() -> None:
                 "duration": "$(var duration)",
                 "target_spawn": "$(var target_spawn)",
                 "robot_yaw": "$(var robot_yaw)",
+                "landmarks": "$(var landmarks)",
             }
         ),
         "the follow launch did not forward reproducible scenario options",
@@ -640,4 +642,31 @@ def test_follow_launch_passes_rtabmap_arguments_to_slam() -> None:
             }
         ),
         "cube mode did not forward the RTAB-Map settings",
+    )
+
+
+def test_home_can_back_up_once_after_a_recoverable_planning_failure() -> None:
+    """Check the guarded escape from an inflated start near the pallet."""
+    root = Path(__file__).parents[1]
+    tree = ElementTree.parse(root / "config/home.xml")
+    recovery = tree.findall(".//ForceSuccess/Sequence/*")
+    config = yaml.safe_load((root / "config/follow.yaml").read_text())
+    server = config["behavior_server"]["ros__parameters"]
+    launch = ElementTree.parse(root / "launch/follow.launch.xml")
+    assert_that(
+        (
+            [item.tag for item in recovery],
+            [item.attrib for item in tree.findall(".//RunOnce/BackUp")],
+            server["behavior_plugins"],
+            [item.get("to") for item in launch.findall(
+                "./node[@name='behavior_server']/remap[@from='cmd_vel']"
+            )],
+        ),
+        equal_to((
+            ["WouldAPlannerRecoveryHelp", "RunOnce"],
+            [{"backup_dist": "-0.15", "backup_speed": "0.06", "time_allowance": "5.0"}],
+            ["wait", "backup"],
+            ["/cmd_vel_nav"],
+        )),
+        "Home cannot perform a single guarded backup through the navigation mux",
     )

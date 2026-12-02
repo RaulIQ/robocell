@@ -38,6 +38,7 @@ class Sample:
     speed: float
     command: tuple[float, float]
     map_error: float = math.nan
+    odom_error: float = math.nan
 
 
 def stopping(
@@ -96,19 +97,60 @@ def measure(
             samples[-1].state.robot.y + 2.5,
         )
     if scenario.name == "collision_home":
+        baselines = events.get("recovery_cells", [])
+        result["recovery_map_growth_cells"] = (
+            cells[-1] - baselines[-1] if cells and baselines else 0.0
+        )
+        hits = events.get("pallet", [])
+        triggers = events.get("recovering", [])
+        result["pallet_contacts"] = float(len(hits))
+        if hits and triggers:
+            result["trigger_delay_s"] = triggers[0] - hits[0]
         impact = [
-            sample.map_error
+            sample.odom_error
             for sample in samples
-            if 6.618 <= sample.moment < 15.118 and math.isfinite(sample.map_error)
+            if hits
+            and hits[0] <= sample.moment < 15.118
+            and math.isfinite(sample.odom_error)
         ]
-        recovered = [
-            sample.map_error
-            for sample in samples
-            if 25.0 <= sample.moment < 36.0 and math.isfinite(sample.map_error)
-        ]
-        result["impact_error_m"] = max(impact, default=math.inf)
-        result["recovered_error_m"] = (
-            statistics.median(recovered) if recovered else math.inf
+        goals = events.get("home_goal", [])
+        result["recovery_events"] = float(len(triggers))
+        result["mapping_matches"] = float(sum(
+            bool(hits and goals and hits[0] <= moment <= goals[0])
+            for moment in events.get("match", [])
+        ))
+        baselines = events.get("home_cells", [])
+        result["mapping_growth_cells"] = (
+            cells[-1] - baselines[-1] if cells and baselines else 0.0
+        )
+        if goals:
+            ready = events.get("recovered", [])
+            result["release_error_m"] = max(
+                (
+                    sample.map_error if math.isfinite(sample.map_error) else math.inf
+                    for sample in samples
+                    if ready and ready[-1] <= sample.moment <= goals[0]
+                ),
+                default=math.inf,
+            )
+            start = next(
+                (
+                    sample.state.robot for sample in reversed(samples)
+                    if sample.moment <= goals[0]
+                ),
+                None,
+            )
+            if start is not None:
+                result["home_start_m"] = math.hypot(start.x + 2.1, start.y + 2.5)
+        if impact:
+            result["impact_error_m"] = max(impact)
+        result["recovered_error_m"] = next(
+            (
+                sample.map_error
+                for sample in reversed(samples)
+                if goals and 15.118 <= sample.moment <= goals[0]
+            ),
+            math.inf,
         )
     return result
 
@@ -147,12 +189,15 @@ def reaction(samples: list[Sample], visible: list[float]) -> float:
     return math.inf
 
 
-def gates(scenario: Scenario, metrics: dict[str, float], limits: Limits) -> list[str]:
+def gates(
+    scenario: Scenario, metrics: dict[str, float], limits: Limits,
+    *, recovery: bool = True,
+) -> list[str]:
     """Return every unmet predeclared acceptance condition."""
     failures = []
     if scenario.name != "collision_home" and metrics.get("contacts", math.inf) != 0:
         failures.append(f"robot contacts: {int(metrics['contacts'])}, expected 0")
-    if scenario.name == "collision_home" and not metrics.get("contacts"):
+    if scenario.name == "collision_home" and not metrics.get("pallet_contacts"):
         failures.append("collision scenario did not hit the pallet")
     if scenario.name in {"moving_stop", "map_expansion"}:
         distance = metrics.get("distance_m", math.inf)
@@ -189,8 +234,26 @@ def gates(scenario: Scenario, metrics: dict[str, float], limits: Limits) -> list
     ):
         failures.append("robot did not return within 0.25 m of home")
     if scenario.name == "collision_home":
+        if recovery and metrics.get("release_error_m", 0.0) > 0.25:
+            failures.append("Home permission preceded stable localization")
+        if metrics.get("home_start_m", math.inf) <= 0.25:
+            failures.append("Home started inside the arrival radius")
+        if recovery and metrics.get("pallet_contacts"):
+            if "trigger_delay_s" not in metrics:
+                failures.append("collision did not trigger recovery")
+            elif metrics["trigger_delay_s"] < 0:
+                failures.append("recovery started before pallet contact")
         if metrics.get("impact_error_m", 0.0) < 0.3:
             failures.append("collision did not produce at least 0.30 m of drift")
-        if metrics.get("recovered_error_m", math.inf) > 0.25:
+        if not metrics.get("recovered_error_m", math.inf) <= 0.25:
             failures.append("RTAB-Map did not recover the pose within 0.25 m")
+        if recovery and metrics.get("recovery_map_growth_cells", 0.0) <= 0:
+            failures.append("map did not grow after localization recovery")
+        if not recovery:
+            if metrics.get("recovery_events", 0.0):
+                failures.append("continuous mapping received a recovery notification")
+            if metrics.get("mapping_matches", 0.0) <= 0:
+                failures.append("mapping did not accept a match after impact and before Home")
+            if metrics.get("mapping_growth_cells", 0.0) <= 0:
+                failures.append("map did not grow after the corrected Home pose")
     return failures
