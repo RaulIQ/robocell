@@ -206,6 +206,34 @@ before Home were 90, 80 and 50 cm respectively. These comparisons support
 using the complete cloud profile for this scene; three seeds do not establish
 reliability in other environments.
 
+On the saved manual run, wheel drift shifted the visual search window and
+RTAB-Map repeatedly rejected loop closures. Cloud mapping now searches for
+visual correspondences across the image when odometry supplies a guess.
+If consecutive loop closures conflict with the same old link, the graph
+optimizer can revise old links within 2 m. Home retains its 0.1 m planner
+tolerance.
+
+To replay the manual drive with the recorded frames and wheel odometry, run
+the following in the ROS container using a fresh output filename:
+
+```bash
+rtabmap-reprocess -g2 -db --Vis/CorGuessWinSize 0 \
+  --RGBD/OptimizeMaxErrorRepairRadius 2.0 \
+  log/rtabmap.1CzqSF.db log/manual-repaired.db
+```
+
+All 1,736 frames yielded a final position of (1.12, -2.64) m in one replay.
+The final simulator position, expressed in the map frame using the initial
+robot pose, was (1.09, -2.59) m. Nav2 found a path from the corrected pose
+to (0, 0) on the reconstructed occupancy grid.
+In a separate MuJoCo return test, the robot started at the measured final
+world position with the heading estimated by the replay. The test fixed the
+initial map-to-odom transform from the reconstructed pose and used the saved
+grid, live depth scans and the production Home behavior tree. Nav2 succeeded
+8.8 cm from the original physical start. Fresh continuous mapping runs with
+seeds 174–176 also returned Home when run sequentially. Concurrent runs
+had sensor and costmap timeouts and did not all complete.
+
 ## Reproduce
 
 Build the development image and run the suite from the repository root:

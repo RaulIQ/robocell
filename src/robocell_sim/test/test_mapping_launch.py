@@ -387,3 +387,22 @@ def test_mapping_launch_uses_planar_icp_for_rgbd_scan_registration() -> None:
         ),
         "mapping and localization did not use the configured planar ICP limits",
     )
+
+
+def test_cloud_mapping_can_recover_from_a_wrong_visual_guess() -> None:
+    """A bad wheel projection and an old loop must both be revisable."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
+    parameters = {
+        parameter.get("name"): parameter.get("value")
+        for parameter in launch.find("./node[@exec='rtabmap']").iter("param")
+    }
+    assert_that(
+        tuple(parameters.get(name) for name in (
+            "Vis/CorGuessWinSize", "RGBD/OptimizeMaxErrorRepairRadius"
+        )),
+        equal_to((
+            "'$(eval \"'0' if '$(var cloud_mapping)' == 'true' else '40'\")'",
+            "'$(eval \"'2.0' if '$(var cloud_mapping)' == 'true' else '0.0'\")'",
+        )),
+        "cloud mapping could not revisit inconsistent visual constraints",
+    )
