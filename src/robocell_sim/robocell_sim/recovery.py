@@ -34,6 +34,11 @@ def blocked(before: Sequence[float], after: Sequence[float], travel: float) -> b
     return len(changes) >= _MIN_POINTS and median(changes) < 0.45 * travel
 
 
+def released(impact: float, speed: float) -> bool:
+    """Accept new evidence once the wheels stop or reverse after contact."""
+    return abs(speed) <= 0.02 or impact * speed < 0
+
+
 def accepted(stamp: int, previous: int, loop: int, proximity: int) -> bool:
     """Count each new accepted RTAB-Map observation once."""
     return stamp > previous and (loop > 0 or proximity > 0)

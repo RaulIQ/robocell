@@ -70,3 +70,30 @@ def test_collision_return_hits_the_pallet_then_faces_mapped_features() -> None:
         equal_to(((0.26, 0.0), (0.0, 0.0))),
         "the collision fixture did not provide impact and recovery phases",
     )
+
+
+def test_recovery_revisits_the_mapped_turn_from_a_second_heading() -> None:
+    """A second view allows independent confirmation on a fresh sparse map."""
+    assert_that(
+        manual(collision_return(), 22.0)[1] > 0,
+        equal_to(True),
+        "recovery did not revisit the mapped turn",
+    )
+
+
+def test_home_starts_after_driving_outside_its_arrival_radius() -> None:
+    """The return must cover physical distance after the recovery survey."""
+    assert_that(
+        manual(collision_return(), 33.0)[0] > 0,
+        equal_to(True),
+        "the robot stayed inside the Home arrival radius",
+    )
+
+
+def test_collision_maps_separated_viewpoints_before_impact() -> None:
+    """The graph must contain more than a stationary view of the start."""
+    assert_that(
+        (manual(collision_return(), 1.0), manual(collision_return(), 3.0)),
+        equal_to(((0.16, 0.0), (-0.16, 0.0))),
+        "the collision fixture did not map two separated viewpoints",
+    )

@@ -17,7 +17,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Empty
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from robocell_sim.recovery import Match, accepted, blocked, confirmed, retained
+from robocell_sim.recovery import Match, accepted, blocked, confirmed, released, retained
 
 rclpy.init()
 try:
@@ -40,6 +40,7 @@ try:
     pending = None
     sent = 0.0
     odometry = Odometry()
+    impact: float | None = None
     anchor = None
     loaded = False
     confirmations = deque(maxlen=1)
@@ -59,11 +60,32 @@ try:
         )
 
     def receive(message: Odometry) -> None:
-        global odometry
+        global odometry, impact, last_match
         odometry = message
+        if impact is not None and released(impact, message.twist.twist.linear.x):
+            last_match = max(last_match, Time.from_msg(message.header.stamp).nanoseconds)
+            impact = None
+
+    def trigger(**details: object) -> None:
+        global requested, started, failed, candidate, last_match
+        requested = "localization"
+        started = time.monotonic()
+        failed = False
+        candidate = None
+        last_match = node.get_clock().now().nanoseconds
+        confirmations.clear()
+        report("recovery_triggered", **details)
+        status.publish(String(data="recovering"))
+
+    def request(_: Empty.Request, response: Empty.Response) -> Empty.Response:
+        global impact
+        if mode == requested and (mode == "mapping" or failed):
+            impact = odometry.twist.twist.linear.x
+            trigger(source="request")
+        return response
 
     def observe(message: LaserScan) -> None:
-        global anchor, requested, started, failed
+        global anchor
         if not loaded or mode != "mapping" or requested != mode:
             return
         stamp = Time.from_msg(message.header.stamp).nanoseconds
@@ -82,21 +104,16 @@ try:
         if elapsed >= 1_000_000_000:
             travel = math.hypot(point.x - anchor[1], point.y - anchor[2])
             if blocked(anchor[3], message.ranges, travel):
-                requested = "localization"
-                started = time.monotonic()
-                failed = False
-                report(
-                    "recovery_triggered",
+                trigger(
                     travel_m=travel,
                     angular_speed_rad_s=odometry.twist.twist.angular.z,
                 )
-                status.publish(String(data="recovering"))
             anchor = (stamp, point.x, point.y, message.ranges)
 
     def match(message: Info) -> None:
         global loaded, last_match, candidate
         loaded = loaded or len(message.wm_state) >= 3
-        if mode != "localization" or requested != mode:
+        if mode != "localization" or requested != mode or impact is not None:
             return
         stamp = Time.from_msg(message.header.stamp).nanoseconds
         recognized = accepted(
@@ -175,7 +192,7 @@ try:
                 if response is not None:
                     mode = requested
                     if mode == "localization":
-                        last_match = 0
+                        last_match = node.get_clock().now().nanoseconds
                     else:
                         status.publish(String(data="ready"))
                     anchor = None
@@ -192,10 +209,14 @@ try:
             pending = clients[requested].call_async(Empty.Request())
             sent = time.monotonic()
 
+    node.create_service(Empty, "/localization/recover", request)
     node.create_subscription(
         Odometry, "/odometry/filtered", receive, qos_profile_sensor_data
     )
-    node.create_subscription(LaserScan, "/scan/slam", observe, qos_profile_sensor_data)
+    if node.declare_parameter("detect_slip", True).value:
+        node.create_subscription(
+            LaserScan, "/scan/slam", observe, qos_profile_sensor_data
+        )
     node.create_subscription(Info, "/info", match, qos_profile_sensor_data)
     node.create_timer(0.05, switch)
     rclpy.spin(node)

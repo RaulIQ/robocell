@@ -43,6 +43,11 @@ def main() -> int:
         help="Add visual and geometric localization landmarks",
     )
     parser.add_argument(
+        "--depth-cloud",
+        action=argparse.BooleanOptionalAction,
+        help="Use 3D scan registration when reusing a cloud database",
+    )
+    parser.add_argument(
         "--database",
         type=Path,
         help="Reuse an explicit RTAB-Map database instead of a fresh one",
@@ -103,6 +108,7 @@ def main() -> int:
             landmarks=arguments.landmarks,
             recovery=arguments.recovery,
             database=arguments.database,
+            depth_cloud=arguments.depth_cloud,
             slam=arguments.slam
             or scenario.name
             in {expansion().name, home_return().name, collision_return().name},

@@ -146,11 +146,33 @@ def test_collision_launch_can_select_the_landmark_experiment() -> None:
 def test_collector_retains_map_error_when_a_command_arrives() -> None:
     """Command sampling cannot discard the latest localization evidence."""
     evidence = collector(collision_return())
-    evidence.localization(0.4)
+    evidence.localization(0.4, 0.95)
     evidence.robot(Odometry())
     evidence.command(Twist())
     assert_that(
         evidence._samples[-1].map_error,
         equal_to(0.4),
         "a velocity command discarded the latest map-pose error",
+    )
+
+
+def test_collision_fixture_requests_recovery_at_impact() -> None:
+    """The scenario supplies the impact trigger independently of wheel slip."""
+    assert_that(
+        launch(collision_return(), 174, False, slam=True).count("detect_slip:=false"),
+        equal_to(1),
+        "the collision scenario depended on automatic slip detection",
+    )
+
+
+def test_saved_planar_maps_keep_their_registration_geometry(tmp_path) -> None:
+    """An existing database keeps its planar scans during recovery."""
+    database = tmp_path / "session.db"
+    database.touch()
+    assert_that(
+        "depth_cloud:=true" in launch(
+            collision_return(), 175, False, slam=True, database=database
+        ),
+        equal_to(False),
+        "reusing a saved planar map switched its scan geometry",
     )

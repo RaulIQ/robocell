@@ -296,7 +296,14 @@ def test_mapping_launch_keeps_the_planar_scan_for_registration() -> None:
             node.find("remap[@from='scan']").get("to"),
             launch.find("./arg[@name='scan_topic']").get("default"),
         ),
-        equal_to(("true", "true", "$(var scan_topic)", "/scan/slam")),
+        equal_to(
+            (
+                "$(eval \"'$(var depth_cloud)' != 'true'\")",
+                "true",
+                "$(var scan_topic)",
+                "/scan/slam",
+            )
+        ),
         "RTAB-Map did not align the planar depth scan with RGB-D frames",
     )
 

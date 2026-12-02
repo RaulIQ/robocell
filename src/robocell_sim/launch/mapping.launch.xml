@@ -1,5 +1,7 @@
 <launch>
+  <arg name="detect_slip" default="true" description="Trigger recovery from depth and wheel slip"/>
   <arg name="recover" default="false" description="Enable experimental recovery while mapping with depth"/>
+  <arg name="depth_cloud" default="false" description="Register 3D depth clouds with the map"/>
   <arg name="localize" default="false" description="Localize against an existing RTAB-Map database"/>
   <arg name="rtabmap_database" default="$(env HOME)/.ros/robocell-rtabmap.db" description="RTAB-Map session database"/>
   <arg name="scan_source" default="lidar" description="Source of SLAM scans: lidar or depth"/>
@@ -47,7 +49,9 @@
     <remap from="scan" to="/scan/depth"/>
   </node>
   <include if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" file="$(find-pkg-share robocell_sim)/launch/rtabmap.launch.xml">
+    <arg name="detect_slip" value="$(var detect_slip)"/>
     <arg name="recover" value="$(var recover)"/>
+    <arg name="depth_cloud" value="$(var depth_cloud)"/>
     <arg name="localize" value="$(var localize)"/>
     <arg name="rtabmap_database" value="$(var rtabmap_database)"/>
   </include>

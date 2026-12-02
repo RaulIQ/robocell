@@ -82,6 +82,9 @@ set -- "landmarks:=$landmarks" "$@"
 if [[ "$source_scan" == depth && "$mode" != workshop ]]; then
     mkdir -p -- "$(dirname -- "$database")"
     printf 'RTAB-Map database: %s\n' "$database"
+    if [[ "$recover" == true && ! -s "$database" ]]; then
+        set -- "depth_cloud:=true" "$@"
+    fi
     set -- "recover:=$recover" "localize:=$localize" "rtabmap_database:=$database" "$@"
 fi
 cd /ws

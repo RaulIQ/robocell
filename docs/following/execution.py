@@ -50,6 +50,7 @@ from robocell_sim.ros.messages import (
 from rtabmap_msgs.msg import Info  # type: ignore[import-untyped]
 from sensor_msgs.msg import JointState, LaserScan  # type: ignore[import-untyped]  # ROS generates message modules without types
 from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
+from std_srvs.srv import Empty
 
 from docs.following.metrics import Pose, Sample, State, gates, measure
 from docs.following.report import Record
@@ -90,7 +91,7 @@ class Collector:
     _samples: list[Sample]
     _events: dict[str, list[float]]
     _state: list[State]
-    _response: list[tuple[float, float, tuple[float, float], str, float]]
+    _response: list[tuple[float, float, tuple[float, float], str, tuple[float, float]]]
 
     def moment(self) -> float:
         """Return the latest simulation timestamp."""
@@ -120,7 +121,7 @@ class Collector:
             response[3],
             response[4],
         )
-        self._samples.append(Sample(moment, current, speed, response[2], response[4]))
+        self._samples.append(Sample(moment, current, speed, response[2], *response[4]))
         if exposed(current) and not self._events["visible"]:
             self._events["visible"].append(moment)
 
@@ -184,14 +185,16 @@ class Collector:
         if previous == "detected" and message.data != "detected":
             self._events["loss"].append(moment)
 
-    def localization(self, error: float) -> None:
+    def localization(self, error: float, drift: float) -> None:
         """Record map-pose error without exposing it to robot control."""
         moment, speed, velocity, status, _ = self._response[0]
-        self._response[0] = (moment, speed, velocity, status, error)
+        self._response[0] = (moment, speed, velocity, status, (error, drift))
 
     def contact(self, message: String) -> None:
         """Record a named physical contact reported by MuJoCo."""
         self._events["contact"].append(self.moment())
+        if message.data == "pallet":
+            self._events["pallet"].append(self.moment())
 
     def mapping(self, message: OccupancyGrid) -> None:
         """Count known free cells without feeding the map to scenario control."""
@@ -261,6 +264,9 @@ def collector(scenario: Scenario) -> Collector:
             "loss": [],
             "visible": [],
             "contact": [],
+            "pallet": [],
+            "recovering": [],
+            "recovered": [],
             "free_cells": [],
             "recovery_cells": [],
             "home_goal": [],
@@ -274,7 +280,7 @@ def collector(scenario: Scenario) -> Collector:
                 obstacle_origin(scenario),
             )
         ],
-        [(0.0, 0.0, (0.0, 0.0), "waiting", math.nan)],
+        [(0.0, 0.0, (0.0, 0.0), "waiting", (math.nan, math.nan))],
     )
 
 
@@ -287,10 +293,16 @@ def launch(
     landmarks: bool = False,
     recovery: bool = True,
     database: Path | None = None,
+    depth_cloud: bool | None = None,
 ) -> list[str]:
     """Build the bounded production launch command for one scenario."""
     obstacle = obstacle_origin(scenario)
     target = target_origin(scenario)
+    if depth_cloud is None:
+        depth_cloud = (
+            scenario.name == "collision_home" and recovery
+            and (database is None or not database.exists())
+        )
     return [
         "ros2",
         "launch",
@@ -305,6 +317,8 @@ def launch(
         f"landmarks:={str(landmarks).lower()}",
         "recover:=" + str(scenario.name == "collision_home" and recovery).lower(),
         *([f"rtabmap_database:={database}"] if database is not None else []),
+        *(["depth_cloud:=true"] if depth_cloud else []),
+        *(["detect_slip:=false"] if scenario.name == "collision_home" else []),
         "scan_source:=depth",
         *(["grid_range:=2.0"] if scenario.name == "map_expansion" else []),
         f"target_spawn:={list(target)}",
@@ -327,6 +341,7 @@ def execute(
     landmarks: bool = False,
     recovery: bool = True,
     database: Path | None = None,
+    depth_cloud: bool | None = None,
 ) -> Record:
     """Run one scenario and save raw evidence beside its computed outcome."""
     output.mkdir(parents=True, exist_ok=False)
@@ -337,6 +352,7 @@ def execute(
         slam=slam,
         landmarks=landmarks,
         recovery=recovery,
+        depth_cloud=depth_cloud,
         database=database if database is not None else output / "rtabmap.db",
     )
     (output / "command.txt").write_text(shlex.join(commandline) + "\n")
@@ -348,6 +364,11 @@ def execute(
         f"validation_{scenario.name}",
         parameter_overrides=[Parameter("use_sim_time", value=True)],
     )
+    trigger = (
+        node.create_client(Empty, "/localization/recover")
+        if scenario.name == "collision_home" and recovery else None
+    )
+    impact_sent = False
     publishers = (
         node.create_publisher(Twist, "/cube/cmd_vel", 1),
         node.create_publisher(Twist, "/obstacle/cmd_vel", 1),
@@ -413,19 +434,23 @@ def execute(
         nonlocal current_error
         if home_buffer is None:
             return
+        point = message.pose.pose.position
+        truth = evidence._state[0].robot
+        odom = world(point.x, point.y, 0.0)
+        drift = math.hypot(odom.x - truth.x, odom.y - truth.y)
         correction = map_correction(home_buffer)
         if correction is None:
+            current_error = None
+            evidence.localization(math.nan, drift)
             return
         x, y, heading = correction
-        point = message.pose.pose.position
         estimate = world(
             x + math.cos(heading) * point.x - math.sin(heading) * point.y,
             y + math.sin(heading) * point.x + math.cos(heading) * point.y,
             0.0,
         )
-        truth = evidence._state[0].robot
         current_error = math.hypot(estimate.x - truth.x, estimate.y - truth.y)
-        evidence.localization(current_error)
+        evidence.localization(current_error, drift)
         trace.append({
             "event": "pose",
             "time": stamp(message),
@@ -464,8 +489,12 @@ def execute(
     def recovery(message: String) -> None:
         nonlocal recovery_state
         cells = evidence._events["free_cells"]
-        if message.data == "ready" and recovery_state != "ready" and cells:
-            evidence._events["recovery_cells"].append(cells[-1])
+        if message.data == "ready" and recovery_state != "ready":
+            evidence._events["recovered"].append(evidence.moment())
+            if cells:
+                evidence._events["recovery_cells"].append(cells[-1])
+        if message.data == "recovering":
+            evidence._events["recovering"].append(evidence.moment())
         recovery_state = message.data
         entry: dict[str, object] = {
             "event": "recovery", "time": evidence.moment(), "state": message.data,
@@ -621,6 +650,14 @@ def execute(
                 elapsed = (
                     evidence.moment() - beginning if beginning is not None else 0.0
                 )
+                if (
+                    trigger is not None
+                    and not impact_sent
+                    and evidence._events["pallet"]
+                    and trigger.service_is_ready()
+                ):
+                    trigger.call_async(Empty.Request())
+                    impact_sent = True
                 if elapsed >= scenario.duration:
                     break
                 if (
@@ -638,6 +675,7 @@ def execute(
                     )
                     and not home_sent
                     and recovery_state == "ready"
+                    and (trigger is None or bool(evidence._events["recovered"]))
                     and home is not None
                     and home.available()
                 ):
@@ -705,6 +743,7 @@ def align(
                 sample.speed,
                 sample.command,
                 sample.map_error,
+                sample.odom_error,
             )
             for sample in samples
             if sample.moment >= beginning
@@ -782,6 +821,7 @@ def save(output: Path, samples: list[Sample], events: dict[str, list[float]]) ->
                 "command_linear",
                 "command_angular",
                 "map_error",
+                "odom_error",
             ]
         )
         for sample in samples:
@@ -801,6 +841,7 @@ def save(output: Path, samples: list[Sample], events: dict[str, list[float]]) ->
                     sample.command[0],
                     sample.command[1],
                     sample.map_error,
+                    sample.odom_error,
                 ]
             )
     (output / "events.json").write_text(json.dumps(events, indent=2) + "\n")

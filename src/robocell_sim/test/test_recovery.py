@@ -1,7 +1,7 @@
 """Tests for detecting an odometry discrepancy and confirming recovery."""
 
 from hamcrest import assert_that, equal_to
-from robocell_sim.recovery import Match, accepted, blocked, confirmed, retained
+from robocell_sim.recovery import Match, accepted, blocked, confirmed, released, retained
 
 
 def test_unchanged_ranges_disagree_with_wheel_travel() -> None:
@@ -140,4 +140,31 @@ def test_repeated_proximity_keeps_the_visual_reference_for_confirmation() -> Non
         ),
         equal_to(obj=True),
         "a repeated scan displaced the visual reference",
+    )
+
+
+def test_a_buffered_mapping_frame_cannot_confirm_post_impact_localization() -> None:
+    """The mode acknowledgement establishes the earliest recovery observation."""
+    assert_that(
+        accepted(11_832_000_000, 13_550_000_000, 0, 22),
+        equal_to(False),
+        "a frame captured before the mode switch counted toward recovery",
+    )
+
+
+def test_wheels_still_pushing_into_the_pallet_cannot_release_home() -> None:
+    """Matching reference nodes while the wheels keep slipping is premature."""
+    assert_that(
+        released(0.26, 0.24),
+        equal_to(False),
+        "continuing forward wheel travel released impact recovery",
+    )
+
+
+def test_reversing_after_impact_allows_fresh_localization_evidence() -> None:
+    """Changing drive direction ends the original push into the obstacle."""
+    assert_that(
+        released(0.26, -0.18),
+        equal_to(True),
+        "reversing away from the pallet kept localization blocked",
     )

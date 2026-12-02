@@ -185,6 +185,19 @@ Experimental recovery during depth mapping can be enabled with
 ranges barely change, RTAB-Map temporarily switches to localization and loads
 the whole graph so a wrong odometry estimate cannot exclude earlier views. It
 resumes mapping after two accepted matches with consistent corrections.
+For a known impact, call the recovery service after contact. In a direct
+launch on a fresh map, `recover:=true detect_slip:=false depth_cloud:=true`
+selects explicit triggering and cloud registration.
+Back away from the obstacle and turn toward previously mapped views so
+RTAB-Map can confirm the correction from independent references.
+
+```bash
+ros2 service call /localization/recover std_srvs/srv/Empty '{}'
+```
+
+Fresh recovery sessions register a 3D depth cloud. When reusing a database,
+select the geometry used to build it with `depth_cloud:=false` for planar
+scans or `depth_cloud:=true` for clouds.
 Home pauses while recovery is active and replans once localization is confirmed.
 If `map -> odom` is stale for more than three seconds, the panel cancels Home,
 disables the button and reports `SLAM unavailable` until a fresh transform arrives.

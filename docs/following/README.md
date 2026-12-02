@@ -99,17 +99,21 @@ once per Home request. Nav2 checks the retreat for collisions and sends the
 command through the navigation velocity mux. The retreat is limited to 15 cm
 at 0.06 m/s before the planner retries.
 
-The `collision_home` scenario uses RTAB-Map with experimental recovery. It
-maps the initial view, turns toward the low pallet and drives into it until
-wheel odometry diverges from MuJoCo. It then reverses, turns back toward the
-mapped view and waits for accepted matches before requesting Home. Recovery
-loads the whole graph because the last odometry estimate cannot restrict the
-search to nearby nodes. Sparse recovery views require 17 visual inliers.
-Mapping resumes after two consistent corrections. The second observation
-must add a new reference node. A scan match can confirm the last visual
-reference even after an intervening inconsistent scan. The scenario
-separately requires new free cells after mapping resumes. Ground
-truth measures the error but never controls the robot or RTAB-Map.
+The `collision_home` scenario maps several viewpoints near the start, turns
+toward the pallet and drives into it. On first pallet contact the test calls
+`/localization/recover`. It keeps driving long enough for the encoders to
+accumulate drift, reverses and turns back toward the mapped area. The robot
+surveys that sector again and drives away from the start before requesting
+Home. The controller receives RGB-D and odometry. MuJoCo supplies the contact
+event to the test and the reference position for scoring.
+
+Recovery loads the whole graph. RTAB-Map uses the depth cloud to register
+surfaces at different heights and processes up to four observations per
+second. The localization profile discards cached odometry constraints after
+impact. For an explicit request, the node waits for the wheels to stop or
+reverse before counting fresh map observations. Two consistent corrections
+referencing different map nodes release Home once RTAB-Map acknowledges the switch back to mapping. A visual loop
+closure requires at least 17 inliers.
 The experimental recovery profile disables ICP refinement of neighboring
 nodes so its wider search limits apply to matching against the map.
 Each `match` in `localization.jsonl` records its recovery decision, current
@@ -122,12 +126,22 @@ python -m docs.following.validate \
   --scenario collision_home --seed 174 --output log/collision-home
 ```
 
-The run passes only with physical pallet contact, at least 0.30 m of drift
-during impact, a corrected map-pose error below 0.25 m before Home, new known
-free cells and a final ground-truth position within 0.25 m of the start.
-Seed 174 passed with 0.987 m impact drift, 0.0019 m corrected pose error,
-1504 new known free cells and a 0.116 m Home error. RTAB-Map switched from
-mapping to localization and back to mapping before the successful return.
+The run requires a recovery trigger at or after the first named pallet contact.
+The `trigger_delay_s` metric is the time between the two notifications on the
+scenario clock. A negative value fails the run. The scenario also requires at
+least 0.30 m of measured drift after impact, a corrected map-pose error within
+0.25 m before Home, a net increase in free cells after recovery and a final
+ground-truth position within 0.25 m of the start.
+The robot must also begin Home outside the 0.25 m arrival radius, and Nav2
+must report success while the robot is physically within that radius.
+The largest sampled position error between release and the Home request
+must also stay within 0.25 m.
+
+Three fresh maps with seeds 174, 175 and 176 passed. Uncorrected odometry
+drifted by 0.98 m in all three collisions. The largest position errors
+between release and Home were 4.6, 3.1 and 0.9 cm respectively. Nav2
+started each return 0.53 m from home and succeeded. The final physical
+distances from the start were 8.8, 8.2 and 7.8 cm.
 
 To repeat the collision fixture with four visual and geometric landmarks, add
 `--landmarks`. Keep the same seed and use separate output directories for the
@@ -144,7 +158,9 @@ python -m docs.following.validate \
 Compare accepted matches, recovery transitions and `map_error` in the two
 `localization.jsonl` files. The landmarks are disabled by default.
 To isolate database reuse and recovery, pass `--database /ws/log/<copy>.db`
-and optionally `--no-recovery`. RTAB-Map modifies the selected database, so use
+and optionally `--no-recovery`. Include `--depth-cloud` for a database built
+with cloud registration. Existing databases default to planar scans.
+RTAB-Map modifies the selected database, so use
 a copy for each experiment and keep a separate output directory.
 
 ## Reproduce
