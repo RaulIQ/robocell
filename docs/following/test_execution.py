@@ -53,7 +53,7 @@ def test_align_removes_startup_and_rebases_evidence_time() -> None:
             Sample(0.4, state, 0.0, (0.0, 0.0)),
             Sample(1.4, state, 0.0, (0.0, 0.0)),
         ],
-        {"detection": [0.5, 1.2]},
+        {"detection": [0.5, 1.2], "recovery_cells": [140.0]},
         1.0,
     )
     assert_that(
@@ -64,7 +64,7 @@ def test_align_removes_startup_and_rebases_evidence_time() -> None:
                 for name, moments in events.items()
             },
         ),
-        equal_to(([0.4], {"detection": [0.2]})),
+        equal_to(([0.4], {"detection": [0.2], "recovery_cells": [140.0]})),
         "startup discovery leaked into the scenario timeline",
     )
 

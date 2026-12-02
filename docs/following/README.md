@@ -97,7 +97,11 @@ surrounding space before planning. See the [summary](results/home-return-summary
 The `collision_home` scenario uses RTAB-Map with experimental recovery. It
 maps the initial view, turns toward the low pallet and drives into it until
 wheel odometry diverges from MuJoCo. It then reverses, turns back toward the
-mapped view and waits for accepted matches before requesting Home. Ground
+mapped view and waits for accepted matches before requesting Home. Recovery
+loads the whole graph because the last odometry estimate cannot restrict the
+search to nearby nodes. Sparse recovery views require 17 visual inliers and
+still need two consistent corrections before mapping resumes. The scenario
+separately requires new free cells after mapping resumes. Ground
 truth measures the error but never controls the robot or RTAB-Map.
 Each `match` in `localization.jsonl` records its recovery decision, current
 `map_to_odom` correction and latest `map_error`; recovery transitions carry the

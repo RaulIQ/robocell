@@ -301,8 +301,8 @@ def test_mapping_launch_keeps_the_planar_scan_for_registration() -> None:
     )
 
 
-def test_mapping_launch_reuses_the_database_in_localization_mode() -> None:
-    """Localization loads the recorded graph and keeps it fixed."""
+def test_recovery_loads_all_map_nodes() -> None:
+    """Localization and recovery can match beyond the last estimated pose."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
     node = launch.find("./node[@exec='rtabmap']")
     parameters = {param.get("name"): param.get("value") for param in node.iter("param")}
@@ -319,11 +319,28 @@ def test_mapping_launch_reuses_the_database_in_localization_mode() -> None:
                 "",
                 "$(var rtabmap_database)",
                 "'$(eval \"'false' if '$(var localize)' == 'true' else 'true'\")'",
-                "'$(eval \"'true' if '$(var localize)' == 'true' else 'false'\")'",
+                "'$(eval \"'true' if '$(var localize)' == 'true' "
+                "or '$(var recover)' == 'true' else 'false'\")'",
                 "'$(eval \"'true' if '$(var localize)' == 'true' else 'false'\")'",
             )
         ),
-        "RTAB-Map did not retain the saved graph for localization",
+        "RTAB-Map did not load the graph for localization and recovery",
+    )
+
+
+def test_recovery_accepts_sparse_visual_matches_with_confirmation() -> None:
+    """Recovery tolerates sparse views but still requires two corrections."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
+    parameters = {
+        parameter.get("name"): parameter.get("value")
+        for parameter in launch.find("./node[@exec='rtabmap']").iter("param")
+    }
+    assert_that(
+        parameters.get("Vis/MinInliers"),
+        equal_to(
+            "'$(eval \"'17' if '$(var recover)' == 'true' else '20'\")'"
+        ),
+        "recovery did not set the sparse visual matching threshold",
     )
 
 

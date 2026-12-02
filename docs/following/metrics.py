@@ -96,6 +96,10 @@ def measure(
             samples[-1].state.robot.y + 2.5,
         )
     if scenario.name == "collision_home":
+        baselines = events.get("recovery_cells", [])
+        result["recovery_map_growth_cells"] = (
+            cells[-1] - baselines[-1] if cells and baselines else 0.0
+        )
         impact = [
             sample.map_error
             for sample in samples
@@ -193,4 +197,6 @@ def gates(scenario: Scenario, metrics: dict[str, float], limits: Limits) -> list
             failures.append("collision did not produce at least 0.30 m of drift")
         if metrics.get("recovered_error_m", math.inf) > 0.25:
             failures.append("RTAB-Map did not recover the pose within 0.25 m")
+        if not metrics.get("recovery_map_growth_cells"):
+            failures.append("map did not grow after localization recovery")
     return failures

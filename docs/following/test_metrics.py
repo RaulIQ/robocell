@@ -164,11 +164,37 @@ def test_collision_return_requires_pose_recovery_and_actual_home_arrival() -> No
             Sample(10.0, sample(10.0, 0.0).state, 0.0, (0.26, 0.0), 0.8),
             Sample(28.0, sample(28.0, 0.0).state, 0.0, (0.0, 0.0), 0.12),
         ],
-        {"contact": [8.0], "free_cells": [100.0, 180.0]},
+        {
+            "contact": [8.0],
+            "free_cells": [100.0, 180.0, 240.0],
+            "recovery_cells": [180.0],
+        },
     )
     metrics["home_error_m"] = 0.1
     assert_that(
         gates(scenario, metrics, LIMITS),
         equal_to([]),
         "the collision scenario rejected recovered pose and Home evidence",
+    )
+
+
+def test_collision_return_requires_new_map_cells_after_recovery() -> None:
+    """Earlier map growth cannot substitute for resumed mapping."""
+    metrics = measure(
+        collision_return(),
+        [
+            Sample(10.0, sample(10.0, 0.0).state, 0.0, (0.26, 0.0), 0.8),
+            Sample(28.0, sample(28.0, 0.0).state, 0.0, (0.0, 0.0), 0.12),
+        ],
+        {
+            "contact": [8.0],
+            "free_cells": [100.0, 180.0, 240.0],
+            "recovery_cells": [240.0],
+        },
+    )
+    metrics["home_error_m"] = 0.1
+    assert_that(
+        gates(collision_return(), metrics, LIMITS),
+        equal_to(["map did not grow after localization recovery"]),
+        "the collision scenario did not reject a frozen map after recovery",
     )

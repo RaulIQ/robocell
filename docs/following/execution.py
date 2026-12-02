@@ -262,6 +262,7 @@ def collector(scenario: Scenario) -> Collector:
             "visible": [],
             "contact": [],
             "free_cells": [],
+            "recovery_cells": [],
             "frontier_goal": [],
             "direct_goal": [],
         },
@@ -461,6 +462,9 @@ def execute(
 
     def recovery(message: String) -> None:
         nonlocal recovery_state
+        cells = evidence._events["free_cells"]
+        if message.data == "ready" and recovery_state != "ready" and cells:
+            evidence._events["recovery_cells"].append(cells[-1])
         recovery_state = message.data
         entry: dict[str, object] = {
             "event": "recovery", "time": evidence.moment(), "state": message.data,
@@ -705,7 +709,7 @@ def align(
         {
             name: (
                 moments
-                if name == "free_cells"
+                if name in {"free_cells", "recovery_cells"}
                 else [moment - beginning for moment in moments if moment >= beginning]
             )
             for name, moments in events.items()
