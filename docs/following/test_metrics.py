@@ -166,6 +166,7 @@ def test_collision_return_requires_pose_recovery_and_actual_home_arrival() -> No
         ],
         {
             "contact": [8.0],
+            "home_goal": [36.0],
             "free_cells": [100.0, 180.0, 240.0],
             "recovery_cells": [180.0],
         },
@@ -188,6 +189,7 @@ def test_collision_return_requires_new_map_cells_after_recovery() -> None:
         ],
         {
             "contact": [8.0],
+            "home_goal": [36.0],
             "free_cells": [100.0, 180.0, 240.0],
             "recovery_cells": [240.0],
         },
@@ -197,4 +199,23 @@ def test_collision_return_requires_new_map_cells_after_recovery() -> None:
         gates(collision_return(), metrics, LIMITS),
         equal_to(["map did not grow after localization recovery"]),
         "the collision scenario did not reject a frozen map after recovery",
+    )
+
+
+def test_collision_return_measures_pose_when_home_is_sent() -> None:
+    """A late recovery must be measured before the actual return starts."""
+    state = sample(10.0, 0.0).state
+    metrics = measure(
+        collision_return(),
+        [
+            Sample(29.0, state, 0.0, (0.0, 0.0), 0.98),
+            Sample(37.8, state, 0.0, (0.0, 0.0), 0.023),
+            Sample(39.1, state, 0.0, (0.0, 0.0), 0.50),
+        ],
+        {"home_goal": [38.0]},
+    )
+    assert_that(
+        metrics["recovered_error_m"],
+        close_to(0.023, 1e-12),
+        "recovery was scored before localization finished or after Home began",
     )

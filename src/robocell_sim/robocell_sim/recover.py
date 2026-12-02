@@ -17,7 +17,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Empty
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from robocell_sim.recovery import accepted, blocked, confirmed
+from robocell_sim.recovery import Match, accepted, blocked, confirmed
 
 rclpy.init()
 try:
@@ -44,7 +44,7 @@ try:
     loaded = False
     confirmations = deque(maxlen=1)
     last_match = 0
-    correction_due = 0
+    candidate: tuple[int, int, int] | None = None
 
     def report(event: str, **details: object) -> None:
         node.get_logger().info(
@@ -94,7 +94,7 @@ try:
             anchor = (stamp, point.x, point.y, message.ranges)
 
     def match(message: Info) -> None:
-        global loaded, last_match, correction_due
+        global loaded, last_match, candidate
         loaded = loaded or len(message.wm_state) >= 3
         if mode != "localization" or requested != mode:
             return
@@ -112,36 +112,52 @@ try:
         if not recognized:
             return
         last_match = stamp
-        correction_due = node.get_clock().now().nanoseconds + 150_000_000
+        candidate = (
+            node.get_clock().now().nanoseconds + 150_000_000,
+            message.loop_closure_id,
+            message.proximity_detection_id,
+        )
 
     def confirm() -> None:
-        global requested, correction_due
-        if not correction_due or node.get_clock().now().nanoseconds < correction_due:
+        global requested, candidate
+        if candidate is None or node.get_clock().now().nanoseconds < candidate[0]:
             return
         try:
-            transform = buffer.lookup_transform("map", "odom", Time()).transform
+            stamped = buffer.lookup_transform("map", "odom", Time())
         except TransformException:
             return
-        correction_due = 0
+        if Time.from_msg(stamped.header.stamp).nanoseconds < last_match:
+            return
+        _, loop, proximity = candidate
+        candidate = None
+        transform = stamped.transform
         rotation = transform.rotation
         heading = math.atan2(
             2 * (rotation.w * rotation.z + rotation.x * rotation.y),
             1 - 2 * (rotation.y**2 + rotation.z**2),
         )
-        correction = (transform.translation.x, transform.translation.y, heading)
-        consistent = confirmed(correction, confirmations)
-        confirmations.append(correction)
+        observation = Match(
+            loop,
+            proximity,
+            (transform.translation.x, transform.translation.y, heading),
+        )
+        consistent = confirmed(observation, confirmations)
+        confirmations.append(observation)
         report(
             "localization_correction",
-            correction=list(correction),
+            correction=list(observation.correction),
             confirmations=len(confirmations),
             consistent=consistent,
+            loop=loop,
+            proximity=proximity,
+            match_stamp=last_match / 1e9,
+            tf_stamp=Time.from_msg(stamped.header.stamp).nanoseconds / 1e9,
         )
         if consistent:
             requested = "mapping"
 
     def switch() -> None:
-        global pending, sent, mode, anchor, last_match, correction_due, failed
+        global pending, sent, mode, anchor, last_match, candidate, failed
         confirm()
         if not failed and (mode != "mapping" or requested != mode):
             if time.monotonic() - started > 25:
@@ -163,7 +179,7 @@ try:
                     else:
                         status.publish(String(data="ready"))
                     anchor = None
-                    correction_due = 0
+                    candidate = None
                     confirmations.clear()
                     node.get_logger().info(f"RTAB-Map switched to {mode}")
                     report("recovery_mode", mode=mode)

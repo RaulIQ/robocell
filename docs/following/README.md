@@ -99,8 +99,10 @@ maps the initial view, turns toward the low pallet and drives into it until
 wheel odometry diverges from MuJoCo. It then reverses, turns back toward the
 mapped view and waits for accepted matches before requesting Home. Recovery
 loads the whole graph because the last odometry estimate cannot restrict the
-search to nearby nodes. Sparse recovery views require 17 visual inliers and
-still need two consistent corrections before mapping resumes. The scenario
+search to nearby nodes. Sparse recovery views require 17 visual inliers.
+Mapping resumes after two consistent corrections that match different nodes
+or use both loop closure and proximity matching. Repeated proximity matches
+against the same node are insufficient. The scenario
 separately requires new free cells after mapping resumes. Ground
 truth measures the error but never controls the robot or RTAB-Map.
 Each `match` in `localization.jsonl` records its recovery decision, current

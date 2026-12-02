@@ -1,7 +1,7 @@
 """Tests for detecting an odometry discrepancy and confirming recovery."""
 
 from hamcrest import assert_that, equal_to
-from robocell_sim.recovery import accepted, blocked, confirmed
+from robocell_sim.recovery import Match, accepted, blocked, confirmed
 
 
 def test_unchanged_ranges_disagree_with_wheel_travel() -> None:
@@ -34,7 +34,10 @@ def test_invalid_ranges_cannot_confirm_slip() -> None:
 def test_consecutive_corrections_must_agree() -> None:
     """Reject inconsistent corrections before resuming mapping."""
     assert_that(
-        confirmed((0.8, 0.02, 0.01), [(0.4, 0, 0)]),
+        confirmed(
+            Match(47, 0, (0.8, 0.02, 0.01)),
+            [Match(0, 19, (0.4, 0, 0))],
+        ),
         equal_to(obj=False),
         "inconsistent corrections cannot resume mapping",
     )
@@ -43,7 +46,10 @@ def test_consecutive_corrections_must_agree() -> None:
 def test_two_agreeing_corrections_can_resume_mapping() -> None:
     """Accept two stable map corrections after localization."""
     assert_that(
-        confirmed((0.8, 0.02, 0.01), [(0.79, 0.03, 0.01)]),
+        confirmed(
+            Match(0, 47, (0.8, 0.02, 0.01)),
+            [Match(0, 19, (0.79, 0.03, 0.01))],
+        ),
         equal_to(obj=True),
         "consistent corrections cannot resume mapping",
     )
@@ -70,7 +76,43 @@ def test_repeated_match_timestamp_cannot_add_a_confirmation() -> None:
 def test_one_match_cannot_resume_mapping() -> None:
     """A second independent observation must confirm the correction."""
     assert_that(
-        confirmed((0.39, 0.02, -0.07), []),
+        confirmed(Match(65, 0, (0.39, 0.02, -0.07)), []),
         equal_to(obj=False),
         "one match resumed mapping",
+    )
+
+
+def test_repeated_proximity_to_one_node_cannot_confirm_recovery() -> None:
+    """Reproduce the two nearby matches from the inaccurate manual return."""
+    assert_that(
+        confirmed(
+            Match(0, 155, (-0.7075, -0.5261, -0.0416)),
+            [Match(0, 155, (-0.7147, -0.5228, -0.0216))],
+        ),
+        equal_to(obj=False),
+        "repeated proximity to one node confirmed recovery",
+    )
+
+
+def test_loop_closure_and_proximity_can_confirm_the_same_node() -> None:
+    """Keep distinct match mechanisms usable on a sparsely mapped route."""
+    assert_that(
+        confirmed(
+            Match(0, 1, (-0.017, -0.979, 0.003)),
+            [Match(1, 0, (-0.016, -0.981, 0.004))],
+        ),
+        equal_to(obj=True),
+        "loop closure and proximity did not confirm the same node",
+    )
+
+
+def test_added_proximity_confirms_a_repeated_loop_closure() -> None:
+    """Keep both match IDs when RTAB-Map reports them in the same frame."""
+    assert_that(
+        confirmed(
+            Match(loop=1, proximity=1, correction=(-0.0245, -0.977, 0.0024)),
+            [Match(1, 0, (-0.0297, -0.9768, -0.0025))],
+        ),
+        equal_to(obj=True),
+        "a new proximity match was lost when a frame also closed a loop",
     )

@@ -263,6 +263,7 @@ def collector(scenario: Scenario) -> Collector:
             "contact": [],
             "free_cells": [],
             "recovery_cells": [],
+            "home_goal": [],
             "frontier_goal": [],
             "direct_goal": [],
         },
@@ -551,8 +552,10 @@ def execute(
             f"({pose.pose.position.x:.3f}, {pose.pose.position.y:.3f})",
             flush=True,
         )
+        moment = evidence.moment()
+        evidence._events["home_goal"].append(moment)
         trace.append({
-            "event": "home_goal", "time": evidence.moment(),
+            "event": "home_goal", "time": moment,
             "goal": [pose.pose.position.x, pose.pose.position.y],
         })
         navigation.send_goal_async(

@@ -105,14 +105,15 @@ def measure(
             for sample in samples
             if 6.618 <= sample.moment < 15.118 and math.isfinite(sample.map_error)
         ]
-        recovered = [
-            sample.map_error
-            for sample in samples
-            if 25.0 <= sample.moment < 36.0 and math.isfinite(sample.map_error)
-        ]
+        goals = events.get("home_goal", [])
         result["impact_error_m"] = max(impact, default=math.inf)
-        result["recovered_error_m"] = (
-            statistics.median(recovered) if recovered else math.inf
+        result["recovered_error_m"] = next(
+            (
+                sample.map_error
+                for sample in reversed(samples)
+                if goals and 15.118 <= sample.moment <= goals[0]
+            ),
+            math.inf,
         )
     return result
 
@@ -195,7 +196,7 @@ def gates(scenario: Scenario, metrics: dict[str, float], limits: Limits) -> list
     if scenario.name == "collision_home":
         if metrics.get("impact_error_m", 0.0) < 0.3:
             failures.append("collision did not produce at least 0.30 m of drift")
-        if metrics.get("recovered_error_m", math.inf) > 0.25:
+        if not metrics.get("recovered_error_m", math.inf) <= 0.25:
             failures.append("RTAB-Map did not recover the pose within 0.25 m")
         if not metrics.get("recovery_map_growth_cells"):
             failures.append("map did not grow after localization recovery")
