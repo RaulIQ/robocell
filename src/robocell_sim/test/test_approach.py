@@ -3,7 +3,7 @@
 from math import dist
 
 from hamcrest import assert_that, close_to, equal_to
-from robocell_sim.robot.implementations.following.approached import Approached
+from robocell_sim.robot.implementations.following.approached import Approached, route
 
 
 def test_approach_stays_a_meter_before_the_target() -> None:
@@ -39,4 +39,21 @@ def test_approach_preserves_the_requested_distance_on_a_diagonal() -> None:
         dist(Approached(1.3)((2.7, -3.9), (-0.3, 0.1)), (2.7, -3.9)),
         close_to(1.3, 1e-10),
         "the diagonal approach did not preserve the following distance",
+    )
+
+
+def test_follow_approaches_the_observed_bend_before_cutting_across_it() -> None:
+    trail = ((0.0, 0.0), (0.6, 0.0), (1.2, 0.0), (1.2, 0.6), (1.2, 1.2))
+    assert_that(
+        route(trail, 0.8, (1.2, 1.4), (0.3, 0.0)),
+        equal_to(((1.2, 0.0),)),
+        "the stand-off goal cut across the observed bend",
+    )
+
+
+def test_follow_doesnt_drive_past_an_approaching_cube_to_retrace_its_path() -> None:
+    assert_that(
+        route(((3.5, 0.0), (3.0, 0.0), (2.5, 0.0)), 1.0, (2.0, 0.0), (0.0, 0.0)),
+        equal_to(()),
+        "a trail on the far side of the cube displaced the stand-off goal",
     )

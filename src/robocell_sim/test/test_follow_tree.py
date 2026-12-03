@@ -47,3 +47,15 @@ def test_follow_holds_the_same_pose_as_the_controller() -> None:
         equal_to((checker["xy_goal_tolerance"], checker["yaw_goal_tolerance"])),
         "holding the path did not use both controller tolerances",
     )
+
+
+def test_follow_uses_the_selected_controller_and_defaults_to_camera_steering() -> None:
+    tree = ElementTree.parse(Path(__file__).parents[1] / "config/follow.xml")
+    selection = tree.findall(".//ControllerSelector")
+    assert_that(
+        [(node.get("topic_name"), node.get("default_controller"),
+          node.get("selected_controller") == tree.findall(".//FollowPath")[0].get("controller_id"))
+         for node in selection],
+        equal_to([("/follow/controller", "FollowPath", True)]),
+        "Follow did not route bend and straight goals to the selected controller",
+    )

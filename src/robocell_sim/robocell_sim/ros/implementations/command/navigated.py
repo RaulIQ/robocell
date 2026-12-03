@@ -13,7 +13,7 @@ from rclpy.action.client import ActionClient, ClientGoalHandle
 
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.ros.interfaces.following import Following
-from robocell_sim.ros.messages import PoseStamped
+from robocell_sim.ros.messages import Header, PoseStamped
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -107,7 +107,8 @@ class Navigated(Following):
         pending(pursuit, self._view, self._controls[0])
         self._navigation.send_goal_async(
             NavigateToPose.Goal(
-                pose=pose,
+                pose=PoseStamped(header=Header(frame_id=pose.header.frame_id), pose=pose.pose)
+                if search else pose,
                 behavior_tree=(
                     f"{get_package_share_directory('robocell_sim')}/config/search.xml"
                     if search else ""
@@ -148,11 +149,15 @@ class Navigated(Following):
         response = future.result()  # type: ignore[no-untyped-call]  # Jazzy future lacks annotations
         if (
             search and pursuit[0].searching() and target
-            and response is not None and response.status == GoalStatus.STATUS_ABORTED
+            and response is not None
+            and response.status in {GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_SUCCEEDED}
         ):
             pursuit[0] = pursuit[0].goal("blocked")
             self._controls[3](pose)
-            self._view.status("Search route blocked")
+            self._view.status(
+                "Trying another viewpoint" if response.status == GoalStatus.STATUS_SUCCEEDED
+                else "Search route blocked"
+            )
             return
         pursuit[0] = pursuit[0].goal("arrived" if search else "idle")
         self._view.status(

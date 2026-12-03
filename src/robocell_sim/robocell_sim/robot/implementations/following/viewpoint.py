@@ -43,7 +43,7 @@ def viewpoint(
             round(last[1] + (meters * dy + lateral * dx) / length),
         )
 
-    preferred = project(-0.65)
+    preferred = last if failed else project(-0.65)
     corridor = [
         project(meters, lateral)
         for meters in (0.0, 0.35, 0.7, 1.05)
