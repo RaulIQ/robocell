@@ -9,7 +9,9 @@ import numpy as np
 from action_msgs.msg import GoalStatusArray
 from builtin_interfaces.msg import Time
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from rosgraph_msgs.msg import Clock
+from rtabmap_msgs.msg import OdomInfo
 from sensor_msgs.msg import CameraInfo
 
 
@@ -21,10 +23,16 @@ class Pacing:
         self.samples: list[tuple[str, float, float]] = []
         self.goals: set[bytes] = set()
         self.loads: list[tuple[float, float, float, float | None]] = []
-        self.gpu = next(Path("/sys/class/drm").glob("card*/device/gpu_busy_percent"), None)
+        self.gpu = next(
+            Path("/sys/class/drm").glob("card*/device/gpu_busy_percent"), None
+        )
+        node.create_subscription(
+            OdomInfo, "/odom_info", self.tracking, qos_profile_sensor_data
+        )
         node.create_subscription(Clock, "/clock", self.clock, 1)
         node.create_subscription(
-            CameraInfo, "/camera/camera_info", lambda m: self.record("frame", m.header.stamp), 1
+            CameraInfo, "/camera/camera_info",
+            lambda message: self.record("frame", message.header.stamp), 1,
         )
         node.create_subscription(
             GoalStatusArray, "/follow_path/_action/status", self.actions, 10
@@ -51,6 +59,9 @@ class Pacing:
             gpu = None
         self.loads.append((sim, wall, cpu, gpu))
 
+    def tracking(self, message: OdomInfo) -> None:
+        self.record("lost" if message.lost else "tracked", message.header.stamp)
+
     def actions(self, message: GoalStatusArray) -> None:
         for status in message.status_list:
             key = bytes(status.goal_info.goal_id.uuid)
@@ -64,7 +75,9 @@ class Pacing:
             writer = csv.writer(stream)
             writer.writerow(("event", "simulation_s", "monotonic_s"))
             writer.writerows((name, sim - start, wall) for name, sim, wall in self.samples)
-        for phase, lo, hi in (("idle", 2, 8), ("moving", 8, 16), ("settled", 20, 26)):
+        for phase, lo, hi in (
+            ("run", 0, 26), ("idle", 2, 8), ("moving", 8, 16), ("settled", 20, 26)
+        ):
             loads = [row for row in self.loads if lo <= row[0] - start < hi]
             if len(loads) > 1 and np.isfinite(loads[-1][2] - loads[0][2]):
                 metrics[f"{phase}_cpu_cores"] = (
@@ -73,6 +86,14 @@ class Pacing:
             busy = [row[3] for row in loads if row[3] is not None]
             if busy:
                 metrics[f"{phase}_gpu_busy_pct"] = sum(busy) / len(busy)
+            tracking = [
+                name for name, sim, _ in self.samples
+                if name in ("lost", "tracked") and lo <= sim - start < hi
+            ]
+            if tracking:
+                metrics[f"{phase}_tracking_pct"] = (
+                    100 * tracking.count("tracked") / len(tracking)
+                )
             metrics[f"{phase}_goals"] = sum(
                 name == "goal" and lo <= sim - start < hi for name, sim, _ in self.samples
             )

@@ -141,7 +141,7 @@ ROBOCELL_MODE=mapping ROBOCELL_SCAN_SOURCE=depth docker compose up --build
 ROBOCELL_MODE=cube ROBOCELL_SCAN_SOURCE=depth docker compose up --build
 ```
 
-Depth mode registers the 720p depth image into the 1080p RGB camera and
+The mapping launch registers the 720p depth image into the 1080p RGB camera and
 synchronizes both into 960 by 540 RGB-D frames. RTAB-Map combines image depth
 and the planar scan within 3 m into a 2D occupancy grid. It treats points up
 to 2 cm above the floor as ground, projects obstacles up to 40 cm, and traces
@@ -740,6 +740,13 @@ cancellation, you can drive manually or press **Follow cube** again.
 ROBOCELL_MODE=cube ROBOCELL_SCAN_SOURCE=depth docker compose up --no-build
 ```
 
+With the viewer open, cube mode with depth SLAM renders synchronized RGB and
+depth at 640 × 360 every 68 ms of simulated time (14.7 Hz). Each camera keeps
+its field of view and publishes calibration for the delivered resolution.
+RTAB-Map receives the registered pair at that resolution. The simulator skips
+shadows and reflections for this profile and synchronizes the MuJoCo overview
+at up to 30 Hz. The physics step is 2 ms.
+
 The orange cube starts to the right of the robot's spawn in the MuJoCo
 workshop and carries ArUco marker 0 from `DICT_4X4_50` on every vertical
 face. In the control panel, choose **Robot** or **Cube** to route the
@@ -755,7 +762,7 @@ only clears the selected manual controls.
 The ArUco node reads registered RGB-D frames and publishes camera-derived
 positions in `odom` on `/target/pose`. It selects only `marker_id` (0 by
 default), samples median valid depth inside the marker, rejects frames older
-than 0.5 seconds and uses TF at the image timestamp. The simulator's ground
+than 0.5 seconds and waits for TF at the image timestamp while an observation is fresh. The simulator's ground
 truth remains available only for diagnostics on `/target/ground_truth` and
 does not feed the detector. The approach node publishes the derived navigation
 goal on `/goal_update`. The RViz cube marker uses the physical position relative
@@ -765,6 +772,8 @@ trajectories that keep the marker near the center of the RGB camera. It
 favors slowing down and turning toward the target when the angle exceeds
 20 degrees. Nav2 checks the robot's full footprint against obstacles during
 these turns.
+At stand-off, Follow keeps replanning and sends a new controller goal when the
+path endpoint falls outside the position or heading tolerance.
 The panel starts Nav2 with the current approach goal and reports whether the
 target is detected, lost, stale, missing valid depth or waiting for TF. Target
 loss cancels the active Nav2 goal and discards its position. If **Cancel

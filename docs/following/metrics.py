@@ -269,7 +269,9 @@ def gates(
             failures.append("robot failed to resume after target motion")
         if metrics.get("moving_goals", 0) < 1:
             failures.append("controller did not accept a goal after target motion")
-        for phase in ("idle", "moving", "settled"):
+        for phase in ("run", "idle", "moving", "settled"):
+            if metrics.get(f"{phase}_tracking_pct", 0) < 90:
+                failures.append(f"{phase} visual odometry tracked fewer than 90% of frames")
             for event, limit in (("clock", 100), ("frame", 200)):
                 key = f"{phase}_{event}_p99_ms"
                 if metrics.get(key, math.inf) > limit:
@@ -284,7 +286,7 @@ def gates(
         failures.append("search did not stop by the deadline")
     if scenario.name == "corner_reacquisition" and metrics.get("viewpoint_travel_m", 0.0) < 0.12:
         failures.append("the robot did not reacquire the target from a new viewpoint")
-    if scenario.name in {"moving_stop", "map_expansion", "corner_reacquisition"}:
+    if scenario.name in {"moving_stop", "map_expansion", "corner_reacquisition", "frame_pacing"}:
         distance = metrics.get("distance_m", math.inf)
         if not limits.distance[0] <= distance <= limits.distance[1]:
             failures.append(

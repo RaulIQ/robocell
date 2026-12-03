@@ -379,6 +379,51 @@ grid, live depth scans and the production Home behavior tree. Nav2 succeeded
 seeds 174–176 also returned Home when run sequentially. Concurrent runs
 had sensor and costmap timeouts and did not all complete.
 
+## Interactive frame pacing
+
+Run this from the repository root with the display available. Use a fresh
+output directory for each run. Append `--no-rviz` to the validator command
+to repeat with only the MuJoCo window.
+
+```bash
+docker compose run --rm dev bash -ec '
+  source /opt/ros/jazzy/setup.bash
+  python -m colcon build --symlink-install --packages-up-to robocell_sim
+  source install/setup.bash
+  export PYTHONPATH="/ws:/ws/src/robocell_sim:${PYTHONPATH:-}"
+  python -m docs.following.validate --scenario frame_pacing --seed 198 \
+    --visual-fusion --show --output log/pacing-gui
+'
+```
+
+The cube starts at stand-off, moves from seconds 8–16, and then stops.
+`frame_pacing/pacing.csv` records monotonic receipt times and simulation stamps.
+The camera event is the calibration message published after each rendered
+RGB-D pair. It measures camera delivery. Display presentation time is outside
+this measurement. The report counts distinct Nav2 controller goal IDs.
+`frame_pacing/outcome.json` includes p99 and maximum gaps for each phase and
+the whole run. CPU load is mean cores used by the container. GPU load is the
+sampled device-wide busy percentage when the kernel exports that counter.
+
+The regression allows p99 gaps up to 100 ms for the clock and 200 ms for the
+camera, and a maximum gap of 250 ms for either. It requires at least 90% of
+visual odometry reports to retain tracking, at most two goals during the
+six-second initial stand-off, and at least 0.5 m of travel after the cube moves.
+
+On a Ryzen 7 H 255 with Radeon 780M, the following wall-time gaps cover the
+entire 26-second scenario with seed 198. The original run used `c6bc813`.
+
+| Build and view | Clock p99 / max, ms | Camera p99 / max, ms | Initial stand-off goals |
+| --- | ---: | ---: | ---: |
+| Original, with RViz | 95 / 290 | 373 / 431 | 241 |
+| Updated, with RViz | 15 / 46 | 73 / 75 | 0 |
+| Original, without RViz | 133 / 212 | 345 / 383 | 264 |
+| Updated, without RViz | 15 / 43 | 73 / 77 | 0 |
+
+With RViz, mean CPU load during the initial stand-off fell from 8.6 to 3.3
+cores and mean GPU load from 55% to 44%. The updated robot advanced 0.79 m,
+with a median settled distance of 1.17 m from the cube.
+
 ## Reproduce
 
 Build the development image and run the suite from the repository root:
