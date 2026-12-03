@@ -9,15 +9,20 @@ import rclpy
 from nav_msgs.msg import OccupancyGrid  # type: ignore[import-untyped]
 from rclpy.impl.rcutils_logger import RcutilsLogger
 from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.time import Time
 from rclpy.utilities import try_shutdown
+from std_msgs.msg import Bool, String
 
 from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.robot.implementations.following.approached import Approached
 from robocell_sim.ros.implementations.clock.timed import Timed
-from robocell_sim.ros.implementations.pose.frontier import Frontiers
+from robocell_sim.ros.implementations.pose.frontier import Frontiers, forward
 from robocell_sim.ros.implementations.pose.goal import Goal
 from robocell_sim.ros.implementations.pose.offered import Offered
+from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
+from robocell_sim.ros.implementations.pose.viewpoint import search_pose
 from robocell_sim.ros.messages import (
+    TransformException,
     Buffer,
     PoseStamped,
     TransformListener,
@@ -43,9 +48,68 @@ output: Callable[[PoseStamped], None] = node.create_publisher(
 ).publish
 
 
+history: deque[tuple[int, tuple[float, float]]] = deque(maxlen=64)
+viewpoints: deque[PoseStamped] = deque(maxlen=1)
+search = node.create_publisher(PoseStamped, "/follow/search_goal", 1)
+status = node.create_publisher(String, "/follow/search_status", 1)
+timeout = float(node.declare_parameter("search_timeout", 16.0).value)
+if not math.isfinite(timeout) or timeout <= 0.5:
+    raise ValueError("Search timeout must exceed the target freshness interval")
+
+
+enabled = False
+
+
+def enable(message: Bool) -> None:
+    """Discard search evidence when the operator ends a follow session."""
+    global enabled
+    enabled = message.data
+    if not enabled:
+        history.clear()
+        viewpoints.clear()
+
+
+def seek() -> None:
+    """Offer one viewpoint per loss until a fresh observation or the deadline."""
+    if not history or not maps:
+        return
+    now = node.get_clock().now()
+    age = (now.nanoseconds - history[-1][0]) / 1e9
+    if age < 0.5 or (observations and recent(Time.from_msg(observations[-1].header.stamp).nanoseconds)):
+        return
+    if age >= timeout:
+        history.clear()
+        viewpoints.clear()
+        status.publish(String(data="search expired"))
+        return
+    if not viewpoints:
+        try:
+            robot = buffer.lookup_transform("map", "base_footprint", Time()).transform.translation
+            viewpoints.append(search_pose(maps[-1], (robot.x, robot.y), history[0][1], history[-1][1]))
+        except (TransformException, UnreachableError) as error:
+            node.get_logger().info(str(error), throttle_duration_sec=2.0)
+            return
+        point = viewpoints[-1].pose.position
+        node.get_logger().info(f"Searching from viewpoint ({point.x:.2f}, {point.y:.2f})")
+    pose = viewpoints[-1]
+    pose.header.stamp = now.to_msg()
+    search.publish(pose)
+
+
 def remember(observation: PoseStamped) -> None:
     """Keep the latest observation received from the camera."""
     observations.append(observation)
+    if slam and enabled:
+        viewpoints.clear()
+        stamp = Time.from_msg(observation.header.stamp)
+        try:
+            transform = buffer.lookup_transform("map", observation.header.frame_id, stamp).transform
+        except TransformException:
+            return
+        while history and stamp.nanoseconds - history[0][0] > 1_500_000_000:
+            history.popleft()
+        point = observation.pose.position
+        history.append((stamp.nanoseconds, forward((point.x, point.y), transform)))
 
 
 def remember_map(message: OccupancyGrid) -> None:
@@ -61,6 +125,10 @@ goals = Offered(
     (output, recent, warn),
 )
 if slam:
+    node.create_subscription(
+        Bool, "/follow/enabled", enable, QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    )
+    node.create_timer(0.2, seek)
     node.create_subscription(
         OccupancyGrid,
         "/map",

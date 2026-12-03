@@ -61,12 +61,12 @@ def viewpoint(
             and walkable(cells, index)
             and all(clear(cells, width, point, (x + ox, y + oy))
                     for ox in (-clearance, 0, clearance) for oy in (-clearance, 0, clearance))
-            and clear(cells, width, point, last)
         ):
             visible = sum(clear(cells, width, point, target) for target in corridor)
             travel = steps * spacing / 0.22
             score = dist(point, preferred) * spacing + 0.04 * travel - 1.6 * visible / len(corridor)
-            options.append((score, point))
+            if visible:
+                options.append((score, point))
         if steps * spacing < 3.0:
             for neighbor in adjacent(index, width, len(cells)):
                 if neighbor not in seen and walkable(cells, neighbor):

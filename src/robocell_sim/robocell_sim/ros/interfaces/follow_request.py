@@ -16,6 +16,10 @@ class FollowRequest(Protocol):
         """Remember a fresh target and reconsider the current goal."""
         ...
 
+    def search(self, message: PoseStamped) -> None:
+        """Consider a search viewpoint during an existing follow request."""
+        ...
+
     def status(self, message: String) -> None:
         """Track detector status and cancel following when necessary."""
         ...

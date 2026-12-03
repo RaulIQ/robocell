@@ -2,7 +2,7 @@
 
 from typing import Literal, Protocol
 
-Stage = Literal["idle", "pending", "active"]
+Stage = Literal["idle", "pending", "active", "viewpoint", "arrived"]
 Decision = Literal["start", "cancel", "wait"]
 
 
@@ -15,6 +15,14 @@ class Pursuing(Protocol):
 
     def sight(self, *, visible: bool) -> "Pursuing":
         """Record whether a usable target is visible."""
+        ...
+
+    def seek(self) -> "Pursuing":
+        """Accept a viewpoint after the requested target has been seen."""
+        ...
+
+    def searching(self) -> bool:
+        """Indicate that the active goal is a search viewpoint."""
         ...
 
     def goal(self, stage: Stage) -> "Pursuing":

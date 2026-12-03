@@ -39,7 +39,7 @@ from robocell_sim.ros.implementations.command.homed import (
 )
 from robocell_sim.ros.implementations.command.manual import Manual, Twist
 from robocell_sim.ros.implementations.command.navigated import Navigated
-from robocell_sim.ros.implementations.command.requested import Requested
+from robocell_sim.ros.implementations.command.requested import Requested, session
 from robocell_sim.ros.implementations.settings.declared import Declared
 from robocell_sim.ros.interfaces.follow_request import String
 from robocell_sim.ros.messages import (
@@ -94,7 +94,7 @@ frame, linear, angular, status = Layout(window)()
 selection = tk.StringVar(window, value="Robot")
 selected: list[Topic] = [topic]
 target: list[tuple[PoseStamped, float]] = []
-goals: list[ClientGoalHandle] = []
+goals: list[tuple[ClientGoalHandle, bool]] = []
 pursuit = [Pursuit(_intent="stop", _stage="idle", _visible=False)]
 following = ttk.Label(frame)
 actions: list[Navigated] = []
@@ -207,7 +207,7 @@ if cube is not None:
         ).grid(row=7, column=column, sticky="w", pady=(12, 0))
     follow_button = ttk.Button(frame, text="Follow cube")
     view = Labeled(following, follow_button)
-    requested = Requested(target, pursuit, view, transition)
+    requested = Requested(target, pursuit, view, session(node, pursuit, transition))
     requests.append(requested)
     follow_button.configure(command=requested.toggle)
     node.create_subscription(
@@ -225,6 +225,8 @@ if cube is not None:
                 (keys.stop, requested.lose, events.callback),
             )
         )
+    node.create_subscription(PoseStamped, "/follow/search_goal", events.callback(requested.search), 1)
+    node.create_subscription(String, "/follow/search_status", events.callback(requested.status), 1)
     follow_button.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(8, 0))
     following.grid(row=9, column=0, columnspan=2, sticky="w")
 

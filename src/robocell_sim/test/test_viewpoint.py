@@ -32,3 +32,13 @@ def test_an_unmapped_corridor_offers_a_connected_frontier() -> None:
         equal_to(((7, 12),)),
         "the incomplete map did not supply a reachable frontier",
     )
+
+
+def test_a_marked_target_cell_cannot_hide_the_entire_corridor() -> None:
+    cells = [0] * 961
+    cells[14 * 31 + 19] = 100
+    assert_that(
+        len(viewpoint(cells, 31, 0.1, (4, 12), (13, 14), (19, 14))),
+        equal_to(1),
+        "one blocked sightline prevented observation of the surrounding corridor",
+    )

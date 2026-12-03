@@ -4,7 +4,7 @@ from math import atan2, cos, hypot, sin
 
 from nav_msgs.msg import OccupancyGrid
 from robocell_sim.robot.implementations.following.viewpoint import viewpoint
-from robocell_sim.ros.implementations.pose.frontier import cell
+from robocell_sim.ros.implementations.pose.frontier import cell, occupancy
 from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
 from robocell_sim.ros.messages import PoseStamped
 
@@ -19,7 +19,10 @@ def search_pose(
         cell(robot, grid), cell(previous, grid), cell(last, grid),
     )
     if not choices:
-        raise UnreachableError("No reachable search viewpoint")
+        raise UnreachableError(
+            f"No reachable search viewpoint from {robot} toward {previous} and {last} "
+            f"with robot cell {occupancy(grid, cell(robot, grid))} and target cell {occupancy(grid, cell(last, grid))}"
+        )
     dx, dy = last[0] - previous[0], last[1] - previous[1]
     if hypot(dx, dy) < 0.1:
         dx, dy = last[0] - robot[0], last[1] - robot[1]

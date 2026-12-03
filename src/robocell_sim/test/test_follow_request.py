@@ -9,6 +9,7 @@ from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.robot.interfaces.pursuing import Decision, Stage
 from robocell_sim.ros.implementations.command.requested import Requested
 from robocell_sim.ros.messages import PoseStamped
+from std_msgs.msg import String
 
 
 @final
@@ -56,4 +57,32 @@ def test_stop_cannot_restart_follow_when_the_cube_reappears(
         (decisions, view.labels),
         equal_to((expected, ["Follow cube"])),
         "Stop did not cancel Follow or a new sighting restarted it",
+    )
+
+
+def test_expired_search_cannot_restart_from_a_delayed_viewpoint() -> None:
+    pursuit = [Pursuit(_intent="follow", _stage="viewpoint", _visible=True).sight(visible=True).seek()]
+    request = Requested([], pursuit, View([]), lambda: None)
+    request.status(String(data="search expired"))
+    request.search(PoseStamped())
+    assert_that(
+        pursuit[0].goal("idle").decision(),
+        equal_to("wait"),
+        "a delayed viewpoint relaunched an expired search",
+    )
+
+
+@pytest.mark.parametrize("cancel", [Requested.stop, Requested.toggle])
+def test_operator_cancellation_cannot_leave_a_search_goal_active(cancel) -> None:
+    pursuit = [Pursuit(_intent="follow", _stage="idle", _visible=False)]
+    request = Requested([], pursuit, View([]), lambda: None)
+    request.observe(PoseStamped())
+    request.search(PoseStamped())
+    pursuit[0] = pursuit[0].goal("viewpoint")
+    cancel(request)
+    request.search(PoseStamped())
+    assert_that(
+        (pursuit[0].decision(), pursuit[0].goal("idle").decision()),
+        equal_to(("cancel", "wait")),
+        "operator cancellation left a viewpoint active or restarted the search",
     )
