@@ -16,6 +16,7 @@ from docs.following.scenarios import (
     corner,
     corner_timeout,
     corner_cancel,
+    blocked_search,
     expansion,
     home_return,
     scenarios,
@@ -25,7 +26,7 @@ from docs.following.scenarios import (
 
 def main() -> int:
     """Run selected scenarios, print their verdicts and save one report."""
-    mapped = (expansion(), home_return(), collision_return(), corner(), corner_timeout(), corner_cancel())
+    mapped = (expansion(), home_return(), collision_return(), corner(), corner_timeout(), corner_cancel(), blocked_search())
     available = scenarios() + mapped
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=174)
@@ -72,7 +73,7 @@ def main() -> int:
         scenario
         for scenario in available
         if arguments.scenario == scenario.name
-        or (arguments.scenario is None and scenario not in (expansion(), corner(), corner_timeout(), corner_cancel()))
+        or (arguments.scenario is None and scenario not in (expansion(), corner(), corner_timeout(), corner_cancel(), blocked_search()))
     ]
     if not 0 <= arguments.domain <= 101 - len(selected):
         parser.error("The base ROS domain must leave room for every scenario")

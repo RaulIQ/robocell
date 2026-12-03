@@ -86,3 +86,33 @@ def test_operator_cancellation_cannot_leave_a_search_goal_active(cancel) -> None
         equal_to(("cancel", "wait")),
         "operator cancellation left a viewpoint active or restarted the search",
     )
+
+
+def test_an_aborted_search_waits_for_a_different_viewpoint() -> None:
+    from action_msgs.msg import GoalStatus
+    from nav2_msgs.action import NavigateToPose
+    from rclpy.task import Future
+    from robocell_sim.ros.implementations.command.navigated import Navigated
+
+    pursuit = [Pursuit(_intent="follow", _stage="viewpoint", _visible=True, _search="active")]
+    target = []
+    view = View([])
+    request = Requested(target, pursuit, view, lambda: None)
+    blocked = PoseStamped()
+    refreshed = PoseStamped()
+    refreshed.header.stamp.sec = 1
+    request.search(refreshed)
+    failures = []
+    action = Navigated(None, (target, [], pursuit), view, (lambda: None, request.lose, lambda fn: fn, failures.append))
+    result = Future()
+    result.set_result(NavigateToPose.Impl.GetResultService.Response(status=GoalStatus.STATUS_ABORTED))
+    action.finished(result, blocked, search=True)
+    request.search(blocked)
+    waiting = pursuit[0].decision()
+    alternate = PoseStamped()
+    alternate.pose.position.x = 0.4
+    request.search(alternate)
+    assert_that(
+        (failures, waiting, pursuit[0].decision()), equal_to(([blocked], "wait", "start")),
+        "navigation did not report the failed viewpoint or resume with an alternative",
+    )

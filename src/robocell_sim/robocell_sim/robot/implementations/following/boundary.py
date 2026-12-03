@@ -1,7 +1,7 @@
 """Reachable free-space boundaries toward an unknown navigation target."""
 
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from math import dist
 from typing import Protocol, final, override
@@ -49,7 +49,8 @@ def inside(cells: Sequence[int], width: int, cell: Cell) -> bool:
 
 
 def connected(
-    cells: Sequence[int], width: int, robot: Cell, target: Cell
+    cells: Sequence[int], width: int, robot: Cell, target: Cell,
+    eligible: Callable[[Cell], bool],
 ) -> tuple[Cell, ...]:
     """Find a reachable approach or the nearest free cell bordering unknown space."""
     queue = deque([robot[1] * width + robot[0]])
@@ -62,7 +63,7 @@ def connected(
             point = coordinate(current, width)
             if point == target:
                 return (target,)
-            if any(cells[neighbor] < 0 for neighbor in neighbors):
+            if any(cells[neighbor] < 0 for neighbor in neighbors) and eligible(point):
                 frontiers.append(point)
         for neighbor in neighbors:
             if neighbor not in visited and walkable(cells, neighbor):
@@ -80,6 +81,7 @@ class Boundary(_Selection):
 
     _cells: Sequence[int]
     _width: int
+    _eligible: Callable[[Cell], bool] = lambda _: True
 
     @override
     def choose(self, robot: Cell, target: Cell) -> tuple[Cell, ...]:
@@ -89,4 +91,4 @@ class Boundary(_Selection):
             raise ValueError(error)
         if not inside(self._cells, self._width, robot):
             return ()
-        return connected(self._cells, self._width, robot, target)
+        return connected(self._cells, self._width, robot, target, self._eligible)

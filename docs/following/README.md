@@ -89,6 +89,29 @@ Use `--scenario corner_timeout` to exercise a two-second search deadline.
 Use `--scenario corner_cancel` to send STOP during the search. Both checks
 measure whether the robot stays at rest through the end of the run.
 
+### Recover from a blocked search route
+
+After a route failure, Nav2 waits one simulated second and replans to the
+same viewpoint. If that attempt also aborts, Follow excludes positions
+within 0.2 m of the failed viewpoint for this loss and selects another
+reachable viewpoint or frontier. A fresh sighting restores ordinary Follow.
+All attempts share the original search deadline.
+
+Run the regression in the development container:
+
+```bash
+python -m docs.following.validate --scenario blocked_search --visual-fusion \
+  --seed 192 --output log/blocked-search-192
+```
+
+The fixture temporarily extends the robot's left footprint to 0.75 m in the
+local costmap beside the cabinet. This makes the production controller reject
+the route. The validator restores the normal footprint on the failed viewpoint
+notification and checks for a controller abort, a new navigation action before
+the deadline while the marker is still hidden, and zero physical contacts.
+For seeds 192 and 193, Nav2 accepted the replacement goal 0.22 s and 0.12 s
+after the failed viewpoint notification. Both runs reacquired marker 0.
+
 ## Map expansion
 
 The `map_expansion` scenario runs for 40 seconds with depth-only sensing.

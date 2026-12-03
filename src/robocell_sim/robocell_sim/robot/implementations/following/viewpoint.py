@@ -21,7 +21,8 @@ def clear(cells: Sequence[int], width: int, start: Cell, end: Cell) -> bool:
 
 
 def viewpoint(
-    cells: Sequence[int], width: int, spacing: float, robot: Cell, previous: Cell, last: Cell
+    cells: Sequence[int], width: int, spacing: float, robot: Cell, previous: Cell, last: Cell,
+    failed: Sequence[Cell] = (),
 ) -> tuple[Cell, ...]:
     """Rank connected viewpoints by corridor visibility and walking distance."""
     if width <= 0 or spacing <= 0 or not inside(cells, width, robot):
@@ -32,6 +33,9 @@ def viewpoint(
     length = hypot(dx, dy) * spacing
     if length == 0:
         return ()
+
+    def eligible(point: Cell) -> bool:
+        return all(dist(point, blocked) * spacing > 0.2 for blocked in failed)
 
     def project(meters: float, lateral: float = 0.0) -> Cell:
         return (
@@ -58,6 +62,7 @@ def viewpoint(
             x % stride == 0 and y % stride == 0
             and dist(point, preferred) * spacing < 0.9
             and dist(point, robot) * spacing > 0.18
+            and eligible(point)
             and walkable(cells, index)
             and all(clear(cells, width, point, (x + ox, y + oy))
                     for ox in (-clearance, 0, clearance) for oy in (-clearance, 0, clearance))
@@ -75,5 +80,5 @@ def viewpoint(
     if options:
         return (min(options)[1],)
     if not inside(cells, width, preferred) or cells[preferred[1] * width + preferred[0]] < 0:
-        return Boundary(cells, width).choose(robot, preferred)
+        return Boundary(cells, width, eligible).choose(robot, preferred)
     return ()

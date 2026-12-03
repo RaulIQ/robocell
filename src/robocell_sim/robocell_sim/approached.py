@@ -57,6 +57,7 @@ if not math.isfinite(timeout) or timeout <= 0.5:
     raise ValueError("Search timeout must exceed the target freshness interval")
 
 
+failed: list[tuple[float, float]] = []
 enabled = False
 
 
@@ -65,12 +66,24 @@ def enable(message: Bool) -> None:
     global enabled
     enabled = message.data
     if not enabled:
+        failed.clear()
         history.clear()
         viewpoints.clear()
 
 
+def reject(message: PoseStamped) -> None:
+    """Discard a failed camera position for the current target loss."""
+    if (
+        viewpoints and history and message.pose.position == viewpoints[-1].pose.position
+        and Time.from_msg(message.header.stamp).nanoseconds >= history[-1][0]
+    ):
+        point = message.pose.position
+        failed.append((point.x, point.y))
+        viewpoints.clear()
+
+
 def seek() -> None:
-    """Offer one viewpoint per loss until a fresh observation or the deadline."""
+    """Offer a reachable viewpoint until reacquisition or the original deadline."""
     if not history or not maps:
         return
     now = node.get_clock().now()
@@ -78,6 +91,7 @@ def seek() -> None:
     if age < 0.5 or (observations and recent(Time.from_msg(observations[-1].header.stamp).nanoseconds)):
         return
     if age >= timeout:
+        failed.clear()
         history.clear()
         viewpoints.clear()
         status.publish(String(data="search expired"))
@@ -85,7 +99,7 @@ def seek() -> None:
     if not viewpoints:
         try:
             robot = buffer.lookup_transform("map", "base_footprint", Time()).transform.translation
-            viewpoints.append(search_pose(maps[-1], (robot.x, robot.y), history[0][1], history[-1][1]))
+            viewpoints.append(search_pose(maps[-1], (robot.x, robot.y), history[0][1], history[-1][1], failed))
         except (TransformException, UnreachableError) as error:
             node.get_logger().info(str(error), throttle_duration_sec=2.0)
             return
@@ -100,6 +114,7 @@ def remember(observation: PoseStamped) -> None:
     """Keep the latest observation received from the camera."""
     observations.append(observation)
     if slam and enabled:
+        failed.clear()
         viewpoints.clear()
         stamp = Time.from_msg(observation.header.stamp)
         try:
@@ -128,6 +143,7 @@ if slam:
     node.create_subscription(
         Bool, "/follow/enabled", enable, QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     )
+    node.create_subscription(PoseStamped, "/follow/failed_viewpoint", reject, 1)
     node.create_timer(0.2, seek)
     node.create_subscription(
         OccupancyGrid,

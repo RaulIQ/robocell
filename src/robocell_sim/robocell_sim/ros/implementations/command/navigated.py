@@ -72,6 +72,7 @@ class Navigated(Following):
         Callable[[], None],
         Callable[[str], None],
         Callable[[Callable[[Future], None]], Callable[[Future], None]],
+        Callable[[PoseStamped], None],
     ]
 
     @override
@@ -113,11 +114,11 @@ class Navigated(Following):
                 ),
             )
         ).add_done_callback(  # type: ignore[no-untyped-call]  # Jazzy action client lacks annotations
-            self._controls[2](lambda future: self.accepted(future, search))
+            self._controls[2](lambda future: self.accepted(future, pose, search))
         )
 
     @override
-    def accepted(self, future: Future, search: bool = False) -> None:
+    def accepted(self, future: Future, pose: PoseStamped, search: bool) -> None:
         pursuit = self._state[2]
         self._view.enabled(value=True)
         goal = future.result()  # type: ignore[no-untyped-call]  # Jazzy future lacks annotations
@@ -126,7 +127,7 @@ class Navigated(Following):
             self._view.status("Nav2 rejected the cube goal")
             return
         active(self._state, self._view, goal, search)
-        watch(goal, self._controls[2](lambda future: self.finished(future, search)))
+        watch(goal, self._controls[2](lambda future: self.finished(future, pose, search)))
         self.transition()
 
     @override
@@ -139,13 +140,21 @@ class Navigated(Following):
             self._view.status("Nav2 did not cancel the goal")
 
     @override
-    def finished(self, future: Future, search: bool = False) -> None:
-        _, goals, pursuit = self._state
+    def finished(self, future: Future, pose: PoseStamped, search: bool) -> None:
+        target, goals, pursuit = self._state
         goals.clear()
-        pursuit[0] = pursuit[0].goal("arrived" if search else "idle")
         self._view.enabled(value=True)
         button(self._view, pursuit[0])
         response = future.result()  # type: ignore[no-untyped-call]  # Jazzy future lacks annotations
+        if (
+            search and pursuit[0].searching() and target
+            and response is not None and response.status == GoalStatus.STATUS_ABORTED
+        ):
+            pursuit[0] = pursuit[0].goal("blocked")
+            self._controls[3](pose)
+            self._view.status("Search route blocked")
+            return
+        pursuit[0] = pursuit[0].goal("arrived" if search else "idle")
         self._view.status(
             "Follow canceled"
             if response is not None
