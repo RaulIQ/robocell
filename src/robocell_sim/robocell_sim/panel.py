@@ -222,7 +222,8 @@ if cube is not None:
                 navigation,
                 (target, goals, pursuit),
                 view,
-                (keys.stop, requested.lose, events.callback),
+                (keys.stop, requested.lose, events.callback,
+                 node.create_publisher(PoseStamped, "/follow/failed_viewpoint", 1).publish),
             )
         )
     node.create_subscription(PoseStamped, "/follow/search_goal", events.callback(requested.search), 1)

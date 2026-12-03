@@ -11,12 +11,12 @@ from robocell_sim.ros.messages import PoseStamped
 
 def search_pose(
     grid: OccupancyGrid, robot: tuple[float, float],
-    previous: tuple[float, float], last: tuple[float, float],
+    previous: tuple[float, float], last: tuple[float, float], failed: list[tuple[float, float]],
 ) -> PoseStamped:
     """Face the continuation of the observed track from a connected free cell."""
     choices = viewpoint(
         grid.data, grid.info.width, grid.info.resolution,
-        cell(robot, grid), cell(previous, grid), cell(last, grid),
+        cell(robot, grid), cell(previous, grid), cell(last, grid), tuple(cell(point, grid) for point in failed),
     )
     if not choices:
         raise UnreachableError(

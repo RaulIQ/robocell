@@ -30,9 +30,10 @@ class Pursuit(Pursuing):
         return replace(self, _visible=visible, _search=search)
 
     @override
-    def seek(self) -> "Pursuit":
+    def seek(self, *, changed: bool = False) -> "Pursuit":
         if self.requested() and self._search in {"ready", "active"}:
-            return replace(self, _visible=True, _search="active")
+            stage = "idle" if changed and self._stage == "blocked" else self._stage
+            return replace(self, _stage=stage, _visible=True, _search="active")
         return self
 
     @override
@@ -49,7 +50,7 @@ class Pursuit(Pursuing):
         result: Decision = "wait"
         if self._stage == "idle" and wanted:
             result = "start"
-        elif self._stage == "arrived" and wanted and not self.searching():
+        elif self._stage in {"arrived", "blocked"} and wanted and not self.searching():
             result = "start"
         elif self._stage in {"active", "viewpoint"} and (
             not wanted or (self._stage == "viewpoint") != self.searching()

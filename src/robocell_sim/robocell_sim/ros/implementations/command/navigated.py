@@ -72,6 +72,7 @@ class Navigated(Following):
         Callable[[], None],
         Callable[[str], None],
         Callable[[Callable[[Future], None]], Callable[[Future], None]],
+        Callable[[PoseStamped], None],
     ]
 
     @override
@@ -140,12 +141,20 @@ class Navigated(Following):
 
     @override
     def finished(self, future: Future, search: bool = False) -> None:
-        _, goals, pursuit = self._state
+        target, goals, pursuit = self._state
         goals.clear()
-        pursuit[0] = pursuit[0].goal("arrived" if search else "idle")
         self._view.enabled(value=True)
         button(self._view, pursuit[0])
         response = future.result()  # type: ignore[no-untyped-call]  # Jazzy future lacks annotations
+        if (
+            search and pursuit[0].searching() and target
+            and response is not None and response.status == GoalStatus.STATUS_ABORTED
+        ):
+            pursuit[0] = pursuit[0].goal("blocked")
+            self._controls[3](target[-1][0])
+            self._view.status("Search route blocked")
+            return
+        pursuit[0] = pursuit[0].goal("arrived" if search else "idle")
         self._view.status(
             "Follow canceled"
             if response is not None

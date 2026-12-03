@@ -55,7 +55,9 @@ class Requested(FollowRequest):
 
     @override
     def search(self, message: PoseStamped) -> None:
-        pursuit = self._pursuit[0].seek()
+        pursuit = self._pursuit[0].seek(
+            changed=not self._target or self._target[-1][0].pose.position != message.pose.position
+        )
         if pursuit.searching():
             self._pursuit[0] = pursuit
             self._target[:] = [(message, time.monotonic())]

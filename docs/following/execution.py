@@ -593,7 +593,8 @@ def execute(
             navigation,
             (target, goals, pursuit),
             View({}),
-            (stop, requested.lose, lambda callback: callback),
+            (stop, requested.lose, lambda callback: callback,
+                 node.create_publisher(PoseStamped, "/follow/failed_viewpoint", 1).publish),
         )
     )
 
