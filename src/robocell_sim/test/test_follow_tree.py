@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import yaml
 from defusedxml import ElementTree
 from hamcrest import assert_that, equal_to
 
@@ -30,4 +31,19 @@ def test_follow_uses_the_waiting_tree() -> None:
         launch.findall("./arg[@name='follow_tree']")[0].get("default"),
         equal_to("$(find-pkg-share robocell_sim)/config/follow.xml"),
         "the follow launch did not select its waiting behavior",
+    )
+
+
+def test_follow_holds_the_same_pose_as_the_controller() -> None:
+    """A completed path stays idle within the controller's position and yaw tolerances."""
+    config = Path(__file__).parents[1] / "config"
+    tree = ElementTree.parse(config / "follow.xml")
+    guard = tree.findall(".//KeepRunningUntilFailure/Fallback/AtFollowPose")[0]
+    checker = yaml.safe_load((config / "follow.yaml").read_text())[
+        "controller_server"
+    ]["ros__parameters"]["goal_checker"]
+    assert_that(
+        (float(guard.attrib["distance"]), float(guard.attrib["angle"])),
+        equal_to((checker["xy_goal_tolerance"], checker["yaw_goal_tolerance"])),
+        "holding the path did not use both controller tolerances",
     )

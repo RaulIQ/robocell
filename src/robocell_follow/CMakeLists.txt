@@ -7,6 +7,20 @@ find_package(nav2_mppi_controller REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(rclcpp REQUIRED)
 
+find_package(behaviortree_cpp REQUIRED)
+find_package(nav2_util REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
+
+add_library(robocell_follow_pose SHARED at_pose.cpp)
+target_compile_features(robocell_follow_pose PRIVATE cxx_std_17)
+target_compile_definitions(robocell_follow_pose PRIVATE BT_PLUGIN_EXPORT)
+ament_target_dependencies(robocell_follow_pose behaviortree_cpp geometry_msgs nav2_util nav_msgs rclcpp
+  tf2 tf2_geometry_msgs tf2_ros)
+install(TARGETS robocell_follow_pose DESTINATION lib)
+
 add_library(robocell_follow SHARED target.cpp)
 target_compile_features(robocell_follow PRIVATE cxx_std_17)
 ament_target_dependencies(robocell_follow geometry_msgs nav2_mppi_controller pluginlib rclcpp)
