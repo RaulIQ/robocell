@@ -405,3 +405,16 @@ def test_corner_cancellation_cannot_pass_without_a_stopped_robot() -> None:
         has_item("operator cancellation did not stop the search"),
         "the validator ignored a missing stop after operator cancellation",
     )
+
+
+def test_a_search_retry_cannot_pass_after_the_original_deadline() -> None:
+    scenario = Scenario("blocked_search", 45.0, (), None)
+    events = {
+        "detection": [5.0], "search": [5.8], "controller_abort": [6.0],
+        "blocked": [7.0], "retry": [21.1],
+    }
+    assert_that(
+        gates(scenario, measure(scenario, [], events), LIMITS),
+        has_item("Nav2 did not accept a replacement search goal before the deadline"),
+        "a late retry passed using a renewed search deadline",
+    )

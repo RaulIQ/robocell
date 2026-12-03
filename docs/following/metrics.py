@@ -102,6 +102,15 @@ def measure(
         result["stopped"] = float(bool(samples) and samples[-1].speed <= 0.02)
     if scenario.name == "loss_recovery":
         result["recovery_s"] = recovery(samples, detections, losses)
+    if scenario.name == "blocked_search":
+        retries = events.get("retry", [])
+        blocked = events.get("blocked", [])
+        searches = events.get("search", [])
+        aborts = events.get("controller_abort", [])
+        last = max((t for t in detections if searches and t <= searches[0]), default=-math.inf)
+        if (aborts and retries and blocked and last <= aborts[0] <= blocked[0]
+                and blocked[0] <= retries[0] < last + 16.0):
+            result["retry_delay_s"] = retries[0] - blocked[0]
     if scenario.name == "corner_cancel":
         cancellations = events.get("cancel", [])
         if cancellations:
@@ -253,6 +262,8 @@ def gates(
         failures.append(f"robot contacts: {int(metrics['contacts'])}, expected 0")
     if scenario.name == "collision_home" and not metrics.get("pallet_contacts"):
         failures.append("collision scenario did not hit the pallet")
+    if scenario.name == "blocked_search" and "retry_delay_s" not in metrics:
+        failures.append("Nav2 did not accept a replacement search goal before the deadline")
     if scenario.name == "corner_cancel" and not metrics.get("stopped_after_cancel"):
         failures.append("operator cancellation did not stop the search")
     if scenario.name == "corner_timeout" and not metrics.get("stopped_by_deadline"):

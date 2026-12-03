@@ -102,6 +102,11 @@ def corner_timeout() -> Scenario:
     return Scenario("corner_timeout", 24.0, corner().phases, None)
 
 
+def blocked_search() -> Scenario:
+    """Reject the first search route beside the mapped cabinet."""
+    return Scenario("blocked_search", 45.0, corner().phases, None)
+
+
 def corner_cancel() -> Scenario:
     """Cancel Follow while Nav2 is driving toward the viewpoint."""
     return Scenario("corner_cancel", 24.0, corner().phases, None)

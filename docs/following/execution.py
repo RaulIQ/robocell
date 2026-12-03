@@ -19,8 +19,8 @@ import rclpy
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from action_msgs.msg import GoalStatus  # type: ignore[import-untyped]
-from geometry_msgs.msg import PoseStamped, Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
+from action_msgs.msg import GoalStatus, GoalStatusArray  # type: ignore[import-untyped]
+from geometry_msgs.msg import Point32, Polygon, PoseStamped, Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
 from rclpy.action.client import ActionClient, ClientGoalHandle
@@ -314,7 +314,7 @@ def launch(
         "follow.launch.xml",
         "fake_target:=true",
         *(["search_timeout:=2.0"] if scenario.name == "corner_timeout" else []),
-        *(["corner:=true"] if scenario.name in {"corner_reacquisition", "corner_timeout", "corner_cancel"} else []),
+        *(["corner:=true"] if scenario.name in {"corner_reacquisition", "corner_timeout", "corner_cancel", "blocked_search"} else []),
         f"fake_obstacle:={'true' if scenario.name in {'crossing_obstacle', 'loss_recovery'} else 'false'}",
         f"headless:={'false' if show else 'true'}",
         f"rviz:={'true' if show else 'false'}",
@@ -431,6 +431,48 @@ def execute(
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         ),
     ]
+    if scenario.name == "blocked_search":
+        footprint = node.create_publisher(Polygon, "/local_costmap/footprint", 1)
+        evidence._events.update({"blocked": [], "retry": [], "controller_abort": []})
+
+        def clearance(left: float) -> None:
+            footprint.publish(Polygon(points=[
+                Point32(x=x, y=y) for x, y in (
+                    (0.134, left), (0.134, -0.141), (-0.166, -0.141), (-0.166, left)
+                )
+            ]))
+
+        def obstruction(_: PoseStamped) -> None:
+            if not evidence._events["blocked"]:
+                clearance(0.75)
+
+        def release(_: PoseStamped) -> None:
+            evidence._events["blocked"].append(evidence.moment())
+            clearance(0.141)
+
+        def abort(message: GoalStatusArray) -> None:
+            searches = evidence._events["search"]
+            if searches and not evidence._events["controller_abort"] and any(
+                Time.from_msg(goal.goal_info.stamp).nanoseconds / 1e9 >= searches[0]
+                and goal.status == GoalStatus.STATUS_ABORTED for goal in message.status_list
+            ):
+                evidence._events["controller_abort"].append(evidence.moment())
+
+        def retry(message: GoalStatusArray) -> None:
+            failures = evidence._events["blocked"]
+            if failures and not evidence._events["retry"] and any(
+                Time.from_msg(goal.goal_info.stamp).nanoseconds / 1e9 >= failures[0]
+                and goal.status == GoalStatus.STATUS_EXECUTING
+                for goal in message.status_list
+            ) and not any(t > failures[0] for t in evidence._events["detection"]):
+                evidence._events["retry"].append(evidence.moment())
+
+        subscriptions.extend([
+            node.create_subscription(PoseStamped, "/follow/search_goal", obstruction, 1),
+            node.create_subscription(PoseStamped, "/follow/failed_viewpoint", release, 1),
+            node.create_subscription(GoalStatusArray, "/follow_path/_action/status", abort, 10),
+            node.create_subscription(GoalStatusArray, "/navigate_to_pose/_action/status", retry, 10),
+        ])
     navigation = ActionClient(node, NavigateToPose, "/navigate_to_pose")  # type: ignore[no-untyped-call]
 
     home_buffer = (
