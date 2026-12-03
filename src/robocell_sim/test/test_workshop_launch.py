@@ -103,7 +103,8 @@ def test_workshop_launch_passes_window_flags_to_the_simulator() -> None:
                     "--lidar-range-max=$(var lidar_range_max) "
                     "--scan-source=$(var scan_source) "
                     "--robot-yaw=$(var robot_yaw) "
-                    "--landmarks=$(var landmarks) --corner=$(var corner)"
+                    "--landmarks=$(var landmarks) --corner=$(var corner) "
+                    "--corridor=$(var corridor)"
                 )
             ]
         ),
@@ -148,7 +149,7 @@ def test_workshop_launch_starts_odom_where_the_robot_starts() -> None:
         for value in next(
             key.get("qpos", "")
             for key in ElementTree.parse(
-                Path(__file__).parents[1] / "models/waffle_pi/workshop.xml"
+                Path(__file__).parents[1] / "models/waffle_pi/workshop_interior.xml"
             ).iter("key")
             if key.get("name") == "start"
         ).split()

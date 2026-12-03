@@ -734,6 +734,24 @@ The local costmap still checks obstacles along the route. Use **Cancel home**,
 **STOP**, or a stop shortcut to interrupt the return. Once Nav2 confirms the
 cancellation, you can drive manually or press **Follow cube** again.
 
+### Drive through the U-shaped corridor
+
+The corridor extends the workshop northward. Leave through the west opening,
+turn right at the far end, then turn right again to return through the east
+opening. The inner wall can hide the cube from the robot's camera after a turn.
+
+```bash
+docker compose build dev
+docker compose run --rm dev bash /ws/docker/workshop.sh corridor:=true
+```
+
+With a built ROS workspace, pass `corridor:=true` to `follow.launch.xml`
+or `workshop.launch.xml`. For example:
+
+```bash
+ros2 launch robocell_sim follow.launch.xml corridor:=true slam:=true fake_target:=true
+```
+
 ### Follow a simulated cube
 
 ```sh

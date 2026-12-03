@@ -20,6 +20,7 @@
   <arg name="duration" default="0" description="Wall duration in seconds, zero runs until interrupted"/>
   <arg name="robot_yaw" default="1.5707963267948966" description="Initial robot heading in the world frame"/>
   <arg name="search_timeout" default="16.0" description="Maximum target search duration in simulation seconds"/>
+  <arg name="corridor" default="false" description="Extend the workshop with a U-shaped corridor"/>
   <arg name="corner" default="false" description="Add the fixed corridor corner fixture"/>
   <arg name="landmarks" default="false" description="Add visual and geometric localization landmarks"/>
   <arg name="marker_id" default="0" description="ArUco marker ID to follow from DICT_4X4_50"/>
@@ -48,6 +49,7 @@
     <arg name="duration" value="$(var duration)"/>
     <arg name="robot_yaw" value="$(var robot_yaw)"/>
     <arg name="corner" value="$(var corner)"/>
+    <arg name="corridor" value="$(var corridor)"/>
     <arg name="landmarks" value="$(var landmarks)"/>
     <arg name="rviz" value="$(var rviz)"/>
     <arg name="headless" value="$(var headless)"/>
