@@ -243,7 +243,7 @@ def gates(
                 failures.append("collision did not trigger recovery")
             elif metrics["trigger_delay_s"] < 0:
                 failures.append("recovery started before pallet contact")
-        if metrics.get("impact_error_m", 0.0) < 0.3:
+        if metrics.get("wheel_impact_error_m", metrics.get("impact_error_m", 0.0)) < 0.3:
             failures.append("collision did not produce at least 0.30 m of drift")
         if not metrics.get("recovered_error_m", math.inf) <= 0.25:
             failures.append("RTAB-Map did not recover the pose within 0.25 m")

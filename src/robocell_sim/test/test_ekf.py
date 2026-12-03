@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import yaml
+from defusedxml import ElementTree
 from hamcrest import assert_that, equal_to
 
 
@@ -80,4 +81,39 @@ def test_ekf_publishes_the_planar_footprint_transform() -> None:
             }
         ),
         "filter did not publish the planar footprint transform on simulated time",
+    )
+
+
+def test_visual_mode_fuses_only_forward_camera_velocity() -> None:
+    """Keep camera data out of pose, yaw and the wheel-only defaults."""
+    root = Path(__file__).parents[1]
+    launch = ElementTree.parse(root / "launch/workshop.launch.xml")
+    nodes = launch.findall("./node[@name='ekf_filter_node']")
+    visual = {
+        param.get("name"): param.get("value")
+        for param in nodes[1].findall("param")
+        if param.get("name") is not None
+    }
+    assert_that(
+        (
+            nodes[0].get("unless"),
+            nodes[1].get("if"),
+            visual["odom0"],
+            visual["odom1"],
+            [
+                index
+                for index, value in enumerate(yaml.safe_load(visual["odom1_config"]))
+                if value
+            ],
+        ),
+        equal_to(
+            (
+                "$(var visual_fusion)",
+                "$(var visual_fusion)",
+                "/fusion/wheel",
+                "/fusion/visual",
+                [6],
+            )
+        ),
+        "visual mode enabled pose or yaw measurements from the camera",
     )

@@ -58,6 +58,11 @@ def main() -> int:
         action="store_false",
         help="Validate continuous mapping without a recovery signal or mode switch",
     )
+    parser.add_argument(
+        "--visual-fusion",
+        action="store_true",
+        help="Fuse validated RGB-D forward velocity in depth SLAM scenarios",
+    )
     arguments = parser.parse_args()
     selected = [
         scenario
@@ -84,6 +89,7 @@ def main() -> int:
         "landmarks": arguments.landmarks,
         "recovery": arguments.recovery,
         "depth_cloud": arguments.depth_cloud,
+        "visual_fusion": arguments.visual_fusion,
         "database": (
             str(arguments.database) if arguments.database is not None else None
         ),
@@ -110,6 +116,7 @@ def main() -> int:
             recovery=arguments.recovery,
             database=arguments.database,
             depth_cloud=arguments.depth_cloud,
+            visual_fusion=arguments.visual_fusion,
             slam=arguments.slam
             or scenario.name
             in {expansion().name, home_return().name, collision_return().name},

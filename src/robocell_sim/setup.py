@@ -50,5 +50,6 @@ setup(
         "robocell_sim/lidar.py",
         "robocell_sim/odometry.py",
         "robocell_sim/recover.py",
+        "robocell_sim/visual_fusion.py",
     ],
 )
