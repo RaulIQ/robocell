@@ -34,7 +34,7 @@
     <arg name="visual_fusion" value="$(eval &quot;'$(var slam)' == 'true' and '$(var scan_source)' == 'depth' and '$(var visual_fusion)' == 'true'&quot;)"/>
     <arg name="fixed_odom" value="false"/>
     <arg name="interactive_rgbd" value="$(var interactive_rgbd)"/>
-    <arg name="rgb_decimation" value="2"/>
+    <arg name="rgb_decimation" value="$(eval &quot;1 if '$(var fake_target)' == 'true' else 2&quot;)"/>
     <arg name="target_topic" value="/target/ground_truth"/>
     <arg name="target_frame" value="odom"/>
     <arg name="scan_source" value="$(var scan_source)"/>
@@ -75,8 +75,6 @@
       <arg name="localize" value="$(var localize)"/>
       <arg name="rtabmap_database" value="$(var rtabmap_database)"/>
       <arg name="grid_range" value="$(var grid_range)"/>
-      <arg name="rgbd_decimation" value="$(eval &quot;1 if '$(var interactive_rgbd)' == 'true' else 2&quot;)"/>
-      <arg name="cloud_decimation" value="$(eval &quot;4 if '$(var interactive_rgbd)' == 'true' else 8&quot;)"/>
       <arg name="register_depth" value="$(eval &quot;'$(var fake_target)' != 'true'&quot;)"/>
       <arg name="scan_topic" value="/scan/navigation"/>
     </include>
@@ -89,22 +87,23 @@
     <param name="output_frame" value="camera_depth_frame"/>
     <param name="range_min" value="0.45"/>
     <param name="range_max" value="4.25"/>
-    <param name="scan_height" value="$(eval &quot;17 if '$(var interactive_rgbd)' == 'true' else 33&quot;)"/>
-    <param name="scan_time" value="$(eval &quot;0.068 if '$(var interactive_rgbd)' == 'true' else 0.034&quot;)"/>
+    <param name="scan_height" value="33"/>
+    <param name="scan_time" value="$(eval &quot;0.12 if '$(var interactive_rgbd)' == 'true' else 0.034&quot;)"/>
     <remap from="depth" to="/camera/depth/image_raw"/>
     <remap from="depth_camera_info" to="/camera/depth/camera_info"/>
     <remap from="scan" to="/scan/depth"/>
   </node>
   <node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="image_proc" exec="crop_decimate_node" name="depth_preview" output="screen">
     <param name="use_sim_time" value="true"/>
-    <param name="decimation_x" value="$(eval &quot;2 if '$(var interactive_rgbd)' == 'true' else 4&quot;)"/>
-    <param name="decimation_y" value="$(eval &quot;2 if '$(var interactive_rgbd)' == 'true' else 4&quot;)"/>
+    <param name="decimation_x" value="4"/>
+    <param name="decimation_y" value="4"/>
     <param name="queue_size" value="1"/>
     <remap from="in/image_raw" to="/camera/depth/image_raw"/>
     <remap from="out/image_raw" to="/camera/depth/preview/image_raw"/>
   </node>
   <node if="$(var fake_target)" pkg="depth_image_proc" exec="register_node" output="screen">
     <param name="use_sim_time" value="true"/>
+    <param name="fill_upsampling_holes" value="true"/>
     <remap from="depth/image_rect" to="/camera/depth/image_raw"/>
     <remap from="depth/camera_info" to="/camera/depth/camera_info"/>
     <remap from="rgb/camera_info" to="/camera/camera_info"/>

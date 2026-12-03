@@ -30,16 +30,23 @@ class Pacing:
             OdomInfo, "/odom_info", self.tracking, qos_profile_sensor_data
         )
         node.create_subscription(Clock, "/clock", self.clock, 1)
-        node.create_subscription(
-            CameraInfo, "/camera/camera_info",
-            lambda message: self.record("frame", message.header.stamp), 1,
-        )
+        self.color = (0, 0)
+        self.depth = (0, 0)
+        node.create_subscription(CameraInfo, "/camera/camera_info", self.frame, 1)
+        node.create_subscription(CameraInfo, "/camera/depth/camera_info", self.range, 1)
         node.create_subscription(
             GoalStatusArray, "/follow_path/_action/status", self.actions, 10
         )
 
     def record(self, name: str, stamp: Time) -> None:
         self.samples.append((name, stamp.sec + stamp.nanosec / 1e9, time.monotonic()))
+
+    def frame(self, message: CameraInfo) -> None:
+        self.color = (message.width, message.height)
+        self.record("frame", message.header.stamp)
+
+    def range(self, message: CameraInfo) -> None:
+        self.depth = (message.width, message.height)
 
     def clock(self, message: Clock) -> None:
         self.record("clock", message.clock)
@@ -70,7 +77,10 @@ class Pacing:
                 self.record("goal", status.goal_info.stamp)
 
     def report(self, output: Path, start: float) -> dict[str, float]:
-        metrics: dict[str, float] = {}
+        metrics: dict[str, float] = {
+            "rgb_width": self.color[0], "rgb_height": self.color[1],
+            "depth_width": self.depth[0], "depth_height": self.depth[1],
+        }
         with (output / "pacing.csv").open("w") as stream:
             writer = csv.writer(stream)
             writer.writerow(("event", "simulation_s", "monotonic_s"))

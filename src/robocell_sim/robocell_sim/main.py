@@ -188,9 +188,8 @@ sample = 0.0
 width, height = model.cam_resolution[model.camera("camera_rgb").id]
 columns, rows = model.cam_resolution[model.camera("camera_depth").id]
 interactive = options.interactive_rgbd == "true"
-divisor = 2 if interactive else 1
-depth = (int(columns) // divisor, int(rows) // divisor)
-color = depth if interactive else (
+depth = (int(columns), int(rows))
+color = (
     int(width) // options.rgb_decimation, int(height) // options.rgb_decimation
 )
 camera = (

@@ -405,24 +405,35 @@ this measurement. The report counts distinct Nav2 controller goal IDs.
 the whole run. CPU load is mean cores used by the container. GPU load is the
 sampled device-wide busy percentage when the kernel exports that counter.
 
-The regression allows p99 gaps up to 100 ms for the clock and 200 ms for the
+The regression verifies native RGB (1920 × 1080) and depth (1280 × 720)
+using both camera calibration messages. It allows p99 gaps up to 100 ms for the clock and 200 ms for the
 camera, and a maximum gap of 250 ms for either. It requires at least 90% of
 visual odometry reports to retain tracking, at most two goals during the
 six-second initial stand-off, and at least 0.5 m of travel after the cube moves.
 
 On a Ryzen 7 H 255 with Radeon 780M, the following wall-time gaps cover the
 entire 26-second scenario with seed 198. The original run used `c6bc813`.
+The 640 × 360 runs document the earlier reduced-resolution profile.
 
 | Build and view | Clock p99 / max, ms | Camera p99 / max, ms | Initial stand-off goals |
 | --- | ---: | ---: | ---: |
 | Original, with RViz | 95 / 290 | 373 / 431 | 241 |
-| Updated, with RViz | 15 / 46 | 73 / 75 | 0 |
+| 640 × 360, with RViz | 15 / 46 | 73 / 75 | 0 |
 | Original, without RViz | 133 / 212 | 345 / 383 | 264 |
-| Updated, without RViz | 15 / 43 | 73 / 77 | 0 |
+| 640 × 360, without RViz | 15 / 43 | 73 / 77 | 0 |
 
 With RViz, mean CPU load during the initial stand-off fell from 8.6 to 3.3
-cores and mean GPU load from 55% to 44%. The updated robot advanced 0.79 m,
+cores and mean GPU load from 55% to 44%. The robot advanced 0.79 m in the reduced-resolution run,
 with a median settled distance of 1.17 m from the cube.
+
+At native resolution with RViz, the 8.3 Hz profile measured 19 / 47 ms
+(p99 / maximum) for the clock and 126 / 135 ms for camera delivery. Nav2
+received zero goals during initial stand-off. Visual odometry retained
+tracking in 99.5% of reports and the robot moved 0.80 m after the cube moved.
+With only MuJoCo open, the clock measured 16 / 46 ms and camera delivery
+measured 125 / 136 ms.
+At 10 Hz with native resolution, camera delivery gaps reached 725 ms on the
+same machine.
 
 ## Reproduce
 

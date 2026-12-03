@@ -7,8 +7,6 @@
   <arg name="localize" default="false" description="Localize against an existing RTAB-Map database"/>
   <arg name="grid_range" default="3.0" description="Maximum occupancy-grid depth range in meters"/>
   <arg name="rtabmap_database" default="$(env HOME)/.ros/robocell-rtabmap.db" description="RTAB-Map session database"/>
-  <arg name="rgbd_decimation" default="2" description="Pixel stride for registered RGB-D frames"/>
-  <arg name="cloud_decimation" default="8" description="Pixel stride for the mapping depth cloud"/>
   <arg name="register_depth" default="true" description="Register depth when no camera pipeline already provides it"/>
   <arg name="scan_topic" default="/scan/slam" description="Time-aligned planar scan for registration"/>
   <include if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" file="$(find-pkg-share robocell_sim)/launch/rtabmap.launch.xml">
@@ -18,8 +16,6 @@
     <arg name="localize" value="$(var localize)"/>
     <arg name="rtabmap_database" value="$(var rtabmap_database)"/>
     <arg name="grid_range" value="$(var grid_range)"/>
-    <arg name="rgbd_decimation" value="$(var rgbd_decimation)"/>
-    <arg name="cloud_decimation" value="$(var cloud_decimation)"/>
     <arg name="register_depth" value="$(var register_depth)"/>
     <arg name="scan_topic" value="$(var scan_topic)"/>
   </include>
