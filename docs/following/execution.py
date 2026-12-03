@@ -41,7 +41,7 @@ from robocell_sim.ros.implementations.command.homed import (
     Homed,
 )
 from robocell_sim.ros.implementations.command.navigated import Navigated
-from robocell_sim.ros.implementations.command.requested import Requested
+from robocell_sim.ros.implementations.command.requested import Requested, session
 from robocell_sim.ros.messages import (
     Buffer,
     TransformException,
@@ -274,6 +274,10 @@ def collector(scenario: Scenario) -> Collector:
             "match": [],
             "frontier_goal": [],
             "direct_goal": [],
+            "search": [],
+            "observed_goal": [],
+            "expired": [],
+            "cancel": [],
         },
         [
             State(
@@ -309,6 +313,8 @@ def launch(
         "robocell_sim",
         "follow.launch.xml",
         "fake_target:=true",
+        *(["search_timeout:=2.0"] if scenario.name == "corner_timeout" else []),
+        *(["corner:=true"] if scenario.name in {"corner_reacquisition", "corner_timeout", "corner_cancel"} else []),
         f"fake_obstacle:={'true' if scenario.name in {'crossing_obstacle', 'loss_recovery'} else 'false'}",
         f"headless:={'false' if show else 'true'}",
         f"rviz:={'true' if show else 'false'}",
@@ -387,6 +393,7 @@ def execute(
     def goal(message: PoseStamped) -> None:
         for observation in reversed(observations):
             if observation.header.stamp == message.header.stamp:
+                evidence._events["observed_goal"].append(evidence.moment())
                 evidence.goal(message, observation)
                 break
 
@@ -400,6 +407,15 @@ def execute(
         ),
         node.create_subscription(PoseStamped, "/target/pose", detected, 1),
         node.create_subscription(PoseStamped, "/goal_update", goal, 1),
+        node.create_subscription(
+            String, "/follow/search_status",
+            lambda message: evidence._events["expired"].append(evidence.moment())
+            if message.data == "search expired" else None, 1,
+        ),
+        node.create_subscription(
+            PoseStamped, "/follow/search_goal",
+            lambda _: evidence._events["search"].append(evidence.moment()), 1,
+        ),
         node.create_subscription(Twist, "/cmd_vel", evidence.command, 10),
         node.create_subscription(String, "/contacts", evidence.contact, 10),
         node.create_subscription(
@@ -550,18 +566,20 @@ def execute(
         )
     )
     target: list[tuple[PoseStamped, float]] = []
-    goals: list[ClientGoalHandle] = []
+    goals: list[tuple[ClientGoalHandle, bool]] = []
     pursuit = [Pursuit(_intent="stop", _stage="idle", _visible=False)]
     actions: list[Navigated] = []
     requested = Requested(
         target,
         pursuit,
         View({}),
-        lambda: actions[0].transition() if actions else None,
+        session(node, pursuit, lambda: actions[0].transition() if actions else None),
     )
     subscriptions.extend(
         [
             node.create_subscription(PoseStamped, "/goal_update", requested.observe, 1),
+            node.create_subscription(PoseStamped, "/follow/search_goal", requested.search, 1),
+            node.create_subscription(String, "/follow/search_status", requested.status, 1),
             node.create_subscription(String, "/target/status", requested.status, 1),
             node.create_subscription(String, "/target/status", evidence.status, 1),
         ]
@@ -681,6 +699,13 @@ def execute(
                 ):
                     trigger.call_async(Empty.Request())
                     impact_sent = True
+                if (
+                    scenario.name == "corner_cancel" and evidence._events["search"]
+                    and not evidence._events["cancel"]
+                    and evidence.moment() >= evidence._events["search"][0] + 1.0
+                ):
+                    requested.stop()
+                    evidence._events["cancel"].append(evidence.moment())
                 if elapsed >= scenario.duration:
                     break
                 if (

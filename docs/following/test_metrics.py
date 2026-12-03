@@ -389,3 +389,19 @@ def test_home_permission_requires_accurate_localization_from_release() -> None:
         has_item("Home permission preceded stable localization"),
         "an inaccurate pose at release passed after a later correction",
     )
+
+
+def test_corner_follow_cannot_pass_without_a_search_and_fresh_detection() -> None:
+    assert_that(
+        gates(Scenario("corner_reacquisition", 42.0, (), (36.0, 41.0)), {"contacts": 0.0, "distance_m": 1.0}, LIMITS),
+        has_item("the robot did not reacquire the target from a new viewpoint"),
+        "an ordinary following distance concealed a missing search",
+    )
+
+
+def test_corner_cancellation_cannot_pass_without_a_stopped_robot() -> None:
+    assert_that(
+        gates(Scenario("corner_cancel", 24.0, (), None), {"contacts": 0.0}, LIMITS),
+        has_item("operator cancellation did not stop the search"),
+        "the validator ignored a missing stop after operator cancellation",
+    )

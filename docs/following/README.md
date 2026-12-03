@@ -56,6 +56,39 @@ See the [machine-readable summary](results/summary.json),
 CSV samples and event timestamps remain in `log/follow-174-ros` and are not
 versioned.
 
+## Reacquiring the cube around a corner
+
+With SLAM and Follow active, the robot keeps up to 1.5 seconds of target
+observations in the map frame. After losing the configured ArUco marker, it
+chooses a connected free viewpoint near the last track. It scores candidate
+positions by the visible portion of the projected corridor and estimated travel
+time. On an incomplete map it can use a reachable frontier. Nav2 drives to
+the viewpoint and turns the camera along the track. A fresh detection of the
+configured marker restores the ordinary stand-off goal.
+
+The `search_timeout` launch argument defaults to 16 simulated seconds from
+the last mapped observation. STOP and Cancel follow cancel the active Nav2 goal.
+When the deadline expires, the robot cancels navigation and stops.
+
+```bash
+python -m docs.following.validate --scenario corner_reacquisition --visual-fusion \
+  --seed 192 --output log/corner-192
+```
+
+In this fixture the cube drives behind a fixed cabinet. Ground truth verifies
+that the cabinet blocked the line of sight and that the robot changed position
+while the marker was hidden. The scenario requires a fresh observation, an
+ordinary follow goal after reacquisition, zero contacts and a median distance
+of 0.7–1.3 m during seconds 39–44.
+
+Seeds 192 and 193 reacquired ID 0 in 9.57 and 7.53 seconds, respectively.
+The robot moved 1.13 and 0.72 m from its position at loss and resumed following
+at median distances of 1.16 and 1.17 m. Neither run recorded contact.
+
+Use `--scenario corner_timeout` to exercise a two-second search deadline.
+Use `--scenario corner_cancel` to send STOP during the search. Both checks
+measure whether the robot stays at rest through the end of the run.
+
 ## Map expansion
 
 The `map_expansion` scenario runs for 40 seconds with depth-only sensing.

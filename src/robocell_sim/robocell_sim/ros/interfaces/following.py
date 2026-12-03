@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
+    from rclpy.action.client import ClientGoalHandle
     from rclpy.task import Future
 
 
@@ -19,14 +20,14 @@ class Following(Protocol):
         """Submit a fresh target goal when the server is ready."""
         ...
 
-    def accepted(self, future: Future) -> None:
+    def accepted(self, future: Future, search: bool = False) -> None:
         """Handle the goal acknowledgement."""
         ...
 
-    def cancelled(self, future: Future) -> None:
+    def cancelled(self, future: Future, goal: ClientGoalHandle, search: bool) -> None:
         """Handle the goal cancellation response."""
         ...
 
-    def finished(self, future: Future) -> None:
+    def finished(self, future: Future, search: bool = False) -> None:
         """Clear the completed goal and update follow state."""
         ...

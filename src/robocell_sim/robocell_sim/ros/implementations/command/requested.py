@@ -5,12 +5,34 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import final, override
 
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import Bool
+
 from robocell_sim.display.interfaces.follow_view import FollowView
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.ros.interfaces.follow_request import FollowRequest, String
 from robocell_sim.ros.messages import PoseStamped
 
 _TIMEOUT = 1.0
+
+
+def session(node: Node, pursuit: list[Pursuit], transition: Callable[[], None]) -> Callable[[], None]:
+    """Notify the viewpoint planner when the operator starts or ends a pursuit."""
+    topic = node.create_publisher(
+        Bool, "/follow/enabled", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    )
+    previous = False
+
+    def update() -> None:
+        nonlocal previous
+        requested = pursuit[0].requested()
+        if requested != previous:
+            previous = requested
+            topic.publish(Bool(data=requested))
+        transition()
+
+    return update
 
 
 @final
@@ -32,11 +54,27 @@ class Requested(FollowRequest):
         self._transition()
 
     @override
+    def search(self, message: PoseStamped) -> None:
+        pursuit = self._pursuit[0].seek()
+        if pursuit.searching():
+            self._pursuit[0] = pursuit
+            self._target[:] = [(message, time.monotonic())]
+            self._transition()
+            self._view.status("Searching for target")
+
+    @override
     def status(self, message: String) -> None:
         if message.data == "detected":
-            if not self._pursuit[0].requested():
+            if self._pursuit[0].searching():
+                self.lose("reacquired")
+            elif not self._pursuit[0].requested():
                 self._view.status("Target detected")
-        else:
+        elif message.data == "search expired":
+            if self._pursuit[0].searching() or not self._target:
+                self._target.clear()
+                self.stop()
+                self._view.status("Search expired")
+        elif not self._pursuit[0].searching():
             self.lose(message.data)
 
     @override

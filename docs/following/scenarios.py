@@ -84,6 +84,29 @@ def target_origin(scenario: Scenario) -> tuple[float, float, float]:
     return (1.5 if scenario.name == "map_expansion" else -1.1, -2.5, 0.0)
 
 
+def corner() -> Scenario:
+    """Drive the tagged cube around a stationary cabinet and hold it there."""
+    return Scenario(
+        "corner_reacquisition", 45.0,
+        (
+            Phase(0.0, 7.0, (0.22, 0.0), (0.0, 0.0)),
+            Phase(7.0, 8.0, (0.0, 1.57), (0.0, 0.0)),
+            Phase(8.0, 15.0, (0.19, 0.0), (0.0, 0.0)),
+        ),
+        (39.0, 44.0),
+    )
+
+
+def corner_timeout() -> Scenario:
+    """Leave the cube hidden beyond the short search deadline."""
+    return Scenario("corner_timeout", 24.0, corner().phases, None)
+
+
+def corner_cancel() -> Scenario:
+    """Cancel Follow while Nav2 is driving toward the viewpoint."""
+    return Scenario("corner_cancel", 24.0, corner().phases, None)
+
+
 def expansion() -> Scenario:
     """Move the target through space discovered during continued following."""
     return Scenario(

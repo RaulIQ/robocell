@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, final, override
 
+from ament_index_python.packages import get_package_share_directory
 from action_msgs.msg import GoalStatus  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from rclpy.action.client import ActionClient, ClientGoalHandle
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
     from robocell_sim.display.interfaces.follow_view import FollowView
 
 State = tuple[
-    list[tuple[PoseStamped, float]], list[ClientGoalHandle], list[Pursuit]
+    list[tuple[PoseStamped, float]], list[tuple[ClientGoalHandle, bool]], list[Pursuit]
 ]
 
 
@@ -37,7 +38,7 @@ def pending(
     """Release manual intent while the server accepts the goal."""
     stop()
     pursuit[0] = pursuit[0].goal("pending")
-    view.enabled(value=False)
+    view.enabled(value=True)
     view.status("Starting follow")
 
 
@@ -50,13 +51,13 @@ def watch(goal: ClientGoalHandle, callback: Callable[[Future], None]) -> None:
     complete(callback)
 
 
-def active(state: State, view: FollowView, goal: ClientGoalHandle) -> None:
+def active(state: State, view: FollowView, goal: ClientGoalHandle, search: bool) -> None:
     """Record the accepted action and update the panel."""
     _, goals, pursuit = state
-    goals.append(goal)
-    pursuit[0] = pursuit[0].goal("active")
+    goals.append((goal, search))
+    pursuit[0] = pursuit[0].goal("viewpoint" if search else "active")
     button(view, pursuit[0])
-    view.status("Following cube")
+    view.status("Searching for target" if search else "Following cube")
 
 
 @final
@@ -78,14 +79,15 @@ class Navigated(Following):
         _, goals, pursuit = self._state
         if pursuit[0].decision() == "cancel" and goals:
             pursuit[0] = pursuit[0].goal("pending")
-            self._view.enabled(value=False)
+            self._view.enabled(value=pursuit[0].requested())
             self._view.status(
                 "Target lost · waiting"
                 if pursuit[0].requested()
                 else "Canceling follow"
             )
-            goals[0].cancel_goal_async().add_done_callback(  # type: ignore[no-untyped-call]  # Jazzy action client lacks annotations
-                self._controls[2](self.cancelled)
+            goal, search = goals[0]
+            goal.cancel_goal_async().add_done_callback(  # type: ignore[no-untyped-call]  # Jazzy action client lacks annotations
+                self._controls[2](lambda future: self.cancelled(future, goal, search))
             )
         elif pursuit[0].decision() == "start":
             self.start()
@@ -100,40 +102,47 @@ class Navigated(Following):
         if time.monotonic() - arrival >= 1.0:
             self._controls[1]("stale")
             return
+        search = pursuit[0].searching()
         pending(pursuit, self._view, self._controls[0])
         self._navigation.send_goal_async(
-            NavigateToPose.Goal(pose=pose)
+            NavigateToPose.Goal(
+                pose=pose,
+                behavior_tree=(
+                    f"{get_package_share_directory('robocell_sim')}/config/search.xml"
+                    if search else ""
+                ),
+            )
         ).add_done_callback(  # type: ignore[no-untyped-call]  # Jazzy action client lacks annotations
-            self._controls[2](self.accepted)
+            self._controls[2](lambda future: self.accepted(future, search))
         )
 
     @override
-    def accepted(self, future: Future) -> None:
+    def accepted(self, future: Future, search: bool = False) -> None:
         pursuit = self._state[2]
         self._view.enabled(value=True)
         goal = future.result()  # type: ignore[no-untyped-call]  # Jazzy future lacks annotations
         if goal is None or not goal.accepted:
-            pursuit[0] = pursuit[0].goal("idle")
+            pursuit[0] = pursuit[0].goal("arrived" if search else "idle")
             self._view.status("Nav2 rejected the cube goal")
             return
-        active(self._state, self._view, goal)
-        watch(goal, self._controls[2](self.finished))
+        active(self._state, self._view, goal, search)
+        watch(goal, self._controls[2](lambda future: self.finished(future, search)))
         self.transition()
 
     @override
-    def cancelled(self, future: Future) -> None:
+    def cancelled(self, future: Future, goal: ClientGoalHandle, search: bool) -> None:
         _, goals, pursuit = self._state
         response = future.result()  # type: ignore[no-untyped-call]  # Jazzy future lacks annotations
-        if goals and (response is None or not response.goals_canceling):
-            pursuit[0] = pursuit[0].goal("active")
+        if goals and goals[0][0] is goal and (response is None or not response.goals_canceling):
+            pursuit[0] = pursuit[0].goal("viewpoint" if search else "active")
             self._view.enabled(value=True)
             self._view.status("Nav2 did not cancel the goal")
 
     @override
-    def finished(self, future: Future) -> None:
+    def finished(self, future: Future, search: bool = False) -> None:
         _, goals, pursuit = self._state
         goals.clear()
-        pursuit[0] = pursuit[0].goal("idle")
+        pursuit[0] = pursuit[0].goal("arrived" if search else "idle")
         self._view.enabled(value=True)
         button(self._view, pursuit[0])
         response = future.result()  # type: ignore[no-untyped-call]  # Jazzy future lacks annotations

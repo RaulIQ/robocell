@@ -13,6 +13,9 @@ from docs.following.report import write
 from docs.following.scenarios import (
     LIMITS,
     collision_return,
+    corner,
+    corner_timeout,
+    corner_cancel,
     expansion,
     home_return,
     scenarios,
@@ -22,14 +25,15 @@ from docs.following.scenarios import (
 
 def main() -> int:
     """Run selected scenarios, print their verdicts and save one report."""
+    mapped = (expansion(), home_return(), collision_return(), corner(), corner_timeout(), corner_cancel())
+    available = scenarios() + mapped
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=174)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--domain", type=int, default=74)
     parser.add_argument(
         "--scenario",
-        choices=[scenario.name for scenario in scenarios()]
-        + [expansion().name, home_return().name, collision_return().name],
+        choices=[scenario.name for scenario in available],
     )
     parser.add_argument("--show", action="store_true")
     parser.add_argument(
@@ -66,12 +70,13 @@ def main() -> int:
     arguments = parser.parse_args()
     selected = [
         scenario
-        for scenario in scenarios() + (expansion(), home_return(), collision_return())
+        for scenario in available
         if arguments.scenario == scenario.name
-        or (arguments.scenario is None and scenario.name != expansion().name)
+        or (arguments.scenario is None and scenario not in (expansion(), corner(), corner_timeout(), corner_cancel()))
     ]
     if not 0 <= arguments.domain <= 101 - len(selected):
         parser.error("The base ROS domain must leave room for every scenario")
+    slam = arguments.slam or arguments.scenario in {scenario.name for scenario in mapped}
     arguments.output.mkdir(parents=True, exist_ok=False)
     changes = subprocess.check_output(["git", "diff", "HEAD"])
     (arguments.output / "source.diff").write_bytes(changes)
@@ -93,9 +98,7 @@ def main() -> int:
         "database": (
             str(arguments.database) if arguments.database is not None else None
         ),
-        "slam": arguments.slam
-        or arguments.scenario
-        in {expansion().name, home_return().name, collision_return().name},
+        "slam": slam,
     }
     (arguments.output / "scenarios.json").write_text(
         json.dumps([asdict(scenario) for scenario in selected], indent=2) + "\n"
@@ -117,9 +120,7 @@ def main() -> int:
             database=arguments.database,
             depth_cloud=arguments.depth_cloud,
             visual_fusion=arguments.visual_fusion,
-            slam=arguments.slam
-            or scenario.name
-            in {expansion().name, home_return().name, collision_return().name},
+            slam=arguments.slam or scenario in mapped,
         )
         records.append(record)
         failures = record.outcome["failures"]

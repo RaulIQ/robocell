@@ -42,3 +42,31 @@ def test_pursuit_doesnt_start_duplicates_while_nav2_accepts_a_goal() -> None:
         equal_to("wait"),
         "following did not wait for Nav2 to accept the pending goal",
     )
+
+
+def test_cancelled_search_cannot_restart_without_a_new_sighting() -> None:
+    pursuit = Pursuit(_intent="follow", _stage="active", _visible=True)
+    assert_that(
+        pursuit.sight(visible=True).seek().toggle().toggle().seek().goal("idle").decision(),
+        equal_to("wait"),
+        "an old search resumed after cancellation",
+    )
+
+
+def test_reacquisition_replaces_an_active_search_with_a_follow_goal() -> None:
+    pursuit = Pursuit(_intent="follow", _stage="idle", _visible=False)
+    found = pursuit.sight(visible=True).seek().goal("viewpoint").sight(visible=True)
+    assert_that(
+        (found.decision(), found.goal("arrived").decision()),
+        equal_to(("cancel", "start")),
+        "reacquisition left the viewpoint active or failed to start following",
+    )
+
+
+def test_reaching_the_viewpoint_cannot_start_the_same_search_again() -> None:
+    pursuit = Pursuit(_intent="follow", _stage="idle", _visible=False)
+    assert_that(
+        pursuit.sight(visible=True).seek().goal("arrived").seek().decision(),
+        equal_to("wait"),
+        "reaching the viewpoint relaunched the completed action",
+    )

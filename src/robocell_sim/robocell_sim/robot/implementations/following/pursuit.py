@@ -14,14 +14,30 @@ class Pursuit(Pursuing):
     _intent: Literal["follow", "stop"]
     _stage: Stage
     _visible: bool
+    _search: Literal["off", "ready", "active"] = "off"
 
     @override
     def toggle(self) -> "Pursuit":
-        return replace(self, _intent="stop" if self.requested() else "follow")
+        visible = self._visible and not self.searching()
+        return replace(
+            self, _intent="stop" if self.requested() else "follow", _visible=visible,
+            _search="ready" if visible and not self.requested() else "off",
+        )
 
     @override
     def sight(self, *, visible: bool) -> "Pursuit":
-        return replace(self, _visible=visible)
+        search = "ready" if self.requested() and (visible or self.searching()) else self._search
+        return replace(self, _visible=visible, _search=search)
+
+    @override
+    def seek(self) -> "Pursuit":
+        if self.requested() and self._search in {"ready", "active"}:
+            return replace(self, _visible=True, _search="active")
+        return self
+
+    @override
+    def searching(self) -> bool:
+        return self._search == "active"
 
     @override
     def goal(self, stage: Stage) -> "Pursuit":
@@ -33,7 +49,11 @@ class Pursuit(Pursuing):
         result: Decision = "wait"
         if self._stage == "idle" and wanted:
             result = "start"
-        elif self._stage == "active" and not wanted:
+        elif self._stage == "arrived" and wanted and not self.searching():
+            result = "start"
+        elif self._stage in {"active", "viewpoint"} and (
+            not wanted or (self._stage == "viewpoint") != self.searching()
+        ):
             result = "cancel"
         return result
 
