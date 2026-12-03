@@ -143,6 +143,7 @@ def test_mapping_launch_starts_slam_toolbox_only_for_lidar() -> None:
 def test_mapping_launch_registers_and_synchronizes_rgbd_frames() -> None:
     """Depth is reprojected into the RGB camera before exact synchronization."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
+    defaults = {f"$(var {arg.attrib['name']})": arg.get("default") for arg in launch.iter("arg")}
     output = next(arg.get("default") for arg in launch.iter("arg") if arg.get("name") == "rgbd_output")
     nodes = [
         node
@@ -154,7 +155,7 @@ def test_mapping_launch_registers_and_synchronizes_rgbd_frames() -> None:
             (
                 node.get("exec"),
                 {
-                    parameter.get("name"): parameter.get("value")
+                    parameter.get("name"): defaults.get(parameter.attrib["value"], parameter.attrib["value"])
                     for parameter in node.iter("param")
                     if parameter.get("name") in {"approx_sync", "decimation"}
                 },

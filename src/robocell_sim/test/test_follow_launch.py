@@ -5,6 +5,9 @@ from pathlib import Path
 import yaml
 from defusedxml import ElementTree
 from hamcrest import assert_that, equal_to
+from launch import LaunchContext
+from launch.frontend.parse_substitution import parse_substitution
+from launch.utilities import perform_substitutions
 
 
 def test_follow_sends_both_command_sources_through_the_mux() -> None:
@@ -323,20 +326,17 @@ def test_follow_installs_depth_preview_dependencies() -> None:
 def test_follow_decimates_only_the_display_cloud() -> None:
     """The cloud uses a smaller image while navigation keeps raw depth."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
+    preview = launch.findall("./node[@exec='crop_decimate_node']")[0]
+    strides = []
+    context = LaunchContext()
+    for mode in ("true", "false"):
+        context.launch_configurations["interactive_rgbd"] = mode
+        for axis in ("x", "y"):
+            value = preview.findall(f"param[@name='decimation_{axis}']")[0].attrib["value"]
+            strides.append(perform_substitutions(context, parse_substitution(value)))
     assert_that(
         (
-            [
-                param.get("value")
-                for param in launch.findall(
-                    "./node[@exec='crop_decimate_node']/param[@name='decimation_x']"
-                )
-            ],
-            [
-                param.get("value")
-                for param in launch.findall(
-                    "./node[@exec='crop_decimate_node']/param[@name='decimation_y']"
-                )
-            ],
+            strides,
             launch.findall(
                 "./node[@exec='point_cloud_xyz_node']/remap[@from='image_rect']"
             )[0].get("to"),
@@ -344,14 +344,7 @@ def test_follow_decimates_only_the_display_cloud() -> None:
                 "./node[@exec='depthimage_to_laserscan_node']/remap[@from='depth']"
             )[0].get("to"),
         ),
-        equal_to(
-            (
-                ["4"],
-                ["4"],
-                "/camera/depth/preview/image_raw",
-                "/camera/depth/image_raw",
-            )
-        ),
+        equal_to((["2", "2", "4", "4"], "/camera/depth/preview/image_raw", "/camera/depth/image_raw")),
         "the cloud did not reduce display traffic independently of navigation",
     )
 

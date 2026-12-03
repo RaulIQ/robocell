@@ -43,6 +43,11 @@ class Streamed(Report):
     _topic: Topic
     _sensor: Topic
     _calibration: tuple[tuple[Intrinsics, Topic, str], ...] = ()
+    _interactive: bool = False
+
+    def period(self) -> float:
+        """Return the requested interval between simulated RGB-D captures."""
+        return 0.068 if self._interactive else 1 / 30
 
     @override
     def publish(self) -> None:
@@ -58,7 +63,7 @@ class Streamed(Report):
         )
 
     @contextmanager
-    def streaming(self) -> Generator[Report]:
+    def streaming(self) -> Generator["Streamed"]:
         """Run the renderer until the simulation releases this resource."""
         worker = threading.Thread(target=self.show, daemon=True)
         worker.start()
@@ -83,6 +88,10 @@ class Streamed(Report):
                 )
             ) as sensor,
         ):
+            if self._interactive:
+                for context in (renderer, sensor):
+                    context.scene.flags[mujoco.mjtRndFlag.mjRND_SHADOW] = False
+                    context.scene.flags[mujoco.mjtRndFlag.mjRND_REFLECTION] = False
             images = Filmed(
                 data,
                 Paired(Rendered(renderer, data, "camera_rgb"), sensor, data),
@@ -113,7 +122,7 @@ class Streamed(Report):
                         round(
                             (stamp - previous)
                             / (
-                                round((1 / 30) / data.model.opt.timestep)
+                                round(self.period() / data.model.opt.timestep)
                                 * data.model.opt.timestep
                             )
                         )
