@@ -1,0 +1,10 @@
+<mujoco model="workshop with U-shaped corridor">
+  <include file="workshop_interior.xml"/>
+  <statistic center="0 1.7 0.5" extent="9.5"/>
+  <worldbody>
+    <geom class="wall" name="corridor_inner" size="1.85 1.075 0.25" pos="0 4.025 0.25"/>
+    <geom class="wall" name="corridor_west" size="0.05 1.725 0.25" pos="-3 4.725 0.25"/>
+    <geom class="wall" name="corridor_east" size="0.05 1.725 0.25" pos="3 4.725 0.25"/>
+    <geom class="wall" name="corridor_north" size="3.05 0.05 0.25" pos="0 6.4 0.25"/>
+  </worldbody>
+</mujoco>
