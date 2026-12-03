@@ -318,7 +318,7 @@ def launch(
         "recover:=" + str(scenario.name == "collision_home" and recovery).lower(),
         *([f"rtabmap_database:={database}"] if database is not None else []),
         *(["depth_cloud:=true"] if depth_cloud else []),
-        *(["visual_fusion:=true"] if visual_fusion else []),
+        f"visual_fusion:={str(visual_fusion).lower()}",
         *(["detect_slip:=false"] if scenario.name == "collision_home" else []),
         "scan_source:=depth",
         *(["grid_range:=2.0"] if scenario.name == "map_expansion" else []),

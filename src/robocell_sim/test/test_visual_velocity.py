@@ -55,3 +55,15 @@ def test_turning_cannot_activate_straight_line_slip_weighting() -> None:
         equal_to(8e-6),
         "a turn reduced wheel trust",
     )
+
+
+def test_slow_visual_frames_after_reacquisition_cannot_mimic_a_stop() -> None:
+    """Preserve wheel trust for the recorded straight-drive measurement pair."""
+    assert_that(
+        wheel_variance(
+            Velocity(4.30, 0.129, 0.0, 7.1e-6),
+            [Velocity(4.092, 0.025, 0.012, 9e-6), Velocity(4.194, 0.053, -0.019, 2e-5)],
+        ),
+        equal_to(7.1e-6),
+        "slow visual frames after reacquisition reduced wheel trust",
+    )

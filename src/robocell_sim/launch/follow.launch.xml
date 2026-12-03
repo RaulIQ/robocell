@@ -1,5 +1,5 @@
 <launch>
-  <arg name="visual_fusion" default="false" description="Fuse validated RGB-D forward velocity in the EKF"/>
+  <arg name="visual_fusion" default="true" description="Fuse validated RGB-D forward velocity in the EKF"/>
   <arg name="following_distance" default="1.0" description="Distance in meters between the approach point and target"/>
   <arg name="recover" default="false" description="Enable experimental recovery while mapping with depth"/>
   <arg name="depth_cloud" default="false" description="Register 3D depth clouds with the map"/>

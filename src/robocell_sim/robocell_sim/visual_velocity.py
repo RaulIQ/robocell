@@ -34,7 +34,7 @@ def stopped(wheel: Velocity, visual: Velocity) -> bool:
     return (
         wheel.forward >= 0.1
         and abs(wheel.yaw) < 0.2
-        and abs(visual.forward) < 0.06
+        and abs(visual.forward) < 0.04
         and abs(visual.yaw) < 0.2
     )
 

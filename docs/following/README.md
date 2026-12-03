@@ -94,9 +94,10 @@ surrounding space before planning. See the [summary](results/home-return-summary
 
 ## Visual velocity in the EKF
 
-Depth SLAM launches can enable `visual_fusion:=true` in `follow.launch.xml`
-or `mapping.launch.xml`. A successful RGB-D registration supplies only
-forward velocity. The EKF still takes yaw rate from the wheels and IMU.
+Depth SLAM launches enable visual fusion by default in `follow.launch.xml`
+or `mapping.launch.xml`. Set `visual_fusion:=false` for a wheel-only comparison.
+A successful RGB-D registration supplies forward velocity. The EKF takes yaw
+rate from the wheels and IMU.
 During straight forward slip, two recent camera frames that show little
 motion reduce the trust in wheel forward velocity. While that evidence stays
 current, the relay uses the last near-zero visual speed as an estimate for the
@@ -116,6 +117,41 @@ Compare `wheel_impact_error_m` for encoder drift, `impact_error_m` for
 EKF position drift during the impact,
 `recovered_error_m` for map pose error at Home dispatch and
 `home_error_m` for physical distance from the start.
+
+On revision `7c25700`, both profiles passed the matched runs on fresh maps
+with seeds 175 and 176.
+
+- Seed 175 impact drift fell from 97.9 to 11.1 cm (89%). Map error at Home
+  dispatch was 1.5 cm in both runs. Final Home distance went from 6.8 to 7.8 cm.
+- Seed 176 impact drift fell from 99.1 to 17.3 cm (83%). Map error at Home
+  dispatch fell from 1.5 to 1.4 cm. Final Home distance fell from 21.2 to 9.5 cm.
+
+Raw wheel drift was 97.7–98.7 cm across the four runs. Map error stayed below
+2 cm in the last five seconds before Home. The earlier seed 174 pair had a
+17% reduction in impact drift.
+
+Two seed 175 drives interrupted synchronized RGB-D frames for 1.5 seconds
+at a time. Valid visual velocity returned within 0.19 s on the straight and
+0.13 s during an in-place turn, with at most 30 ms between EKF updates during
+each interruption. During pallet slip, the relay restored nominal wheel
+covariance after 0.52–0.55 s and downweighted the wheels again when visual
+evidence returned. In one drive after straight-line reacquisition, the relay
+mistook free travel for slip for 80 ms. The EKF estimate dipped to 0.072 m/s
+at a physical speed of 0.129 m/s.
+
+The original runs used 0.06 m/s as the visual speed threshold for detecting a
+stop. At the tuned threshold of 0.04 m/s, a regression test preserves wheel
+weight for the recorded false detection. In a repeat outage drive, visual
+velocity returned after 0.21 s on the straight and 0.11 s in the turn. Wheel
+weight stayed nominal on the straight and fell again after camera evidence of
+pallet slip returned.
+
+The tuned fusion passed both collision runs. Against the recorded wheel-only
+controls, impact drift fell from 97.9 to 38.7 cm on seed 175 and from 99.1 to
+17.2 cm on seed 176. Map error at Home dispatch was under 1 cm in both runs.
+Final Home distances were 9.2 and 9.6 cm.
+
+All 565 tests passed in ROS Jazzy. Run evidence is in `log/187-validation`.
 
 ## Collision recovery and Home
 
