@@ -97,6 +97,16 @@ def corner() -> Scenario:
     )
 
 
+def corner_timeout() -> Scenario:
+    """Leave the cube hidden beyond the short search deadline."""
+    return Scenario("corner_timeout", 24.0, corner().phases, None)
+
+
+def corner_cancel() -> Scenario:
+    """Cancel Follow while Nav2 is driving toward the viewpoint."""
+    return Scenario("corner_cancel", 24.0, corner().phases, None)
+
+
 def expansion() -> Scenario:
     """Move the target through space discovered during continued following."""
     return Scenario(

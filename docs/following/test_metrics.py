@@ -397,3 +397,11 @@ def test_corner_follow_cannot_pass_without_a_search_and_fresh_detection() -> Non
         has_item("the robot did not reacquire the target from a new viewpoint"),
         "an ordinary following distance concealed a missing search",
     )
+
+
+def test_corner_cancellation_cannot_pass_without_a_stopped_robot() -> None:
+    assert_that(
+        gates(Scenario("corner_cancel", 24.0, (), None), {"contacts": 0.0}, LIMITS),
+        has_item("operator cancellation did not stop the search"),
+        "the validator ignored a missing stop after operator cancellation",
+    )

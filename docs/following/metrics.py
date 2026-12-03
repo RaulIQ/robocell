@@ -41,6 +41,25 @@ class Sample:
     odom_error: float = math.nan
 
 
+def occluded(state: State) -> bool:
+    """Check whether the robot-to-cube ray crosses the cabinet's south face."""
+    robot, target = state.robot, state.target
+    if robot.y < -2.15 < target.y:
+        fraction = (-2.15 - robot.y) / (target.y - robot.y)
+        return -0.9 <= robot.x + fraction * (target.x - robot.x) <= 0.4
+    return False
+
+
+def stationary(samples: list[Sample], deadline: float) -> bool:
+    """Require the robot to remain at rest after the stop allowance."""
+    remaining = [sample for sample in samples if sample.moment >= deadline]
+    return bool(remaining) and all(
+        sample.speed <= 0.02 and abs(sample.command[1]) <= 0.02
+        and abs(math.remainder(sample.state.robot.yaw - remaining[0].state.robot.yaw, math.tau)) <= 0.04
+        for sample in remaining
+    )
+
+
 def stopping(
     samples: list[Sample], detections: list[float], losses: list[float]
 ) -> float:
@@ -83,6 +102,25 @@ def measure(
         result["stopped"] = float(bool(samples) and samples[-1].speed <= 0.02)
     if scenario.name == "loss_recovery":
         result["recovery_s"] = recovery(samples, detections, losses)
+    if scenario.name == "corner_cancel":
+        cancellations = events.get("cancel", [])
+        if cancellations:
+            deadline = cancellations[0] + 1.0
+            result["stopped_after_cancel"] = float(
+                stationary(samples, deadline)
+                and not any(stamp >= deadline for stamp in events.get("search", []))
+            )
+    if scenario.name == "corner_timeout":
+        for loss in losses:
+            if loss >= 8.0 and any(sample.moment >= loss and occluded(sample.state) for sample in samples):
+                deadline = loss + 2.0
+                result["search_updates"] = float(len(events.get("search", [])))
+                result["stopped_by_deadline"] = float(
+                    stationary(samples, deadline)
+                    and any(loss < stamp <= deadline for stamp in events.get("expired", []))
+                    and not any(stamp > deadline for stamp in events.get("search", []))
+                )
+                break
     if scenario.name == "corner_reacquisition":
         for loss in losses:
             if loss < 8.0:
@@ -91,6 +129,8 @@ def measure(
             path = [sample.state.robot for sample in samples if loss <= sample.moment <= fresh]
             if (
                 math.isfinite(fresh) and path
+                and any(loss <= sample.moment <= fresh and occluded(sample.state) for sample in samples)
+                and any(stamp >= scenario.duration - 1.0 for stamp in detections)
                 and any(loss <= stamp <= fresh for stamp in events.get("search", []))
                 and any(stamp >= fresh for stamp in events.get("observed_goal", []))
             ):
@@ -213,6 +253,10 @@ def gates(
         failures.append(f"robot contacts: {int(metrics['contacts'])}, expected 0")
     if scenario.name == "collision_home" and not metrics.get("pallet_contacts"):
         failures.append("collision scenario did not hit the pallet")
+    if scenario.name == "corner_cancel" and not metrics.get("stopped_after_cancel"):
+        failures.append("operator cancellation did not stop the search")
+    if scenario.name == "corner_timeout" and not metrics.get("stopped_by_deadline"):
+        failures.append("search did not stop by the deadline")
     if scenario.name == "corner_reacquisition" and metrics.get("viewpoint_travel_m", 0.0) < 0.12:
         failures.append("the robot did not reacquire the target from a new viewpoint")
     if scenario.name in {"moving_stop", "map_expansion", "corner_reacquisition"}:
