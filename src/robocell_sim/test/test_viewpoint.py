@@ -1,0 +1,34 @@
+"""Tests for choosing a reachable camera viewpoint along the lost target's track."""
+
+from hamcrest import assert_that, equal_to
+from robocell_sim.robot.implementations.following.viewpoint import viewpoint
+
+
+def test_a_wall_cannot_be_chosen_as_a_camera_viewpoint() -> None:
+    cells = [0] * 289
+    for row in range(17):
+        cells[row * 17 + 7] = 100
+    assert_that(
+        viewpoint(cells, 17, 0.1, (2, 8), (12, 8), (13, 8)),
+        equal_to(()),
+        "the search selected a viewpoint through an impassable wall",
+    )
+
+
+def test_an_open_corridor_offers_a_viewpoint_behind_the_last_sighting() -> None:
+    assert_that(
+        viewpoint([0] * 961, 31, 0.1, (4, 12), (13, 14), (19, 14)),
+        equal_to(((12, 14),)),
+        "the chosen viewpoint did not overlook the observed corridor",
+    )
+
+
+def test_an_unmapped_corridor_offers_a_connected_frontier() -> None:
+    cells = [-1] * 961
+    for row in range(10, 15):
+        cells[row * 31 + 1:row * 31 + 8] = [0] * 7
+    assert_that(
+        viewpoint(cells, 31, 0.1, (2, 12), (23, 12), (26, 12)),
+        equal_to(((7, 12),)),
+        "the incomplete map did not supply a reachable frontier",
+    )

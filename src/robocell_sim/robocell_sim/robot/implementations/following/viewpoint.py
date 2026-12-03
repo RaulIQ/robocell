@@ -1,0 +1,79 @@
+"""Choose a free viewpoint facing the corridor where the target disappeared."""
+
+from collections import deque
+from collections.abc import Sequence
+from math import ceil, dist, hypot
+
+from robocell_sim.robot.implementations.following.boundary import (
+    Boundary, Cell, adjacent, coordinate, inside, walkable,
+)
+
+
+def clear(cells: Sequence[int], width: int, start: Cell, end: Cell) -> bool:
+    """Check that the map contains no known obstruction along a camera ray."""
+    steps = max(abs(end[0] - start[0]), abs(end[1] - start[1]), 1)
+    for step in range(steps + 1):
+        x = round(start[0] + (end[0] - start[0]) * step / steps)
+        y = round(start[1] + (end[1] - start[1]) * step / steps)
+        if 0 <= x < width and 0 <= y < len(cells) // width and cells[y * width + x] >= 65:
+            return False
+    return True
+
+
+def viewpoint(
+    cells: Sequence[int], width: int, spacing: float, robot: Cell, previous: Cell, last: Cell
+) -> tuple[Cell, ...]:
+    """Rank connected viewpoints by corridor visibility and walking distance."""
+    if width <= 0 or spacing <= 0 or not inside(cells, width, robot):
+        return ()
+    dx, dy = last[0] - previous[0], last[1] - previous[1]
+    if hypot(dx, dy) * spacing < 0.1:
+        dx, dy = last[0] - robot[0], last[1] - robot[1]
+    length = hypot(dx, dy) * spacing
+    if length == 0:
+        return ()
+
+    def project(meters: float, lateral: float = 0.0) -> Cell:
+        return (
+            round(last[0] + (meters * dx - lateral * dy) / length),
+            round(last[1] + (meters * dy + lateral * dx) / length),
+        )
+
+    preferred = project(-0.65)
+    corridor = [
+        project(meters, lateral)
+        for meters in (0.0, 0.35, 0.7, 1.05)
+        for lateral in (-0.25, 0.0, 0.25)
+    ]
+    clearance = ceil(0.19 / spacing)
+    first = robot[1] * width + robot[0]
+    queue = deque([(first, 0)])
+    seen = {first}
+    options: list[tuple[float, Cell]] = []
+    stride = max(1, round(0.12 / spacing))
+    while queue:
+        index, steps = queue.popleft()
+        x, y = point = coordinate(index, width)
+        if (
+            x % stride == 0 and y % stride == 0
+            and dist(point, preferred) * spacing < 0.9
+            and dist(point, robot) * spacing > 0.18
+            and walkable(cells, index)
+            and all(clear(cells, width, point, (x + ox, y + oy))
+                    for ox in (-clearance, 0, clearance) for oy in (-clearance, 0, clearance))
+            and clear(cells, width, point, last)
+        ):
+            visible = sum(clear(cells, width, point, target) for target in corridor)
+            travel = steps * spacing / 0.22
+            score = dist(point, preferred) * spacing + 0.04 * travel - 1.6 * visible / len(corridor)
+            options.append((score, point))
+        if steps * spacing < 3.0:
+            for neighbor in adjacent(index, width, len(cells)):
+                if neighbor not in seen and walkable(cells, neighbor):
+                    seen.add(neighbor)
+                    queue.append((neighbor, steps + 1))
+    if options:
+        return (min(options)[1],)
+    if not inside(cells, width, preferred) or cells[preferred[1] * width + preferred[0]] < 0:
+        return Boundary(cells, width).choose(robot, preferred)
+    return ()
