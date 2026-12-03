@@ -10,7 +10,10 @@
           </Sequence>
         </RateController>
         <KeepRunningUntilFailure>
-          <FollowPath path="{path}" controller_id="FollowPath" error_code_id="{follow_path_error_code}"/>
+          <Fallback>
+            <AtFollowPose path="{path}" distance="0.12" angle="0.25"/>
+            <FollowPath path="{path}" controller_id="FollowPath" error_code_id="{follow_path_error_code}"/>
+          </Fallback>
         </KeepRunningUntilFailure>
       </PipelineSequence>
       <Wait wait_duration="1.0"/>

@@ -102,6 +102,7 @@ def spawn(
 
 arguments = ArgumentParser(description="Run the workshop simulator")
 for name, description in (
+    ("interactive-rgbd", "Pace RGB-D rendering for interactive cube SLAM"),
     ("headless", "Run without a MuJoCo viewer"),
     ("route", "Show the robot route"),
     ("camera", "Show the robot camera in a separate window"),
@@ -186,10 +187,11 @@ if route is not None:
 sample = 0.0
 width, height = model.cam_resolution[model.camera("camera_rgb").id]
 columns, rows = model.cam_resolution[model.camera("camera_depth").id]
+interactive = options.interactive_rgbd == "true"
+depth = (int(columns), int(rows))
 color = (
     int(width) // options.rgb_decimation, int(height) // options.rgb_decimation
 )
-depth = (int(columns), int(rows))
 camera = (
     Screen(
         multiprocessing.get_context("fork").Queue(maxsize=2),
@@ -379,6 +381,10 @@ with (
         if options.headless == "false"
         else None
     )
+    if interactive and viewer is not None:
+        viewer.user_scn.flags[mujoco.mjtRndFlag.mjRND_SHADOW] = False
+        viewer.user_scn.flags[mujoco.mjtRndFlag.mjRND_REFLECTION] = False
+        viewer.sync()
     if viewer is not None and options.scan_source == "lidar":
         viewer.set_texts(
             (
@@ -426,6 +432,7 @@ with (
                     "camera_depth_optical_frame",
                 ),
             ),
+            interactive,
         ).streaming()
     )
     step = Serviced(
@@ -456,7 +463,7 @@ with (
                             set(),
                         ),
                     ),
-                    Periodic(data, 1 / 30, images),
+                    Periodic(data, images.period(), images),
                 )
             ),
         ),
@@ -471,6 +478,7 @@ with (
     )
 
     frame = time.monotonic()
+    refresh = frame
     beginning = frame
     while (
         node.context.ok()
@@ -574,8 +582,9 @@ with (
                 )
                 moment += 0.5
         frame = now
-        if viewer is not None:
-            viewer.sync()
+        if viewer is not None and (not interactive or now >= refresh):
+            viewer.sync(state_only=interactive)
+            refresh = now + 1 / 30
         time.sleep(max(0.0, model.opt.timestep - (time.monotonic() - now)))
 
 try_shutdown()

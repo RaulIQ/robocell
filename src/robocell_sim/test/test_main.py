@@ -12,6 +12,7 @@ from test.booted import Booted
     ("flags", "count"),
     [
         ((), 0),
+        (("--interactive-rgbd", "--scan-source=depth"), 0),
         (("--route",), 1),
         (("--camera",), 1),
         (("--radar",), 1),

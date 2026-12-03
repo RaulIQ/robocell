@@ -53,6 +53,7 @@ from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates
 from std_srvs.srv import Empty
 
 from docs.following.metrics import Pose, Sample, State, gates, measure
+from docs.following.pacing import Pacing
 from docs.following.report import Record
 from docs.following.scenarios import (
     LIMITS,
@@ -295,6 +296,7 @@ def launch(
     seed: int,
     show: bool,
     *,
+    rviz: bool = True,
     slam: bool = False,
     landmarks: bool = False,
     recovery: bool = True,
@@ -317,7 +319,7 @@ def launch(
         *(["corner:=true"] if scenario.name in {"corner_reacquisition", "corner_timeout", "corner_cancel", "blocked_search"} else []),
         f"fake_obstacle:={'true' if scenario.name in {'crossing_obstacle', 'loss_recovery'} else 'false'}",
         f"headless:={'false' if show else 'true'}",
-        f"rviz:={'true' if show else 'false'}",
+        f"rviz:={'true' if show and rviz else 'false'}",
         "teleop:=false",
         f"slam:={str(slam).lower()}",
         f"landmarks:={str(landmarks).lower()}",
@@ -344,6 +346,7 @@ def execute(
     domain: int,
     show: bool,
     *,
+    rviz: bool = True,
     slam: bool = False,
     landmarks: bool = False,
     recovery: bool = True,
@@ -358,6 +361,7 @@ def execute(
         seed,
         show,
         slam=slam,
+        rviz=rviz,
         landmarks=landmarks,
         recovery=recovery,
         depth_cloud=depth_cloud,
@@ -377,6 +381,7 @@ def execute(
         node.create_client(Empty, "/localization/recover")
         if scenario.name == "collision_home" and recovery else None
     )
+    pacing = Pacing(node) if scenario.name == "frame_pacing" else None
     impact_sent = False
     publishers = (
         node.create_publisher(Twist, "/cube/cmd_vel", 1),
@@ -814,6 +819,13 @@ def execute(
             ),
             default=0.0,
         )
+    if pacing is not None and beginning is not None:
+        metrics.update(pacing.report(output, beginning))
+        path = [s.state.robot for s in samples if 8 <= s.moment <= 24]
+        if path:
+            metrics["resumed_travel_m"] = math.hypot(
+                path[-1].x - path[0].x, path[-1].y - path[0].y
+            )
     failures = gates(scenario, metrics, LIMITS, recovery=recovery)
     if home is not None:
         with (output / "localization.jsonl").open("w") as stream:

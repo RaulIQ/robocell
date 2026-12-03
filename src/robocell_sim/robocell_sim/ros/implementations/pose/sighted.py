@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import final, override
 
+from rclpy.time import Time
 from std_msgs.msg import ColorRGBA, String  # type: ignore[import-untyped]  # ROS generates message modules without types
 from visualization_msgs.msg import Marker  # type: ignore[import-untyped]  # ROS generates message modules without types
 
@@ -63,7 +64,7 @@ class Sighted(Sighting):
     def publish(self, target: PoseStamped) -> None:
         """Publish the target pose, diagnostic marker and detection state."""
         self._topics[2].publish(target)
-        self._state[0] = self._state[0][0], self._clock.now()
+        self._state[0] = self._state[0][0], Time.from_msg(target.header.stamp).nanoseconds
         self._topics[1].publish(
             Marker(
                 header=target.header,

@@ -91,7 +91,7 @@ class Booted(Boot):
                     set_texts=lambda *_texts: None,
                     is_running=lambda: next(steps),
                     lock=contextlib.nullcontext,
-                    sync=lambda: None,
+                    sync=lambda state_only=False: None,
                 )
             ),
         )

@@ -18,6 +18,7 @@ from docs.following.scenarios import (
     corner_cancel,
     blocked_search,
     expansion,
+    pacing,
     home_return,
     scenarios,
     target_origin,
@@ -26,7 +27,7 @@ from docs.following.scenarios import (
 
 def main() -> int:
     """Run selected scenarios, print their verdicts and save one report."""
-    mapped = (expansion(), home_return(), collision_return(), corner(), corner_timeout(), corner_cancel(), blocked_search())
+    mapped = (expansion(), home_return(), collision_return(), corner(), corner_timeout(), corner_cancel(), blocked_search(), pacing())
     available = scenarios() + mapped
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=174)
@@ -35,6 +36,10 @@ def main() -> int:
     parser.add_argument(
         "--scenario",
         choices=[scenario.name for scenario in available],
+    )
+    parser.add_argument(
+        "--no-rviz", action="store_true",
+        help="Keep the MuJoCo viewer open without RViz when using --show",
     )
     parser.add_argument("--show", action="store_true")
     parser.add_argument(
@@ -73,7 +78,7 @@ def main() -> int:
         scenario
         for scenario in available
         if arguments.scenario == scenario.name
-        or (arguments.scenario is None and scenario not in (expansion(), corner(), corner_timeout(), corner_cancel(), blocked_search()))
+        or (arguments.scenario is None and scenario not in (expansion(), corner(), corner_timeout(), corner_cancel(), blocked_search(), pacing()))
     ]
     if not 0 <= arguments.domain <= 101 - len(selected):
         parser.error("The base ROS domain must leave room for every scenario")
@@ -92,6 +97,7 @@ def main() -> int:
         "robot_spawn": [-2.1, -2.5, 0.0],
         "target_spawn": [*target_origin(selected[0])[:2], 0.2, 0.0],
         "show": arguments.show,
+        "rviz": arguments.show and not arguments.no_rviz,
         "landmarks": arguments.landmarks,
         "recovery": arguments.recovery,
         "depth_cloud": arguments.depth_cloud,
@@ -116,6 +122,7 @@ def main() -> int:
             arguments.seed,
             arguments.domain + index,
             arguments.show,
+            rviz=not arguments.no_rviz,
             landmarks=arguments.landmarks,
             recovery=arguments.recovery,
             database=arguments.database,

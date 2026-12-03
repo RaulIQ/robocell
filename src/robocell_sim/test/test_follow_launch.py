@@ -5,6 +5,9 @@ from pathlib import Path
 import yaml
 from defusedxml import ElementTree
 from hamcrest import assert_that, equal_to
+from launch import LaunchContext
+from launch.frontend.parse_substitution import parse_substitution
+from launch.utilities import perform_substitutions
 
 
 def test_follow_sends_both_command_sources_through_the_mux() -> None:
@@ -531,16 +534,16 @@ def test_follow_can_start_slam_on_the_adapted_scan() -> None:
     )
 
 
-def test_follow_requests_a_smaller_rgb_stream() -> None:
-    """Reduce RGB transport and registration load in the interactive mode."""
+def test_cube_follow_requests_native_rgb_resolution() -> None:
+    """The simulated cube uses the camera's full RGB resolution."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
+    context = LaunchContext()
+    context.launch_configurations["fake_target"] = "true"
+    value = launch.findall("./include/arg[@name='rgb_decimation']")[0].attrib["value"]
     assert_that(
-        [
-            arg.get("value")
-            for arg in launch.findall("./include/arg[@name='rgb_decimation']")
-        ],
-        equal_to(["2"]),
-        "interactive follow still streams full-resolution RGB",
+        perform_substitutions(context, parse_substitution(value)),
+        equal_to("1"),
+        "cube follow reduces the native RGB resolution",
     )
 
 
@@ -669,4 +672,19 @@ def test_home_can_back_up_once_after_a_recoverable_planning_failure() -> None:
             ["/cmd_vel_nav"],
         )),
         "Home cannot perform a single guarded backup through the navigation mux",
+    )
+
+
+def test_interactive_depth_scan_reports_the_camera_period() -> None:
+    """The scan advertises the 68 ms interval between RGB-D captures."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
+    context = LaunchContext()
+    context.launch_configurations["interactive_rgbd"] = "true"
+    period = launch.findall(
+        "./node[@exec='depthimage_to_laserscan_node']/param[@name='scan_time']"
+    )[0].attrib["value"]
+    assert_that(
+        float(perform_substitutions(context, parse_substitution(period))),
+        equal_to(0.068),
+        "the depth scan advertised a different frame interval",
     )
