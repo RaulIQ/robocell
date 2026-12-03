@@ -95,9 +95,8 @@ measure whether the robot stays at rest through the end of the run.
 
 Drive the floor-level cube through the east opening, across the north leg and
 out through the west opening. The test driver issues motion commands only
-to the cube. Follow
-uses ArUco, RGB-D odometry, depth SLAM and Nav2 with the interactive workshop
-camera profile (native resolution at 14.7 Hz).
+to the cube. Follow uses ArUco, RGB-D odometry, depth SLAM and Nav2 with
+the interactive workshop camera profile (native resolution at 14.7 Hz).
 
 When there is enough observed motion to locate a stand-off point along the
 cube's trail, Follow uses regulated pure pursuit to steer along the planned
@@ -115,18 +114,21 @@ python -m docs.following.validate --scenario corridor_occlusion --seed 201 --out
 
 Both scenarios check four ordered sections for each body, zero robot contacts,
 a fresh detection at the exit and a median final distance of 0.7–1.3 m.
-The second route brings the cube closer to the inside of the first bend. It
-also requires the inner wall to intersect the camera-to-cube sightline while
-the marker is lost, followed by a fresh observation and a follow goal.
+The ordinary route commands 0.16 m/s. On the second route the cube runs
+at up to 0.26 m/s for 1.4 m along the inside of the first bend, then returns
+to 0.16 m/s. This scenario also requires the inner wall to intersect the
+camera-to-cube sightline while the marker is lost, followed by a fresh
+observation and a follow goal.
 The scenario directory contains the truth trajectories in `samples.csv` and
 the visibility changes, Nav2 plans and action statuses in `navigation.jsonl`.
 
 In the initial 30 Hz headless diagnostic run, seed 201 stopped at the first
 bend while the cube completed all four sections. The robot finished 5.78 m
 from the cube. With the fix and the interactive 14.7 Hz camera profile,
-seed 202 completed the ordinary route at 1.16 m. On the tighter route,
-seed 201 resumed visual following 6.02 s after loss and finished at 1.16 m.
-Both runs completed all four sections without contact.
+seed 202 completed the ordinary route at a median final distance of 1.16 m.
+On the tighter route the robot reacquired the cube after 6.42 s with seed
+201 and 6.83 s with seed 202. In all three runs the robot completed all four
+sections without contact and tracked the cube at the west exit.
 
 ### Recover from a blocked search route
 
