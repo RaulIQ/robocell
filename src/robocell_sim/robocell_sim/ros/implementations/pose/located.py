@@ -1,5 +1,7 @@
 """Target localization at the acquisition timestamp of a camera frame."""
 
+from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import final
 
@@ -32,32 +34,27 @@ class Located:
     _buffer: Buffer
     _frame: str
     _output: Sighting
+    _observations: deque[PoseStamped]
 
     def __call__(self, goal: PoseStamped) -> None:
-        """Publish only if TF has a transform at the observation time."""
-        frames, stamp = (
-            (self._frame, goal.header.frame_id),
-            Time.from_msg(goal.header.stamp),
-        )
-        try:
-            self._output.publish(
-                do_transform_pose_stamped(
-                    goal, self._buffer.lookup_transform(*frames, stamp)
-                )
-            )
-        except ExtrapolationException as error:
-            extrapolated(
-                self._output,
-                error,
-                pending=awaiting(self._buffer, frames, stamp),
-            )
-        except TransformException as error:
-            self._output.unavailable(error)
+        """Keep capture timestamps until the corresponding TF is available."""
+        self._observations.append(goal)
 
-
-def extrapolated(
-    output: Sighting, error: ExtrapolationException, *, pending: bool
-) -> None:
-    """Report extrapolation for acquisitions within TF history."""
-    if not pending:
-        output.unavailable(error)
+    def flush(self, recent: Callable[[int], bool]) -> None:
+        """Publish fresh observations in order as TF catches up."""
+        while self._observations:
+            goal = self._observations[0]
+            stamp = Time.from_msg(goal.header.stamp)
+            if recent(stamp.nanoseconds):
+                frames = (self._frame, goal.header.frame_id)
+                try:
+                    transform = self._buffer.lookup_transform(*frames, stamp)
+                except ExtrapolationException as error:
+                    if awaiting(self._buffer, frames, stamp):
+                        return
+                    self._output.unavailable(error)
+                except TransformException as error:
+                    self._output.unavailable(error)
+                else:
+                    self._output.publish(do_transform_pose_stamped(goal, transform))
+            self._observations.popleft()

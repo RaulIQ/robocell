@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Publish fresh ArUco target observations in the navigation frame."""
 
+from collections import deque
 from collections.abc import Callable
 
 import cv2
@@ -36,7 +37,7 @@ _MARKERS = 50
 
 rclpy.init()
 node = rclpy.create_node("aruco")
-recent = Recent(Timed(node))
+recent = Recent(Timed(node), _skew=10_000_000)
 node_logger: Callable[[], RcutilsLogger] = node.get_logger
 logger = node_logger()
 info: Callable[[str], None] = logger.info
@@ -71,11 +72,13 @@ target = Sighted(
     (identifier, info, warning),
     [("waiting", 0)],
 )
+located = Located(buffer, frame, target, deque(maxlen=16))
+node.create_timer(0.02, lambda: located.flush(recent))
 survey = Surveyed(
     recent,
     observed,
     (bridge, annotated),
-    (Located(buffer, frame, target), target.report),
+    (located, target.report),
 )
 
 images = Subscriber(
