@@ -153,6 +153,26 @@ Final Home distances were 9.2 and 9.6 cm.
 
 All 565 tests passed in ROS Jazzy. Run evidence is in `log/187-validation`.
 
+### Camera outage regression
+
+Run the headless scenario from the ROS Jazzy workspace with the built overlay
+sourced and the same render device as the following suite.
+
+```bash
+python -m docs.following.camera_outage --seed 175 --output log/camera-outage
+```
+
+The scenario drops synchronized RGB-D frames for 1.5 simulated seconds during
+straight travel, an in-place turn and forward wheel slip against a pallet.
+It checks for EKF update gaps over 0.12 s and requires an accepted visual
+velocity within 0.75 s of the first frame after each outage. The wheel relay
+must restore nominal weighting during pallet slip while frames are absent,
+then reduce wheel weight when visual evidence returns. On the straight and
+during the turn, wheel weight must stay nominal after reacquisition.
+
+The validator exits with a failure if any check fails. The output directory
+contains the launch command, ROS logs, timestamped samples and `summary.json`.
+
 ## Collision recovery and Home
 
 If Nav2 reports a recoverable Home planning failure, the robot can back up

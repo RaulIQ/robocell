@@ -1,0 +1,20 @@
+<launch>
+  <arg name="seed"/>
+  <arg name="database"/>
+  <include file="$(find-pkg-share robocell_sim)/launch/workshop.launch.xml">
+    <arg name="scan_source" value="depth"/>
+    <arg name="fixed_odom" value="false"/>
+    <arg name="visual_fusion" value="true"/>
+    <arg name="robot_yaw" value="0.0"/>
+    <arg name="headless" value="true"/>
+    <arg name="rviz" value="false"/>
+    <arg name="teleop" value="false"/>
+    <arg name="seed" value="$(var seed)"/>
+    <arg name="duration" value="100"/>
+  </include>
+  <include file="$(find-pkg-share robocell_sim)/launch/rtabmap.launch.xml">
+    <arg name="depth_cloud" value="true"/>
+    <arg name="rtabmap_database" value="$(var database)"/>
+    <arg name="rgbd_output" value="/validation/rgbd"/>
+  </include>
+</launch>
