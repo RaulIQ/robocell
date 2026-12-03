@@ -83,6 +83,20 @@ def measure(
         result["stopped"] = float(bool(samples) and samples[-1].speed <= 0.02)
     if scenario.name == "loss_recovery":
         result["recovery_s"] = recovery(samples, detections, losses)
+    if scenario.name == "corner_reacquisition":
+        for loss in losses:
+            if loss < 8.0:
+                continue
+            fresh = next((stamp for stamp in detections if stamp > loss), math.inf)
+            path = [sample.state.robot for sample in samples if loss <= sample.moment <= fresh]
+            if (
+                math.isfinite(fresh) and path
+                and any(loss <= stamp <= fresh for stamp in events.get("search", []))
+                and any(stamp >= fresh for stamp in events.get("observed_goal", []))
+            ):
+                result["viewpoint_travel_m"] = math.hypot(path[-1].x - path[0].x, path[-1].y - path[0].y)
+                result["reacquisition_s"] = fresh - loss
+                break
     if scenario.name == "crossing_obstacle":
         result["reaction_s"] = reaction(samples, events.get("visible", []))
     if scenario.name in {"map_expansion", "home_return", "collision_home"}:
@@ -199,7 +213,9 @@ def gates(
         failures.append(f"robot contacts: {int(metrics['contacts'])}, expected 0")
     if scenario.name == "collision_home" and not metrics.get("pallet_contacts"):
         failures.append("collision scenario did not hit the pallet")
-    if scenario.name in {"moving_stop", "map_expansion"}:
+    if scenario.name == "corner_reacquisition" and metrics.get("viewpoint_travel_m", 0.0) < 0.12:
+        failures.append("the robot did not reacquire the target from a new viewpoint")
+    if scenario.name in {"moving_stop", "map_expansion", "corner_reacquisition"}:
         distance = metrics.get("distance_m", math.inf)
         if not limits.distance[0] <= distance <= limits.distance[1]:
             failures.append(

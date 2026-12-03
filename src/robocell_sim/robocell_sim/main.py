@@ -107,6 +107,7 @@ for name, description in (
     ("camera", "Show the robot camera in a separate window"),
     ("radar", "Show the lidar scan"),
     ("survey", "Show the maps by true pose and odometry"),
+    ("corner", "Add the fixed corridor corner fixture"),
     ("landmarks", "Add visual and geometric localization landmarks"),
 ):
     arguments.add_argument(
@@ -139,6 +140,8 @@ if not math.isfinite(options.robot_yaw):
 if not _MIN_RANGE < options.lidar_range_max <= _MAX_RANGE:
     arguments.error("Maximum lidar range must be above 0.15 m and at most 12 m")
 scene = "workshop_landmarks" if options.landmarks == "true" else "workshop"
+if options.corner == "true":
+    scene = "workshop_corner"
 model = mujoco.MjModel.from_xml_path(
     f"{get_package_share_directory('robocell_sim')}/models/waffle_pi/{scene}.xml"
 )

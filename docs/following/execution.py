@@ -274,6 +274,8 @@ def collector(scenario: Scenario) -> Collector:
             "match": [],
             "frontier_goal": [],
             "direct_goal": [],
+            "search": [],
+            "observed_goal": [],
         },
         [
             State(
@@ -309,6 +311,7 @@ def launch(
         "robocell_sim",
         "follow.launch.xml",
         "fake_target:=true",
+        *(["corner:=true"] if scenario.name == "corner_reacquisition" else []),
         f"fake_obstacle:={'true' if scenario.name in {'crossing_obstacle', 'loss_recovery'} else 'false'}",
         f"headless:={'false' if show else 'true'}",
         f"rviz:={'true' if show else 'false'}",
@@ -387,6 +390,7 @@ def execute(
     def goal(message: PoseStamped) -> None:
         for observation in reversed(observations):
             if observation.header.stamp == message.header.stamp:
+                evidence._events["observed_goal"].append(evidence.moment())
                 evidence.goal(message, observation)
                 break
 
@@ -400,6 +404,10 @@ def execute(
         ),
         node.create_subscription(PoseStamped, "/target/pose", detected, 1),
         node.create_subscription(PoseStamped, "/goal_update", goal, 1),
+        node.create_subscription(
+            PoseStamped, "/follow/search_goal",
+            lambda _: evidence._events["search"].append(evidence.moment()), 1,
+        ),
         node.create_subscription(Twist, "/cmd_vel", evidence.command, 10),
         node.create_subscription(String, "/contacts", evidence.contact, 10),
         node.create_subscription(

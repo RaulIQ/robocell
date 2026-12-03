@@ -13,6 +13,7 @@ from docs.following.report import write
 from docs.following.scenarios import (
     LIMITS,
     collision_return,
+    corner,
     expansion,
     home_return,
     scenarios,
@@ -29,7 +30,7 @@ def main() -> int:
     parser.add_argument(
         "--scenario",
         choices=[scenario.name for scenario in scenarios()]
-        + [expansion().name, home_return().name, collision_return().name],
+        + [expansion().name, home_return().name, collision_return().name, corner().name],
     )
     parser.add_argument("--show", action="store_true")
     parser.add_argument(
@@ -66,9 +67,9 @@ def main() -> int:
     arguments = parser.parse_args()
     selected = [
         scenario
-        for scenario in scenarios() + (expansion(), home_return(), collision_return())
+        for scenario in scenarios() + (expansion(), home_return(), collision_return(), corner())
         if arguments.scenario == scenario.name
-        or (arguments.scenario is None and scenario.name != expansion().name)
+        or (arguments.scenario is None and scenario.name not in {expansion().name, corner().name})
     ]
     if not 0 <= arguments.domain <= 101 - len(selected):
         parser.error("The base ROS domain must leave room for every scenario")
@@ -95,7 +96,7 @@ def main() -> int:
         ),
         "slam": arguments.slam
         or arguments.scenario
-        in {expansion().name, home_return().name, collision_return().name},
+        in {expansion().name, home_return().name, collision_return().name, corner().name},
     }
     (arguments.output / "scenarios.json").write_text(
         json.dumps([asdict(scenario) for scenario in selected], indent=2) + "\n"
@@ -119,7 +120,7 @@ def main() -> int:
             visual_fusion=arguments.visual_fusion,
             slam=arguments.slam
             or scenario.name
-            in {expansion().name, home_return().name, collision_return().name},
+            in {expansion().name, home_return().name, collision_return().name, corner().name},
         )
         records.append(record)
         failures = record.outcome["failures"]

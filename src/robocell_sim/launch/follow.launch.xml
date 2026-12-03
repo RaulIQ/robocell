@@ -19,6 +19,7 @@
   <arg name="seed" default="-1" description="Seed of the simulated noise generator"/>
   <arg name="duration" default="0" description="Wall duration in seconds, zero runs until interrupted"/>
   <arg name="robot_yaw" default="1.5707963267948966" description="Initial robot heading in the world frame"/>
+  <arg name="corner" default="false" description="Add the fixed corridor corner fixture"/>
   <arg name="landmarks" default="false" description="Add visual and geometric localization landmarks"/>
   <arg name="marker_id" default="0" description="ArUco marker ID to follow from DICT_4X4_50"/>
   <arg name="rviz" default="true" description="Open the follow view"/>
@@ -43,6 +44,7 @@
     <arg name="seed" value="$(var seed)"/>
     <arg name="duration" value="$(var duration)"/>
     <arg name="robot_yaw" value="$(var robot_yaw)"/>
+    <arg name="corner" value="$(var corner)"/>
     <arg name="landmarks" value="$(var landmarks)"/>
     <arg name="rviz" value="$(var rviz)"/>
     <arg name="headless" value="$(var headless)"/>
