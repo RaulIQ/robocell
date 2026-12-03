@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import final
 
 import pytest
+from action_msgs.msg import GoalStatus
 from hamcrest import assert_that, equal_to
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.robot.interfaces.pursuing import Decision, Stage
@@ -88,8 +89,8 @@ def test_operator_cancellation_cannot_leave_a_search_goal_active(cancel) -> None
     )
 
 
-def test_an_aborted_search_waits_for_a_different_viewpoint() -> None:
-    from action_msgs.msg import GoalStatus
+@pytest.mark.parametrize("status", [GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_SUCCEEDED])
+def test_a_completed_search_without_a_sighting_waits_for_a_different_viewpoint(status: int) -> None:
     from nav2_msgs.action import NavigateToPose
     from rclpy.task import Future
     from robocell_sim.ros.implementations.command.navigated import Navigated
@@ -105,7 +106,7 @@ def test_an_aborted_search_waits_for_a_different_viewpoint() -> None:
     failures = []
     action = Navigated(None, (target, [], pursuit), view, (lambda: None, request.lose, lambda fn: fn, failures.append))
     result = Future()
-    result.set_result(NavigateToPose.Impl.GetResultService.Response(status=GoalStatus.STATUS_ABORTED))
+    result.set_result(NavigateToPose.Impl.GetResultService.Response(status=status))
     action.finished(result, blocked, search=True)
     request.search(blocked)
     waiting = pursuit[0].decision()

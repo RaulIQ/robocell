@@ -7,6 +7,8 @@ from docs.following.metrics import (
     Sample,
     State,
     gates,
+    hidden,
+    passage,
     measure,
     reaction,
     stopping,
@@ -418,3 +420,13 @@ def test_a_search_retry_cannot_pass_after_the_original_deadline() -> None:
         has_item("Nav2 did not accept a replacement search goal before the deadline"),
         "a late retry passed using a renewed search deadline",
     )
+
+
+def test_a_robot_returning_through_the_entry_cannot_complete_the_corridor() -> None:
+    poses = [Pose(2.4, 3.8, 0), Pose(0, 5.55, 0), Pose(2.4, 3.5, 0), Pose(2.4, 2.4, 0)]
+    assert_that(passage(poses), equal_to(2), "the corridor accepted the wrong exit")
+
+
+def test_a_robot_on_the_near_side_of_the_bend_cannot_see_through_the_wall() -> None:
+    state = State(Pose(2.15, 4.85, 2.3), Pose(0.7, 5.52, 3.14), Pose(0, 0, 0))
+    assert_that(hidden(state), equal_to(True), "the inner wall did not occlude the cube")

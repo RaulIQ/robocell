@@ -14,6 +14,7 @@ from docs.following.scenarios import (
     LIMITS,
     collision_return,
     corner,
+    corridor,
     corner_timeout,
     corner_cancel,
     blocked_search,
@@ -27,7 +28,7 @@ from docs.following.scenarios import (
 
 def main() -> int:
     """Run selected scenarios, print their verdicts and save one report."""
-    mapped = (expansion(), home_return(), collision_return(), corner(), corner_timeout(), corner_cancel(), blocked_search(), pacing())
+    mapped = (expansion(), home_return(), collision_return(), corner(), corner_timeout(), corner_cancel(), blocked_search(), pacing(), corridor())
     available = scenarios() + mapped
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=174)
@@ -78,11 +79,13 @@ def main() -> int:
         scenario
         for scenario in available
         if arguments.scenario == scenario.name
-        or (arguments.scenario is None and scenario not in (expansion(), corner(), corner_timeout(), corner_cancel(), blocked_search(), pacing()))
+        or (arguments.scenario is None and scenario not in (expansion(), corner(), corner_timeout(), corner_cancel(), blocked_search(), pacing(), corridor()))
     ]
     if not 0 <= arguments.domain <= 101 - len(selected):
         parser.error("The base ROS domain must leave room for every scenario")
     slam = arguments.slam or arguments.scenario in {scenario.name for scenario in mapped}
+    if arguments.scenario == "corridor":
+        arguments.visual_fusion = True
     arguments.output.mkdir(parents=True, exist_ok=False)
     changes = subprocess.check_output(["git", "diff", "HEAD"])
     (arguments.output / "source.diff").write_bytes(changes)
@@ -95,7 +98,7 @@ def main() -> int:
         "limits": asdict(LIMITS),
         "control": "ros",
         "robot_spawn": [-2.1, -2.5, 0.0],
-        "target_spawn": [*target_origin(selected[0])[:2], 0.2, 0.0],
+        "target_spawn": [*target_origin(selected[0])[:2], 0.05 if arguments.scenario == "corridor" else 0.2, 0.0],
         "show": arguments.show,
         "rviz": arguments.show and not arguments.no_rviz,
         "landmarks": arguments.landmarks,
