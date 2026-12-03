@@ -262,6 +262,20 @@ def gates(
         failures.append(f"robot contacts: {int(metrics['contacts'])}, expected 0")
     if scenario.name == "collision_home" and not metrics.get("pallet_contacts"):
         failures.append("collision scenario did not hit the pallet")
+    if scenario.name == "frame_pacing":
+        if metrics.get("idle_goals", math.inf) > 2:
+            failures.append("controller repeatedly restarted at stand-off")
+        if metrics.get("resumed_travel_m", 0) < 0.5:
+            failures.append("robot failed to resume after target motion")
+        if metrics.get("moving_goals", 0) < 1:
+            failures.append("controller did not accept a goal after target motion")
+        for phase in ("idle", "moving", "settled"):
+            for event, limit in (("clock", 100), ("frame", 200)):
+                key = f"{phase}_{event}_p99_ms"
+                if metrics.get(key, math.inf) > limit:
+                    failures.append(f"{key} missing or above {limit} ms")
+                if metrics.get(f"{phase}_{event}_max_ms", math.inf) > 250:
+                    failures.append(f"{phase} {event} gap missing or above 250 ms")
     if scenario.name == "blocked_search" and "retry_delay_s" not in metrics:
         failures.append("Nav2 did not accept a replacement search goal before the deadline")
     if scenario.name == "corner_cancel" and not metrics.get("stopped_after_cancel"):

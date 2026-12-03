@@ -112,6 +112,14 @@ def corner_cancel() -> Scenario:
     return Scenario("corner_cancel", 24.0, corner().phases, None)
 
 
+def pacing() -> Scenario:
+    """Hold the cube at stand-off, move it away, then wait for the robot."""
+    return Scenario(
+        "frame_pacing", 26.0,
+        (Phase(8.0, 16.0, (0.12, 0.0), (0.0, 0.0)),), (21.0, 25.0),
+    )
+
+
 def expansion() -> Scenario:
     """Move the target through space discovered during continued following."""
     return Scenario(
