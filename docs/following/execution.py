@@ -296,6 +296,7 @@ def launch(
     recovery: bool = True,
     database: Path | None = None,
     depth_cloud: bool | None = None,
+    visual_fusion: bool = False,
 ) -> list[str]:
     """Build the bounded production launch command for one scenario."""
     obstacle = obstacle_origin(scenario)
@@ -317,6 +318,7 @@ def launch(
         "recover:=" + str(scenario.name == "collision_home" and recovery).lower(),
         *([f"rtabmap_database:={database}"] if database is not None else []),
         *(["depth_cloud:=true"] if depth_cloud else []),
+        *(["visual_fusion:=true"] if visual_fusion else []),
         *(["detect_slip:=false"] if scenario.name == "collision_home" else []),
         "scan_source:=depth",
         *(["grid_range:=2.0"] if scenario.name == "map_expansion" else []),
@@ -341,6 +343,7 @@ def execute(
     recovery: bool = True,
     database: Path | None = None,
     depth_cloud: bool | None = None,
+    visual_fusion: bool = False,
 ) -> Record:
     """Run one scenario and save raw evidence beside its computed outcome."""
     output.mkdir(parents=True, exist_ok=False)
@@ -352,6 +355,7 @@ def execute(
         landmarks=landmarks,
         recovery=recovery,
         depth_cloud=depth_cloud,
+        visual_fusion=visual_fusion,
         database=database if database is not None else output / "rtabmap.db",
     )
     (output / "command.txt").write_text(shlex.join(commandline) + "\n")
@@ -427,6 +431,17 @@ def execute(
     recovery_state = "ready"
     last_match = 0
     current_error: float | None = None
+
+    wheel_errors: list[tuple[float, float]] = []
+
+    def wheel_drift(message: Odometry) -> None:
+        """Measure encoder drift during the impact before any sensor fusion."""
+        point = message.pose.pose.position
+        truth = evidence._state[0].robot
+        odom = world(point.x, point.y, 0.0)
+        wheel_errors.append((
+            evidence.moment(), math.hypot(odom.x - truth.x, odom.y - truth.y)
+        ))
 
     def localized(message: Odometry) -> None:
         """Measure corrected map pose against truth without feeding it back."""
@@ -519,6 +534,12 @@ def execute(
             String, "/localization/recovery", recovering,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         ))
+    if scenario.name == "collision_home":
+        subscriptions.append(
+            node.create_subscription(
+                Odometry, "/wheel/odometry", wheel_drift, qos_profile_sensor_data
+            )
+        )
     wheels = [False]
     subscriptions.append(
         node.create_subscription(
@@ -715,6 +736,16 @@ def execute(
         save_map(output, maps[-1])
     save(output, samples, events)
     metrics = measure(scenario, samples, events)
+    contacts = events.get("pallet", [])
+    if beginning is not None and contacts:
+        metrics["wheel_impact_error_m"] = max(
+            (
+                error
+                for moment, error in wheel_errors
+                if contacts[0] <= moment - beginning < 15.118
+            ),
+            default=0.0,
+        )
     failures = gates(scenario, metrics, LIMITS, recovery=recovery)
     if home is not None:
         with (output / "localization.jsonl").open("w") as stream:

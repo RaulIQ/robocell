@@ -268,7 +268,7 @@ def test_workshop_launch_runs_the_filter_with_its_configuration() -> None:
             for node in ElementTree.parse(
                 Path(__file__).parents[1] / "launch/workshop.launch.xml"
             ).iter("node")
-            if node.get("exec") == "ekf_node"
+            if node.get("exec") == "ekf_node" and node.get("if") is None
         ],
         equal_to(
             [

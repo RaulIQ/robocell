@@ -1,4 +1,5 @@
 <launch>
+  <arg name="visual_fusion" default="false" description="Fuse validated RGB-D forward velocity in the EKF"/>
   <arg name="detect_slip" default="true" description="Trigger recovery from depth and wheel slip"/>
   <arg name="recover" default="false" description="Enable experimental recovery while mapping with depth"/>
   <arg name="depth_cloud" default="false" description="Register 3D depth clouds with the map"/>
@@ -17,6 +18,7 @@
   <arg name="seed" default="-1" description="IMU noise seed, negative selects a fresh seed"/>
   <arg name="landmarks" default="false" description="Add visual and geometric localization landmarks"/>
   <include file="$(find-pkg-share robocell_sim)/launch/workshop.launch.xml">
+    <arg name="visual_fusion" value="$(eval &quot;'$(var scan_source)' == 'depth' and '$(var visual_fusion)' == 'true'&quot;)"/>
     <arg name="fixed_odom" value="false"/>
     <arg name="scan_source" value="$(var scan_source)"/>
     <arg name="rviz_config" value="$(var rviz_config)"/>

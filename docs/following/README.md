@@ -92,6 +92,31 @@ surrounding space before planning. See the [summary](results/home-return-summary
 [trajectory](results/home-return-trajectories.png) and
 [final map](results/home-return-map.png).
 
+## Visual velocity in the EKF
+
+Depth SLAM launches can enable `visual_fusion:=true` in `follow.launch.xml`
+or `mapping.launch.xml`. A successful RGB-D registration supplies only
+forward velocity. The EKF still takes yaw rate from the wheels and IMU.
+During straight forward slip, two recent camera frames that show little
+motion reduce the trust in wheel forward velocity. While that evidence stays
+current, the relay uses the last near-zero visual speed as an estimate for the
+current filter update. The filter restores
+normal wheel weighting when camera evidence expires or tracking is lost.
+
+Compare on fresh maps with the same seed and continuous mapping profile:
+
+```bash
+python -m docs.following.validate --scenario collision_home --no-recovery \
+  --depth-cloud --seed 174 --output log/wheel-174
+python -m docs.following.validate --scenario collision_home --no-recovery \
+  --depth-cloud --visual-fusion --seed 174 --output log/visual-174
+```
+
+Compare `wheel_impact_error_m` for encoder drift, `impact_error_m` for
+EKF position drift during the impact,
+`recovered_error_m` for map pose error at Home dispatch and
+`home_error_m` for physical distance from the start.
+
 ## Collision recovery and Home
 
 If Nav2 reports a recoverable Home planning failure, the robot can back up

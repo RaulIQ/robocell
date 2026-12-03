@@ -1,6 +1,6 @@
 """Tests for safety and following metrics derived from recorded evidence."""
 
-from hamcrest import assert_that, close_to, equal_to, has_item
+from hamcrest import assert_that, close_to, equal_to, has_item, not_
 
 from docs.following.metrics import (
     Pose,
@@ -337,6 +337,20 @@ def test_a_collision_requires_a_recovery_notification() -> None:
         gates(scenario, measure(scenario, [], {"pallet": [8.26]}), LIMITS),
         has_item("collision did not trigger recovery"),
         "missing recovery evidence passed the collision scenario",
+    )
+
+
+def test_visual_odometry_can_reduce_drift_below_the_impact_threshold() -> None:
+    """Score the severity of the impact using raw wheels, before visual fusion."""
+    assert_that(
+        gates(
+            collision_return(),
+            {"pallet_contacts": 1.0, "impact_error_m": 0.13, "wheel_impact_error_m": 0.9},
+            LIMITS,
+            recovery=False,
+        ),
+        not_(has_item("collision did not produce at least 0.30 m of drift")),
+        "successful fusion failed the minimum raw wheel drift requirement",
     )
 
 
