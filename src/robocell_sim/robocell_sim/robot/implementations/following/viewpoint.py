@@ -43,7 +43,8 @@ def viewpoint(
             round(last[1] + (meters * dy + lateral * dx) / length),
         )
 
-    preferred = project(-0.65)
+    approach = project(-0.65)
+    preferred = last if failed else approach
     corridor = [
         project(meters, lateral)
         for meters in (0.0, 0.35, 0.7, 1.05)
@@ -60,7 +61,7 @@ def viewpoint(
         x, y = point = coordinate(index, width)
         if (
             x % stride == 0 and y % stride == 0
-            and dist(point, preferred) * spacing < 0.9
+            and min(dist(point, approach), dist(point, preferred)) * spacing < 0.9
             and dist(point, robot) * spacing > 0.18
             and eligible(point)
             and walkable(cells, index)
@@ -79,6 +80,7 @@ def viewpoint(
                     queue.append((neighbor, steps + 1))
     if options:
         return (min(options)[1],)
-    if not inside(cells, width, preferred) or cells[preferred[1] * width + preferred[0]] < 0:
-        return Boundary(cells, width, eligible).choose(robot, preferred)
+    for target in (preferred, approach):
+        if not inside(cells, width, target) or cells[target[1] * width + target[0]] < 0:
+            return Boundary(cells, width, eligible).choose(robot, target)
     return ()

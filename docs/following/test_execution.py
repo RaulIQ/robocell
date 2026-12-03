@@ -14,7 +14,7 @@ from docs.following.execution import (
     world,
 )
 from docs.following.metrics import Pose, Sample, State
-from docs.following.scenarios import collision_return, expansion
+from docs.following.scenarios import collision_return, corridor, expansion
 from robocell_sim.ros.messages import Buffer
 
 
@@ -186,4 +186,12 @@ def test_saved_planar_maps_keep_their_registration_geometry(tmp_path) -> None:
         ),
         equal_to(False),
         "reusing a saved planar map switched its scan geometry",
+    )
+
+
+def test_headless_corridor_uses_the_interactive_workshop_camera_profile() -> None:
+    assert_that(
+        "interactive_rgbd:=true" in launch(corridor(), 201, False, slam=True),
+        equal_to(True),
+        "the corridor ran with a different camera cadence from the operator's workshop",
     )

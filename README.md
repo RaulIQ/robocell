@@ -739,6 +739,9 @@ cancellation, you can drive manually or press **Follow cube** again.
 The corridor extends the workshop northward. Leave through the west opening,
 turn right at the far end, then turn right again to return through the east
 opening. The inner wall can hide the cube from the robot's camera after a turn.
+With Follow active, the robot can use the cube's observed trail to round the bend
+and search for the marker when it disappears. See the [autonomous corridor
+checks](docs/following/README.md#follow-through-the-u-shaped-workshop-corridor).
 
 ```bash
 docker compose build dev

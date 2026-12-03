@@ -22,7 +22,7 @@ import matplotlib.pyplot as plt
 from action_msgs.msg import GoalStatus, GoalStatusArray  # type: ignore[import-untyped]
 from geometry_msgs.msg import Point32, Polygon, PoseStamped, Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
-from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
+from nav_msgs.msg import OccupancyGrid, Odometry, Path as NavPath  # type: ignore[import-untyped]  # ROS generates message modules without types
 from rclpy.action.client import ActionClient, ClientGoalHandle
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
@@ -59,6 +59,7 @@ from docs.following.scenarios import (
     LIMITS,
     Scenario,
     command,
+    corridor_command,
     manual,
     target_origin,
 )
@@ -315,6 +316,7 @@ def launch(
         "robocell_sim",
         "follow.launch.xml",
         "fake_target:=true",
+        *(["corridor:=true", "interactive_rgbd:=true"] if scenario.route else []),
         *(["search_timeout:=2.0"] if scenario.name == "corner_timeout" else []),
         *(["corner:=true"] if scenario.name in {"corner_reacquisition", "corner_timeout", "corner_cancel", "blocked_search"} else []),
         f"fake_obstacle:={'true' if scenario.name in {'crossing_obstacle', 'loss_recovery'} else 'false'}",
@@ -331,7 +333,7 @@ def launch(
         "scan_source:=depth",
         *(["grid_range:=2.0"] if scenario.name == "map_expansion" else []),
         f"target_spawn:={list(target)}",
-        "target_height:=0.2",
+        "target_height:=0.05" if scenario.route else "target_height:=0.2",
         f"obstacle_spawn:=[{obstacle.x}, {obstacle.y}, {obstacle.yaw}]",
         "robot_yaw:=0.0",
         f"seed:={seed}",
@@ -436,6 +438,32 @@ def execute(
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         ),
     ]
+    trace: list[dict[str, object]] = []
+    route = deque(scenario.route)
+    if scenario.route:
+        def record(event: str, data: object) -> None:
+            if beginning is not None:
+                trace.append({"event": event, "time": evidence.moment() - beginning, "data": data})
+
+        def plan(path: NavPath) -> None:
+            record("plan", {
+                "frame": path.header.frame_id,
+                "points": [(pose.pose.position.x, pose.pose.position.y) for pose in path.poses],
+            })
+
+        def navigation_status(message: GoalStatusArray) -> None:
+            record("navigation", [
+                (bytes(goal.goal_info.goal_id.uuid).hex(), goal.status)
+                for goal in message.status_list
+            ])
+
+        subscriptions.extend([
+            node.create_subscription(NavPath, "/plan", plan, 1),
+            node.create_subscription(GoalStatusArray, "/navigate_to_pose/_action/status",
+                                     navigation_status, 10),
+            node.create_subscription(String, "/target/status",
+                                     lambda msg: record("visibility", msg.data), 10),
+        ])
     if scenario.name == "blocked_search":
         footprint = node.create_publisher(Polygon, "/local_costmap/footprint", 1)
         evidence._events.update({"blocked": [], "retry": [], "controller_abort": []})
@@ -489,7 +517,6 @@ def execute(
         [TransformListener(home_buffer, node)] if home_buffer is not None else []
     )
 
-    trace: list[dict[str, object]] = []
     results: list[tuple[int, float]] = []
     recovery_state = "ready"
     last_match = 0
@@ -780,6 +807,9 @@ def execute(
                 if scenario.name == "collision_home" and elapsed < 36.0:
                     publishers[2].publish(velocity(*manual(scenario, elapsed)))
                 velocities = command(scenario, elapsed)
+                if beginning is not None and scenario.route:
+                    cube = evidence._state[0].target
+                    velocities = (corridor_command(route, cube.x, cube.y, cube.yaw), (0.0, 0.0))
                 for publisher, speeds in zip(publishers[:2], velocities, strict=True):
                     publisher.publish(velocity(speeds[0], speeds[1]))
                 rclpy.spin_once(node, timeout_sec=0.02)
@@ -805,6 +835,10 @@ def execute(
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
     samples, events = align(evidence._samples, evidence._events, beginning or 0.0)
+    if scenario.route:
+        with (output / "navigation.jsonl").open("w") as stream:
+            for entry in trace:
+                stream.write(json.dumps(entry) + "\n")
     if maps:
         save_map(output, maps[-1])
     save(output, samples, events)

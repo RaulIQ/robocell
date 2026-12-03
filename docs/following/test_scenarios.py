@@ -1,10 +1,13 @@
 """Tests for the bounded deterministic following scenarios."""
 
+from collections import deque
+
 from hamcrest import assert_that, equal_to
 
 from docs.following.scenarios import (
     collision_return,
     command,
+    corridor_command,
     expansion,
     home_return,
     manual,
@@ -97,3 +100,9 @@ def test_collision_maps_separated_viewpoints_before_impact() -> None:
         equal_to(((0.16, 0.0), (-0.16, 0.0))),
         "the collision fixture did not map two separated viewpoints",
     )
+
+
+def test_the_cube_uses_the_next_legs_speed_after_reaching_a_waypoint() -> None:
+    route = deque([(0.62, 1.18, 0.11), (1.45, 1.18, 0.24)])
+    assert_that(corridor_command(route, 0.62, 1.18, 0.0), equal_to((0.24, 0.0)),
+                "the cube kept the approach speed when it entered the next leg")

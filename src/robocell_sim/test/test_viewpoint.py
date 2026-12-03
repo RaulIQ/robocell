@@ -59,3 +59,19 @@ def test_a_failed_frontier_cannot_hide_other_reachable_frontiers() -> None:
         cells[row * 31 + 1:row * 31 + 8] = [0] * 7
     choices = viewpoint(cells, 31, 0.1, (2, 12), (23, 12), (26, 12), ((7, 12),))
     assert_that(len(choices), equal_to(1), "the search overlooked every remaining frontier")
+
+
+def test_a_second_viewpoint_advances_along_the_observed_track() -> None:
+    choices = viewpoint([0] * 961, 31, 0.1, (12, 14), (13, 14), (19, 14), ((12, 14),))
+    assert_that(bool(choices) and choices[0][0] >= 17, equal_to(True),
+                "the replacement viewpoint stayed behind the last sighting")
+
+
+def test_a_known_last_sighting_cannot_hide_a_reachable_retry_behind_it() -> None:
+    cells = [-1] * (41 * 21)
+    for row in range(6, 15):
+        cells[row * 41:row * 41 + 14] = [0] * 14
+    cells[10 * 41 + 24] = 0
+    choices = viewpoint(cells, 41, 0.1, (3, 10), (18, 10), (24, 10), ((12, 10),))
+    assert_that(bool(choices), equal_to(True),
+                "the blocked route hid every alternative on the reachable side")

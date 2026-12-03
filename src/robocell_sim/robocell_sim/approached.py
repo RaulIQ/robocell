@@ -14,7 +14,7 @@ from rclpy.utilities import try_shutdown
 from std_msgs.msg import Bool, String
 
 from robocell_sim.robot.implementations.detection.recent import Recent
-from robocell_sim.robot.implementations.following.approached import Approached
+from robocell_sim.robot.implementations.following.approached import Approached, route
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.pose.frontier import Frontiers, forward
 from robocell_sim.ros.implementations.pose.goal import Goal
@@ -48,6 +48,7 @@ output: Callable[[PoseStamped], None] = node.create_publisher(
 ).publish
 
 
+trail: deque[tuple[float, float]] = deque(maxlen=40)
 history: deque[tuple[int, tuple[float, float]]] = deque(maxlen=64)
 viewpoints: deque[PoseStamped] = deque(maxlen=1)
 search = node.create_publisher(PoseStamped, "/follow/search_goal", 1)
@@ -59,6 +60,26 @@ if not math.isfinite(timeout) or timeout <= 0.5:
 
 failed: list[tuple[float, float]] = []
 enabled = False
+controllers = node.create_publisher(
+    String, "/follow/controller", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+)
+controller = "FollowPath"
+direct = Approached(distance)
+
+
+def select(name: str) -> None:
+    """Switch controllers only when the observed approach changes."""
+    global controller
+    if name != controller:
+        controller = name
+        controllers.publish(String(data=name))
+
+
+def approach(target: tuple[float, float], robot: tuple[float, float]) -> tuple[float, float]:
+    """Use path steering along the measured trail and camera steering for direct goals."""
+    points = route(trail, distance, target, robot)
+    select("HomePath" if points else "FollowPath")
+    return points[0] if points else direct(target, robot)
 
 
 def enable(message: Bool) -> None:
@@ -66,13 +87,15 @@ def enable(message: Bool) -> None:
     global enabled
     enabled = message.data
     if not enabled:
+        select("FollowPath")
+        trail.clear()
         failed.clear()
         history.clear()
         viewpoints.clear()
 
 
 def reject(message: PoseStamped) -> None:
-    """Discard a failed camera position for the current target loss."""
+    """Exclude a blocked or already inspected viewpoint for this loss."""
     if (
         viewpoints and history and message.pose.position == viewpoints[-1].pose.position
         and Time.from_msg(message.header.stamp).nanoseconds >= history[-1][0]
@@ -91,6 +114,7 @@ def seek() -> None:
     if age < 0.5 or (observations and recent(Time.from_msg(observations[-1].header.stamp).nanoseconds)):
         return
     if age >= timeout:
+        trail.clear()
         failed.clear()
         history.clear()
         viewpoints.clear()
@@ -99,7 +123,11 @@ def seek() -> None:
     if not viewpoints:
         try:
             robot = buffer.lookup_transform("map", "base_footprint", Time()).transform.translation
-            viewpoints.append(search_pose(maps[-1], (robot.x, robot.y), history[0][1], history[-1][1], failed))
+            transform = buffer.lookup_transform("map", "odom", Time()).transform
+            viewpoints.append(search_pose(
+                maps[-1], (robot.x, robot.y), forward(history[0][1], transform),
+                forward(history[-1][1], transform), failed,
+            ))
         except (TransformException, UnreachableError) as error:
             node.get_logger().info(str(error), throttle_duration_sec=2.0)
             return
@@ -112,19 +140,24 @@ def seek() -> None:
 
 def remember(observation: PoseStamped) -> None:
     """Keep the latest observation received from the camera."""
+    stamp = Time.from_msg(observation.header.stamp)
+    if observation.header.frame_id != "odom":
+        return
+    if observations:
+        gap = (stamp - Time.from_msg(observations[-1].header.stamp)).nanoseconds
+        if gap <= 0:
+            return
     observations.append(observation)
     if slam and enabled:
         failed.clear()
         viewpoints.clear()
-        stamp = Time.from_msg(observation.header.stamp)
-        try:
-            transform = buffer.lookup_transform("map", observation.header.frame_id, stamp).transform
-        except TransformException:
-            return
+        point = observation.pose.position
+        position = (point.x, point.y)
+        if not trail or math.dist(position, trail[-1]) >= 0.1:
+            trail.append(position)
         while history and stamp.nanoseconds - history[0][0] > 1_500_000_000:
             history.popleft()
-        point = observation.pose.position
-        history.append((stamp.nanoseconds, forward((point.x, point.y), transform)))
+        history.append((stamp.nanoseconds, position))
 
 
 def remember_map(message: OccupancyGrid) -> None:
@@ -132,7 +165,7 @@ def remember_map(message: OccupancyGrid) -> None:
     maps.append(message)
 
 
-goal = Goal(Approached(distance))
+goal = Goal(approach)
 goals = Offered(
     observations,
     buffer,

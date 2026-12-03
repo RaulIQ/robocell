@@ -1,5 +1,7 @@
 """Deterministic commands and acceptance limits for following validation."""
 
+import math
+from collections import deque
 from dataclasses import dataclass
 from typing import final
 
@@ -26,6 +28,7 @@ class Scenario:
     duration: float
     phases: tuple[Phase, ...]
     steady: tuple[float, float] | None
+    route: tuple[tuple[float, float, float], ...] = ()
 
 
 @final
@@ -82,6 +85,35 @@ def scenarios() -> tuple[Scenario, ...]:
 def target_origin(scenario: Scenario) -> tuple[float, float, float]:
     """Start map expansion beyond the initial range of the occupancy grid."""
     return (1.5 if scenario.name == "map_expansion" else -1.1, -2.5, 0.0)
+
+
+def corridor(*, occlusion: bool = False) -> Scenario:
+    """Drive the floor-level cube through the east opening and out the west."""
+    north = (
+        ((2.4, 5.31, 0.16), (1.0, 5.36, 0.26), (0.55, 5.55, 0.16))
+        if occlusion else ((2.4, 5.55, 0.16),)
+    )
+    return Scenario(
+        "corridor_occlusion" if occlusion else "corridor", 170.0, (), (161.0, 169.0),
+        ((2.4, -2.5, 0.16), *north, (-2.43, 5.55, 0.16), (-2.43, 1.35, 0.16)),
+    )
+
+
+def corridor_command(
+    route: deque[tuple[float, float, float]], x: float, y: float, yaw: float,
+) -> Velocity:
+    """Drive only the cube using its own pose through fixed world waypoints."""
+    if route and math.hypot(route[0][0] - x, route[0][1] - y) < 0.035:
+        route.popleft()
+    if not route:
+        return (0.0, 0.0)
+    east, north, speed = route[0]
+    dx, dy = east - x, north - y
+    angle = math.remainder(math.atan2(dy, dx) - yaw, math.tau)
+    return (
+        min(speed, math.hypot(dx, dy)) if abs(angle) < 0.15 else 0.0,
+        max(-1.5, min(1.5, 4.0 * angle)),
+    )
 
 
 def corner() -> Scenario:

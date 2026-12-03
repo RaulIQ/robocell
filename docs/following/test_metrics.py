@@ -7,11 +7,13 @@ from docs.following.metrics import (
     Sample,
     State,
     gates,
+    hidden,
+    passage,
     measure,
     reaction,
     stopping,
 )
-from docs.following.scenarios import LIMITS, Limits, Scenario, collision_return
+from docs.following.scenarios import LIMITS, Limits, Scenario, collision_return, corridor
 
 
 def sample(moment: float, speed: float, separation: float = 1.0) -> Sample:
@@ -418,3 +420,46 @@ def test_a_search_retry_cannot_pass_after_the_original_deadline() -> None:
         has_item("Nav2 did not accept a replacement search goal before the deadline"),
         "a late retry passed using a renewed search deadline",
     )
+
+
+def test_a_robot_returning_through_the_entry_cannot_complete_the_corridor() -> None:
+    poses = [Pose(2.4, 3.8, 0), Pose(0, 5.55, 0), Pose(2.4, 3.5, 0), Pose(2.4, 2.4, 0)]
+    assert_that(passage(poses), equal_to(2), "the corridor accepted the wrong exit")
+
+
+def test_a_robot_on_the_near_side_of_the_bend_cannot_see_through_the_wall() -> None:
+    state = State(Pose(2.15, 4.85, 2.3), Pose(0.7, 5.52, 3.14), Pose(0, 0, 0))
+    assert_that(hidden(state), equal_to(True), "the inner wall did not occlude the cube")
+
+
+def test_the_occlusion_fixture_cannot_pass_only_on_a_clear_trip() -> None:
+    metrics = {
+        "contacts": 0.0, "distance_m": 1.06, "tracking_at_exit": 1.0,
+        "robot_crossings": 4.0, "cube_crossings": 4.0,
+        "wall_losses": 0.0, "wall_reacquisitions": 0.0,
+    }
+    assert_that(gates(corridor(occlusion=True), metrics, LIMITS),
+                equal_to(["the inner wall did not hide the tracked cube"]),
+                "the occlusion fixture passed without a wall hiding the marker")
+
+
+def test_repeated_loss_messages_count_one_occlusion_before_one_fresh_frame() -> None:
+    state = State(Pose(2.15, 4.85, 2.3), Pose(0.7, 5.52, 3.14), Pose(0, 0, 0))
+    metrics = measure(
+        corridor(occlusion=True), [Sample(7.5, state, 0.1, (0.1, 0.0))],
+        {"detection": [5.1, 9.2], "loss": [6.0, 6.5], "observed_goal": [9.3]},
+    )
+    assert_that((metrics["wall_losses"], metrics["wall_reacquisitions"]),
+                equal_to((1, 1)), "one camera outage was counted twice")
+
+
+def test_a_reacquired_marker_doesnt_start_the_next_search_timeout() -> None:
+    state = State(Pose(-0.5, -2.5, 0), Pose(-0.2, -1.7, 0), Pose(0, 0, 0))
+    metrics = measure(
+        Scenario("corner_timeout", 24.0, (), None),
+        [Sample(12.6, state, 0.1, (0.1, 0.0)), Sample(15.1, state, 0, (0.0, 0.0))],
+        {"loss": [8.1, 12.4], "detection": [8.5, 11.9],
+         "expired": [13.95], "search": [12.6, 13.2]},
+    )
+    assert_that(metrics.get("stopped_by_deadline"), equal_to(1.0),
+                "a brief earlier loss displaced the uninterrupted search deadline")

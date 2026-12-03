@@ -27,7 +27,7 @@ class Goal:
         goal.pose.position.x, goal.pose.position.y = self._approach(
             (position.x, position.y), robot
         )
-        angle = math.atan2(position.y - robot[1], position.x - robot[0])
+        angle = math.atan2(position.y - goal.pose.position.y, position.x - goal.pose.position.x)
         goal.pose.orientation.z = math.sin(angle / 2)
         goal.pose.orientation.w = math.cos(angle / 2)
         return goal

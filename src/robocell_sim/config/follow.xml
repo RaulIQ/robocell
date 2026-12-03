@@ -2,6 +2,7 @@
   <BehaviorTree ID="MainTree">
     <RecoveryNode number_of_retries="120" name="AwaitObservedPath">
       <PipelineSequence name="FollowObservedPath">
+        <ControllerSelector selected_controller="{controller}" default_controller="FollowPath" topic_name="/follow/controller"/>
         <RateController hz="1.0">
           <Sequence>
             <GoalUpdater input_goal="{goal}" output_goal="{updated_goal}">
@@ -12,7 +13,7 @@
         <KeepRunningUntilFailure>
           <Fallback>
             <AtFollowPose path="{path}" distance="0.12" angle="0.25"/>
-            <FollowPath path="{path}" controller_id="FollowPath" error_code_id="{follow_path_error_code}"/>
+            <FollowPath path="{path}" controller_id="{controller}" error_code_id="{follow_path_error_code}"/>
           </Fallback>
         </KeepRunningUntilFailure>
       </PipelineSequence>
