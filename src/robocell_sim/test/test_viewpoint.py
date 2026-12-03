@@ -51,3 +51,11 @@ def test_a_failed_viewpoint_cannot_be_chosen_again_for_the_same_loss() -> None:
         equal_to(True),
         "the failed camera position was offered again or no alternative was selected",
     )
+
+
+def test_a_failed_frontier_cannot_hide_other_reachable_frontiers() -> None:
+    cells = [-1] * 961
+    for row in range(10, 15):
+        cells[row * 31 + 1:row * 31 + 8] = [0] * 7
+    choices = viewpoint(cells, 31, 0.1, (2, 12), (23, 12), (26, 12), ((7, 12),))
+    assert_that(len(choices), equal_to(1), "the search overlooked every remaining frontier")

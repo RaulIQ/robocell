@@ -34,6 +34,9 @@ def viewpoint(
     if length == 0:
         return ()
 
+    def eligible(point: Cell) -> bool:
+        return all(dist(point, blocked) * spacing > 0.2 for blocked in failed)
+
     def project(meters: float, lateral: float = 0.0) -> Cell:
         return (
             round(last[0] + (meters * dx - lateral * dy) / length),
@@ -59,7 +62,7 @@ def viewpoint(
             x % stride == 0 and y % stride == 0
             and dist(point, preferred) * spacing < 0.9
             and dist(point, robot) * spacing > 0.18
-            and all(dist(point, blocked) * spacing > 0.2 for blocked in failed)
+            and eligible(point)
             and walkable(cells, index)
             and all(clear(cells, width, point, (x + ox, y + oy))
                     for ox in (-clearance, 0, clearance) for oy in (-clearance, 0, clearance))
@@ -77,6 +80,5 @@ def viewpoint(
     if options:
         return (min(options)[1],)
     if not inside(cells, width, preferred) or cells[preferred[1] * width + preferred[0]] < 0:
-        return tuple(point for point in Boundary(cells, width).choose(robot, preferred)
-                     if all(dist(point, blocked) * spacing > 0.2 for blocked in failed))
+        return Boundary(cells, width, eligible).choose(robot, preferred)
     return ()

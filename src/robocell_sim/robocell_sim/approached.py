@@ -73,15 +73,17 @@ def enable(message: Bool) -> None:
 
 def reject(message: PoseStamped) -> None:
     """Discard a failed camera position for the current target loss."""
-    if (viewpoints and history and message.pose.position == viewpoints[-1].pose.position
-            and Time.from_msg(message.header.stamp).nanoseconds >= history[-1][0]):
+    if (
+        viewpoints and history and message.pose.position == viewpoints[-1].pose.position
+        and Time.from_msg(message.header.stamp).nanoseconds >= history[-1][0]
+    ):
         point = message.pose.position
         failed.append((point.x, point.y))
         viewpoints.clear()
 
 
 def seek() -> None:
-    """Offer one viewpoint per loss until a fresh observation or the deadline."""
+    """Offer a reachable viewpoint until reacquisition or the original deadline."""
     if not history or not maps:
         return
     now = node.get_clock().now()

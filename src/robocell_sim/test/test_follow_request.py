@@ -99,12 +99,14 @@ def test_an_aborted_search_waits_for_a_different_viewpoint() -> None:
     view = View([])
     request = Requested(target, pursuit, view, lambda: None)
     blocked = PoseStamped()
-    request.search(blocked)
+    refreshed = PoseStamped()
+    refreshed.header.stamp.sec = 1
+    request.search(refreshed)
     failures = []
     action = Navigated(None, (target, [], pursuit), view, (lambda: None, request.lose, lambda fn: fn, failures.append))
     result = Future()
     result.set_result(NavigateToPose.Impl.GetResultService.Response(status=GoalStatus.STATUS_ABORTED))
-    action.finished(result, search=True)
+    action.finished(result, blocked, search=True)
     request.search(blocked)
     waiting = pursuit[0].decision()
     alternate = PoseStamped()
