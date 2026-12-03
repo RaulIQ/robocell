@@ -47,7 +47,7 @@ class Streamed(Report):
 
     def period(self) -> float:
         """Return the requested interval between simulated RGB-D captures."""
-        return 0.12 if self._interactive else 1 / 30
+        return 0.068 if self._interactive else 1 / 30
 
     @override
     def publish(self) -> None:

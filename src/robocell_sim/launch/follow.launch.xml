@@ -88,7 +88,7 @@
     <param name="range_min" value="0.45"/>
     <param name="range_max" value="4.25"/>
     <param name="scan_height" value="33"/>
-    <param name="scan_time" value="$(eval &quot;0.12 if '$(var interactive_rgbd)' == 'true' else 0.034&quot;)"/>
+    <param name="scan_time" value="$(eval &quot;0.068 if '$(var interactive_rgbd)' == 'true' else 0.034&quot;)"/>
     <remap from="depth" to="/camera/depth/image_raw"/>
     <remap from="depth_camera_info" to="/camera/depth/camera_info"/>
     <remap from="scan" to="/scan/depth"/>

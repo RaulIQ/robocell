@@ -673,3 +673,18 @@ def test_home_can_back_up_once_after_a_recoverable_planning_failure() -> None:
         )),
         "Home cannot perform a single guarded backup through the navigation mux",
     )
+
+
+def test_interactive_depth_scan_reports_the_camera_period() -> None:
+    """The scan advertises the 68 ms interval between RGB-D captures."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
+    context = LaunchContext()
+    context.launch_configurations["interactive_rgbd"] = "true"
+    period = launch.findall(
+        "./node[@exec='depthimage_to_laserscan_node']/param[@name='scan_time']"
+    )[0].attrib["value"]
+    assert_that(
+        float(perform_substitutions(context, parse_substitution(period))),
+        equal_to(0.068),
+        "the depth scan advertised a different frame interval",
+    )

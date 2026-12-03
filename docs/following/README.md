@@ -435,6 +435,13 @@ measured 125 / 136 ms.
 At 10 Hz with native resolution, camera delivery gaps reached 725 ms on the
 same machine.
 
+At 14.7 Hz and native resolution with RViz, two Power Saver runs measured
+camera delivery gaps of 107 / 135 ms and 124 / 157 ms (p99 / maximum). Visual
+odometry retained tracking in every report, and the robot moved 0.80 m in
+each run. With the Balanced profile, the maximum camera gap reached 667 ms
+as all logical CPUs periodically dropped to about 544 MHz. The power profile
+is a host setting.
+
 ## Reproduce
 
 Build the development image and run the suite from the repository root:

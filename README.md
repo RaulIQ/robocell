@@ -742,7 +742,7 @@ ROBOCELL_MODE=cube ROBOCELL_SCAN_SOURCE=depth docker compose up --no-build
 
 Cube mode publishes native 1920 × 1080 color and 1280 × 720 depth. With the
 viewer open and depth SLAM enabled, the camera produces a synchronized pair
-every 120 ms of simulated time (8.3 Hz). RTAB-Map downsamples the registered pair
+every 68 ms of simulated time (14.7 Hz). RTAB-Map downsamples the registered pair
 to 960 × 540 for its own processing. The simulator skips
 shadows and reflections for this profile and synchronizes the MuJoCo overview
 at up to 30 Hz. The physics step is 2 ms.
