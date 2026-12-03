@@ -1,5 +1,6 @@
 """Tests for moving a simulated target independently of the robot."""
 
+from math import pi
 from pathlib import Path
 
 import cv2
@@ -71,6 +72,44 @@ def test_cube_can_cross_a_wall_for_the_unreachable_scenario() -> None:
         float(data.mocap_pos[index, 0]),
         close_to(3.11, 1e-8),
         "the target could not cross the workshop wall",
+    )
+
+
+def test_cube_can_drive_through_the_u_shaped_corridor() -> None:
+    """The cube can reach the far end of the corridor and come back inside."""
+    model = mujoco.MjModel.from_xml_path(
+        str(Path(__file__).parents[1] / "models/waffle_pi/workshop_corridor.xml")
+    )
+    data = mujoco.MjData(model)
+    cube = Cube(data, model.body("follow_cube").mocapid.item(), 0.05, (-2.43, 2.4, pi / 2))
+    cube.place()
+    route = []
+    cube.move((0.2, 0.0), 17.0)
+    route.append(cube.pose()[:2])
+    cube.move((0.0, -pi / 2), 1.0)
+    cube.move((0.2, 0.0), 24.3)
+    route.append(cube.pose()[:2])
+    cube.move((0.0, -pi / 2), 1.0)
+    cube.move((0.2, 0.0), 17.0)
+    route.append(cube.pose()[:2])
+    assert_that(
+        [(round(x, 2), round(y, 2)) for x, y in route],
+        equal_to([(-2.43, 5.8), (2.43, 5.8), (2.43, 2.4)]),
+        "the cube could not traverse the whole corridor and return to the workshop",
+    )
+
+
+def test_cube_stays_within_the_original_workshop_bound() -> None:
+    """The standard workshop still limits northward motion to 3.2 m."""
+    model = mujoco.MjModel.from_xml_path(
+        str(Path(__file__).parents[1] / "models/waffle_pi/workshop.xml")
+    )
+    data = mujoco.MjData(model)
+    cube = Cube(data, model.body("follow_cube").mocapid.item(), 0.05, (-2.43, 2.4, pi / 2))
+    cube.place()
+    cube.move((0.2, 0.0), 17.0)
+    assert_that(
+        cube.pose()[1], close_to(3.2, 1e-8), "the cube exceeded the workshop bound"
     )
 
 

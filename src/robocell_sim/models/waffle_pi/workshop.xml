@@ -1,5 +1,8 @@
 <mujoco model="workshop">
   <include file="workshop_interior.xml"/>
+  <custom>
+    <numeric name="prop_bounds" data="-3.2 3.2 -3.2 3.2"/>
+  </custom>
   <statistic center="0 0 0.5" extent="6"/>
   <worldbody>
     <geom class="wall" name="wall_north" size="3.05 0.05 0.25" pos="0 3 0.25"/>
