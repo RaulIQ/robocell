@@ -58,16 +58,18 @@ versioned.
 
 ## Reacquiring the cube around a corner
 
-With SLAM and Follow active, the robot keeps up to 1.5 seconds of target
-observations in the map frame. After losing the configured ArUco marker, it
-chooses a connected free viewpoint near the last track. It scores candidate
+With SLAM and Follow active, the robot keeps the past 1.5 seconds of target
+observations in odometry. It transforms both ends of that interval into the
+current map together when it chooses a search direction. After losing the
+configured ArUco marker, it chooses a connected free viewpoint near the
+last track. It scores candidate
 positions by the visible portion of the projected corridor and estimated travel
 time. On an incomplete map it can use a reachable frontier. Nav2 drives to
 the viewpoint and turns the camera along the track. A fresh detection of the
 configured marker restores the ordinary stand-off goal.
 
 The `search_timeout` launch argument defaults to 16 simulated seconds from
-the last mapped observation. STOP and Cancel follow cancel the active Nav2 goal.
+the last observation. STOP and Cancel follow cancel the active Nav2 goal.
 When the deadline expires, the robot cancels navigation and stops.
 
 ```bash
@@ -88,6 +90,43 @@ at median distances of 1.16 and 1.17 m. Neither run recorded contact.
 Use `--scenario corner_timeout` to exercise a two-second search deadline.
 Use `--scenario corner_cancel` to send STOP during the search. Both checks
 measure whether the robot stays at rest through the end of the run.
+
+### Follow through the U-shaped workshop corridor
+
+Drive the floor-level cube through the east opening, across the north leg and
+out through the west opening. The test driver issues motion commands only
+to the cube. Follow
+uses ArUco, RGB-D odometry, depth SLAM and Nav2 with the interactive workshop
+camera profile (native resolution at 14.7 Hz).
+
+When there is enough observed motion to locate a stand-off point along the
+cube's trail, Follow uses regulated pure pursuit to steer along the planned
+path to that point. It keeps an intervening bend as a waypoint. Direct
+approaches use MPPI with camera alignment. During a search, reaching a
+viewpoint with the cube still hidden triggers another attempt within the
+original search deadline.
+
+Run each scenario in the built development container with a new output directory.
+
+```bash
+python -m docs.following.validate --scenario corridor --seed 202 --output log/corridor-202
+python -m docs.following.validate --scenario corridor_occlusion --seed 201 --output log/corridor-occlusion-201
+```
+
+Both scenarios check four ordered sections for each body, zero robot contacts,
+a fresh detection at the exit and a median final distance of 0.7–1.3 m.
+The second route brings the cube closer to the inside of the first bend. It
+also requires the inner wall to intersect the camera-to-cube sightline while
+the marker is lost, followed by a fresh observation and a follow goal.
+The scenario directory contains the truth trajectories in `samples.csv` and
+the visibility changes, Nav2 plans and action statuses in `navigation.jsonl`.
+
+In the initial 30 Hz headless diagnostic run, seed 201 stopped at the first
+bend while the cube completed all four sections. The robot finished 5.78 m
+from the cube. With the fix and the interactive 14.7 Hz camera profile,
+seed 202 completed the ordinary route at 1.16 m. On the tighter route,
+seed 201 resumed visual following 6.02 s after loss and finished at 1.16 m.
+Both runs completed all four sections without contact.
 
 ### Recover from a blocked search route
 

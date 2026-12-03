@@ -316,7 +316,7 @@ def launch(
         "robocell_sim",
         "follow.launch.xml",
         "fake_target:=true",
-        *(["corridor:=true"] if scenario.name == "corridor" else []),
+        *(["corridor:=true", "interactive_rgbd:=true"] if scenario.route else []),
         *(["search_timeout:=2.0"] if scenario.name == "corner_timeout" else []),
         *(["corner:=true"] if scenario.name in {"corner_reacquisition", "corner_timeout", "corner_cancel", "blocked_search"} else []),
         f"fake_obstacle:={'true' if scenario.name in {'crossing_obstacle', 'loss_recovery'} else 'false'}",
@@ -333,7 +333,7 @@ def launch(
         "scan_source:=depth",
         *(["grid_range:=2.0"] if scenario.name == "map_expansion" else []),
         f"target_spawn:={list(target)}",
-        "target_height:=0.05" if scenario.name == "corridor" else "target_height:=0.2",
+        "target_height:=0.05" if scenario.route else "target_height:=0.2",
         f"obstacle_spawn:=[{obstacle.x}, {obstacle.y}, {obstacle.yaw}]",
         "robot_yaw:=0.0",
         f"seed:={seed}",
@@ -440,20 +440,29 @@ def execute(
     ]
     trace: list[dict[str, object]] = []
     route = deque(scenario.route)
-    if scenario.name == "corridor":
+    if scenario.route:
         def record(event: str, data: object) -> None:
             if beginning is not None:
                 trace.append({"event": event, "time": evidence.moment() - beginning, "data": data})
 
-        subscriptions.extend([
-            node.create_subscription(NavPath, "/plan", lambda path: record("plan", {
+        def plan(path: NavPath) -> None:
+            record("plan", {
                 "frame": path.header.frame_id,
-                "points": [(p.pose.position.x, p.pose.position.y) for p in path.poses],
-            }), 1),
+                "points": [(pose.pose.position.x, pose.pose.position.y) for pose in path.poses],
+            })
+
+        def navigation_status(message: GoalStatusArray) -> None:
+            record("navigation", [
+                (bytes(goal.goal_info.goal_id.uuid).hex(), goal.status)
+                for goal in message.status_list
+            ])
+
+        subscriptions.extend([
+            node.create_subscription(NavPath, "/plan", plan, 1),
             node.create_subscription(GoalStatusArray, "/navigate_to_pose/_action/status",
-                lambda msg: record("navigation", [(bytes(g.goal_info.goal_id.uuid).hex(), g.status) for g in msg.status_list]), 10),
+                                     navigation_status, 10),
             node.create_subscription(String, "/target/status",
-                lambda msg: record("visibility", msg.data), 10),
+                                     lambda msg: record("visibility", msg.data), 10),
         ])
     if scenario.name == "blocked_search":
         footprint = node.create_publisher(Polygon, "/local_costmap/footprint", 1)
@@ -798,7 +807,7 @@ def execute(
                 if scenario.name == "collision_home" and elapsed < 36.0:
                     publishers[2].publish(velocity(*manual(scenario, elapsed)))
                 velocities = command(scenario, elapsed)
-                if beginning is not None and scenario.name == "corridor":
+                if beginning is not None and scenario.route:
                     cube = evidence._state[0].target
                     velocities = (corridor_command(route, cube.x, cube.y, cube.yaw), (0.0, 0.0))
                 for publisher, speeds in zip(publishers[:2], velocities, strict=True):
@@ -826,7 +835,7 @@ def execute(
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
     samples, events = align(evidence._samples, evidence._events, beginning or 0.0)
-    if scenario.name == "corridor":
+    if scenario.route:
         with (output / "navigation.jsonl").open("w") as stream:
             for entry in trace:
                 stream.write(json.dumps(entry) + "\n")

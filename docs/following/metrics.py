@@ -69,20 +69,19 @@ def hidden(state: State) -> bool:
 
 def passage(poses: list[Pose]) -> int:
     """Count ordered crossings of the east entrance, north leg and west exit."""
-    sections = iter((
-        lambda p: 1.85 < p.x < 2.95 and 3.2 < p.y < 5.1,
-        lambda p: abs(p.x) < 0.4 and 5.1 < p.y < 6.35,
-        lambda p: -2.95 < p.x < -1.85 and 3.2 < p.y < 5.1,
-        lambda p: -2.95 < p.x < -1.85 and p.y < 2.75,
-    ))
+    sections = (
+        (1.85, 2.95, 3.2, 5.1),
+        (-0.4, 0.4, 5.1, 6.35),
+        (-2.95, -1.85, 3.2, 5.1),
+        (-2.95, -1.85, -math.inf, 2.75),
+    )
     count = 0
-    check = next(sections)
     for pose in poses:
-        if check(pose):
+        west, east, south, north = sections[count]
+        if west < pose.x < east and south < pose.y < north:
             count += 1
-            if count == 4:
+            if count == len(sections):
                 break
-            check = next(sections)
     return count
 
 
@@ -134,13 +133,23 @@ def measure(
     losses = events.get("loss", [])
     if scenario.name == "loss_recovery":
         result["stop_s"] = stopping(samples, detections, losses)
-    if scenario.name == "corridor":
-        occlusion = next((s.moment for s in samples if hidden(s.state)), None)
-        if occlusion is not None:
-            result["occlusion_s"] = occlusion
-            fresh = next((t for t in detections if t > occlusion), None)
-            if fresh is not None and any(t >= fresh for t in events.get("observed_goal", [])):
-                result["reacquisition_s"] = fresh - occlusion
+    if scenario.route:
+        delays = []
+        occlusions: set[float] = set()
+        for loss in losses:
+            previous = max((t for t in detections if t <= loss), default=loss)
+            fresh = next((t for t in detections if t > loss), math.inf)
+            if fresh not in occlusions and any(
+                previous < s.moment < fresh and hidden(s.state) for s in samples
+            ):
+                occlusions.add(fresh)
+                if any(t >= fresh for t in events.get("observed_goal", [])):
+                    delays.append(fresh - loss)
+        result["wall_losses"] = float(len(occlusions))
+        result["wall_reacquisitions"] = float(len(delays))
+        if delays:
+            result["reacquisition_s"] = max(delays)
+        result["tracking_at_exit"] = float(any(t >= scenario.duration - 1.0 for t in detections))
         result["robot_crossings"] = float(passage([s.state.robot for s in samples]))
         result["cube_crossings"] = float(passage([s.state.target for s in samples]))
     if scenario.name == "unreachable":
@@ -166,12 +175,18 @@ def measure(
             )
     if scenario.name == "corner_timeout":
         for loss in losses:
-            if loss >= 8.0 and any(sample.moment >= loss and occluded(sample.state) for sample in samples):
-                deadline = loss + 2.0
+            deadline = loss + 2.0
+            fresh = next((t for t in detections if t > loss), math.inf)
+            expiry = next((t for t in events.get("expired", []) if t > loss), math.inf)
+            if fresh <= deadline and fresh < expiry:
+                continue
+            if loss >= 8.0 and any(
+                loss <= sample.moment <= deadline and occluded(sample.state) for sample in samples
+            ):
                 result["search_updates"] = float(len(events.get("search", [])))
                 result["stopped_by_deadline"] = float(
                     stationary(samples, deadline)
-                    and any(loss < stamp <= deadline for stamp in events.get("expired", []))
+                    and expiry <= deadline
                     and not any(stamp > deadline for stamp in events.get("search", []))
                 )
                 break
@@ -307,8 +322,12 @@ def gates(
         failures.append(f"robot contacts: {int(metrics['contacts'])}, expected 0")
     if scenario.name == "collision_home" and not metrics.get("pallet_contacts"):
         failures.append("collision scenario did not hit the pallet")
-    if scenario.name == "corridor":
-        if "reacquisition_s" not in metrics:
+    if scenario.route:
+        if not metrics.get("tracking_at_exit"):
+            failures.append("Follow did not observe the cube at the exit")
+        if scenario.name == "corridor_occlusion" and not metrics.get("wall_losses"):
+            failures.append("the inner wall did not hide the tracked cube")
+        if metrics.get("wall_losses") != metrics.get("wall_reacquisitions"):
             failures.append("a wall occlusion did not lead to renewed observed following")
         for body in ("robot", "cube"):
             if metrics.get(f"{body}_crossings") != 4:
@@ -341,7 +360,7 @@ def gates(
         failures.append("search did not stop by the deadline")
     if scenario.name == "corner_reacquisition" and metrics.get("viewpoint_travel_m", 0.0) < 0.12:
         failures.append("the robot did not reacquire the target from a new viewpoint")
-    if scenario.name in {"moving_stop", "map_expansion", "corner_reacquisition", "frame_pacing", "corridor"}:
+    if scenario.name in {"moving_stop", "map_expansion", "corner_reacquisition", "frame_pacing", "corridor", "corridor_occlusion"}:
         distance = metrics.get("distance_m", math.inf)
         if not limits.distance[0] <= distance <= limits.distance[1]:
             failures.append(
