@@ -16,7 +16,15 @@ to stop the simulation.
 
 ![The robot follows the cube, searches when it disappears behind the wall, and resumes following around the corner.](docs/following/cube-follow.gif)
 
-Replay of the [corridor occlusion run](docs/following/README.md#follow-through-the-u-shaped-workshop-corridor), rendered from recorded poses. The robot detects the marker again after 6.4 seconds.
+MuJoCo replay of a ROS 2 run. [Corridor test and results](docs/following/README.md#follow-through-the-u-shaped-workshop-corridor)
+
+- **Perception and mapping.** OpenCV and RealSense D415 depth locate the cube's
+  ArUco marker. RTAB-Map runs RGB-D SLAM. An extended Kalman filter fuses
+  wheel odometry, IMU readings and RGB-D velocity estimates.
+- **Following.** Nav2 plans paths with NavFn. Regulated Pure Pursuit follows
+  the cube's observed trail around bends, and MPPI handles direct approaches.
+- **Reacquisition.** The robot picks a reachable viewpoint using the map and
+  the cube's recent motion. It finds the marker again after 6.4 seconds.
 
 ## Documentation
 
