@@ -14,7 +14,9 @@ docker compose up
 Use the control panel to drive the robot or try **Follow cube**. Press Ctrl+C
 to stop the simulation.
 
-![RoboCell in RViz and MuJoCo](docs/v0.5.gif)
+![The robot follows the cube, searches when it disappears behind the wall, and resumes following around the corner.](docs/following/cube-follow.gif)
+
+Replay of the [corridor occlusion run](docs/following/README.md#follow-through-the-u-shaped-workshop-corridor), rendered from recorded poses. The robot detects the marker again after 6.4 seconds.
 
 ## Documentation
 
