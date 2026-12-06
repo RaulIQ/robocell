@@ -8,6 +8,15 @@ nor the recorded route consumes ground truth.
 
 ## Interactive mapping
 
+From the repository root, select the scan source for Docker Compose.
+
+```console
+ROBOCELL_MODE=mapping ROBOCELL_SCAN_SOURCE=lidar docker compose up
+ROBOCELL_MODE=mapping ROBOCELL_SCAN_SOURCE=depth docker compose up
+```
+
+In a ROS 2 development environment, launch mapping directly.
+
 ```console
 source /opt/ros/jazzy/setup.bash
 python -m colcon build --symlink-install --packages-up-to robocell_sim
@@ -45,6 +54,52 @@ the image path, resolution, map origin and occupancy thresholds. Keep both
 files together. A `.posegraph`/`.data` pair saved with
 `/slam_toolbox/serialize_map` is a separate SLAM session; it does not replace
 these occupancy files for AMCL.
+
+## Map and localize with RGB-D
+
+The depth pipeline registers the 720p depth image to the 1080p color camera
+and synchronizes 960 × 540 RGB-D frames. A band around the optical axis
+produces `/scan/depth`. The scan adapter publishes `/scan/slam` in mapping
+mode and `/scan/navigation` in follow and cube modes. RTAB-Map combines
+image depth and planar scans within 3 m, treats points up to 2 cm above
+the floor as ground and projects obstacles up to 40 cm. The D415 minimum
+depth is 0.45 m. Depth mode skips the lidar driver and emulator.
+
+Each fresh depth-mapping session in Compose prints its RTAB-Map database path under
+`log/`. Stop with Ctrl+C to save it. Set
+`ROBOCELL_RTABMAP_DATABASE=/ws/log/<database>.db` to continue or localize
+against that map. Fresh databases use cloud registration. Set
+`ROBOCELL_DEPTH_CLOUD=true` when reusing a database built with cloud
+registration. For a direct ROS launch, set `scan_source:=depth` and choose
+`depth_cloud:=true` for clouds or `depth_cloud:=false` for planar scans.
+Start a fresh database to rebuild the stored occupancy grid with new
+projection settings.
+
+To try localization using the bundled workshop database, run the command below.
+Compose uses a working copy and starts the robot at the map origin.
+
+```console
+ROBOCELL_MODE=cube ROBOCELL_SCAN_SOURCE=depth ROBOCELL_LOCALIZE=true docker compose up
+```
+
+After contact, back away and turn toward previously mapped features.
+Fresh cloud maps can correct wheel drift through RGB-D matching and cloud
+registration while mapping continues. For an A/B experiment,
+`ROBOCELL_LANDMARKS=true` adds four fixtures with distinct color and geometry.
+
+Set `ROBOCELL_RECOVER=true` to try the experimental depth recovery profile.
+To test an explicit trigger with a direct launch, set `recover:=true`,
+`detect_slip:=false` and `depth_cloud:=true`, then call the recovery service
+after contact.
+
+```console
+ros2 service call /localization/recover std_srvs/srv/Empty '{}'
+```
+
+Home pauses during recovery and replans once localization is confirmed.
+Home cancels if `map → odom` stays stale for more than three seconds.
+The recovery profile has a 25-second timeout.
+See the [collision recovery experiments](../following/README.md#collision-recovery-and-home).
 
 ## Load the supplied map
 

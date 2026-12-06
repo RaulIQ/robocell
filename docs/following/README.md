@@ -7,6 +7,52 @@ arrived. Scenario time starts after prop command discovery, and every run
 has simulation and wall-clock bounds. Ground truth is used only for
 metrics, never for robot control.
 
+## Interactive following
+
+The default `docker compose up` starts cube mode with depth SLAM. The orange
+cube carries ArUco marker 0 and starts to the right of the robot, outside the
+camera's initial field of view. Select **Robot** or **Cube** in the control
+panel to route the arrow keys. Release and press the keys again after
+switching. Bring the cube into view and choose **Follow cube**. The robot
+uses the camera to estimate the target position and Nav2 to plan a path.
+**Cancel follow** ends autonomous following. With SLAM active, **Home**
+ends following and returns to the initial map pose. Use **Cancel home**
+to interrupt the return.
+
+To try RViz goals without SLAM or a static map, start follow mode.
+
+```console
+ROBOCELL_MODE=follow ROBOCELL_SCAN_SOURCE=depth docker compose up
+```
+
+In RViz, choose **Nav2 Goal** to start, then use **2D Goal Pose** to move
+the active target. Pick a position in known free space and drag to set its
+heading. Use **Cancel** in the **Navigation 2** panel to end the goal.
+Manual commands take priority while the control panel sends them. Nav2
+uses the depth-derived `/scan/navigation` for obstacle avoidance.
+
+To launch with depth SLAM in a built ROS workspace, run the command below.
+Add `fake_target:=true` for the cube and `corridor:=true` for the
+U-shaped corridor. Set `following_distance:=0.8` to change the default
+1 m stand-off distance.
+
+```console
+ros2 launch robocell_sim follow.launch.xml slam:=true scan_source:=depth
+ros2 launch robocell_sim follow.launch.xml corridor:=true slam:=true fake_target:=true
+```
+
+RTAB-Map publishes the global `/map`. Nav2 keeps its rolling costmaps in
+`odom`. When the cube is in unknown space, Follow can choose a reachable
+frontier and resume ordinary following when it has a known route to the
+stand-off point.
+
+The **ArUco target** panel displays the marker outline and ID on
+`/camera/aruco/image_raw`. The detector publishes camera-derived positions
+on `/target/pose` and detection status on `/target/status`. In RViz the
+cyan sphere shows the estimate, and the orange cube shows simulated
+ground truth. Keep the cube in reachable space, as it can pass through
+objects.
+
 ## Acceptance
 
 The limits are fixed in `scenarios.py` before the run:

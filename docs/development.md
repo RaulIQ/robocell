@@ -1,0 +1,68 @@
+# Development
+
+## Development environment
+
+Run Codex or Claude Code from the repository checkout on the host. Build the
+development image and run project commands through Docker Compose:
+
+```console
+docker compose build dev
+docker compose run --rm dev python -m pytest
+```
+
+Compose mounts the checkout at `/ws`, so the container sees edits made on
+the host. If you have an existing VS Code dev container, use
+**Dev Containers: Rebuild and Reopen in Container** to apply the new
+configuration. Review and trust the project hooks in your host checkout.
+The shared EO gate uses a dedicated Python environment on the host. Set it
+up from the repository root. With ROS 2 Jazzy on Ubuntu 24.04, use Python 3.12:
+
+```console
+source /opt/ros/jazzy/setup.bash
+python3.12 -m venv --system-site-packages .venv-eo
+.venv-eo/bin/python -m pip install --upgrade pip
+.venv-eo/bin/python -m pip install --group eo
+eo_site=$(.venv-eo/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+printf '%s\n' "$PWD/typings" > "$eo_site/robocell-typings.pth"
+```
+
+Install the Python runtime dependencies listed in the
+[Dockerfile](../docker/Dockerfile) in the host environment. With ROS still
+sourced, run the style and type checks from the repository root:
+
+```console
+.venv-eo/bin/python -m pytest --eo -o python_files= -q --tb=short
+```
+
+## Tests
+
+Run these commands in the development container.
+
+```console
+python -m colcon test --packages-up-to robocell_sim
+python -m colcon test-result --verbose
+python -m pytest
+```
+
+## Layout
+
+The `robocell_sim` package splits into four worlds. Each world keeps all its
+interfaces in one `interfaces` folder and sorts its `implementations` into one
+folder per device or subject:
+
+| Package    | Role                                       | Implementations                                        |
+| ---------- | ------------------------------------------ | ------------------------------------------------------ |
+| `hardware` | stands in for the real TurtleBot3          | `physics`, `imu`, `motor`, `wheels`, `lidar`, `camera` |
+| `robot`    | would run on a real TurtleBot3 under ROS 2 | `drive`, `motor`, `command`, `odometry`, `lidar`, `detection`, `following` |
+| `display`  | stands in for RViz and a web console       | `route`, `lidar`, `maps`, `camera`, `control`          |
+| `ros`      | carries the simulation to ROS 2            | `wiring`, `clock`, `pose`, `wheels`, `lidar`, `camera` |
+
+For example, the `Imu` interface lives in `hardware/interfaces`, while
+`hardware/implementations/imu` holds `Sensed`, which reads it from MuJoCo, and
+`Sampled`, which publishes simulated IMU measurements over ROS 2.
+
+Nothing under `robot` imports MuJoCo, and a test keeps it that way. Only `ros`
+imports ROS message types, so the other worlds test without them; ROS
+generates its message modules without types, so `ros` alone suppresses those
+type checks, line by line for mypy and by folder for Pylance.
+`main.py` wires objects from all four worlds together.
