@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 import yaml
 from defusedxml import ElementTree
 from hamcrest import assert_that, equal_to
@@ -286,7 +287,7 @@ def test_follow_displays_a_live_depth_cloud_without_mapping() -> None:
     config = yaml.safe_load((root / "rviz/follow.rviz").read_text())
     assert_that(
         (
-            launch.find("./node[@exec='point_cloud_xyz_node']") is not None,
+            launch.find(".//composable_node[@name='point_cloud_xyz_node']") is not None,
             [
                 (display["Topic"]["Value"], display["Decay Time"])
                 for display in config["Visualization Manager"]["Displays"]
@@ -331,17 +332,17 @@ def test_follow_decimates_only_the_display_cloud() -> None:
             [
                 param.get("value")
                 for param in launch.findall(
-                    "./node[@exec='crop_decimate_node']/param[@name='decimation_x']"
+                    ".//composable_node[@name='depth_preview']/param[@name='decimation_x']"
                 )
             ],
             [
                 param.get("value")
                 for param in launch.findall(
-                    "./node[@exec='crop_decimate_node']/param[@name='decimation_y']"
+                    ".//composable_node[@name='depth_preview']/param[@name='decimation_y']"
                 )
             ],
             launch.findall(
-                "./node[@exec='point_cloud_xyz_node']/remap[@from='image_rect']"
+                ".//composable_node[@name='point_cloud_xyz_node']/remap[@from='image_rect']"
             )[0].get("to"),
             launch.findall(
                 "./node[@exec='depthimage_to_laserscan_node']/remap[@from='depth']"
@@ -368,20 +369,18 @@ def test_follow_observes_aruco_instead_of_ground_truth() -> None:
             launch.findall("./include/arg[@name='target_topic']")[0].get("value"),
             [
                 remap.get("to")
-                for remap in launch.findall("./node[@exec='register_node']/remap")
+                for remap in launch.findall(".//composable_node[@name='register_node']/remap")
                 if remap.get("from") in {"depth/image_rect", "rgb/camera_info"}
             ],
-            launch.findall("./node[@exec='aruco.py']/param[@name='marker_id']")[0].get(
-                "value"
-            ),
-            "robocell_sim/aruco.py" in (root / "setup.py").read_text(),
+            launch.findall(
+                ".//composable_node[@name='aruco']/param[@name='marker_id']"
+            )[0].get("value"),
         ),
         equal_to(
             (
                 "/target/ground_truth",
                 ["/camera/depth/image_raw", "/camera/camera_info"],
                 "$(var marker_id)",
-                True,
             )
         ),
         "the follow launch did not use ArUco observations",
@@ -697,14 +696,86 @@ def test_follow_enables_both_probes_only_when_profiling() -> None:
         (
             [arg.get("default") for arg in launch.findall("./arg[@name='profile']")],
             [
-                (node.get("exec"), param.get("name"))
-                for node in launch.iter("node")
+                (node.get("name"), param.get("name"))
+                for node in launch.iter()
                 for param in node.findall("./param[@value='$(var profile)']")
             ],
         ),
         equal_to((
             ["false"],
-            [("aruco.py", "profile"), ("controller_server", "FollowPath.TargetCritic.profile")],
+            [("aruco", "profile"), ("controller_server", "FollowPath.TargetCritic.profile")],
         )),
         "the launch did not opt both probes into the same profile",
+    )
+
+
+def test_follow_composes_the_camera_pipeline_in_the_rgbd_container() -> None:
+    """Both branches of the image pipeline use intra-process delivery."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
+    assert_that(
+        sorted(
+            node.attrib["plugin"]
+            for node in launch.findall(
+                "./load_composable_node[@target='/rgbd_container']/composable_node"
+                "/extra_arg[@name='use_intra_process_comms'][@value='true']/.."
+            )
+        ),
+        equal_to([
+            "depth_image_proc::PointCloudXyzNode",
+            "depth_image_proc::RegisterNode",
+            "image_proc::CropDecimateNode",
+            "robocell_follow::Aruco",
+        ]),
+        "the image components did not share the RGB-D container",
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "slam", "cube", "expected"),
+    [
+        ("lidar", "true", "true", "true"),
+        ("lidar", "true", "false", "false"),
+        ("lidar", "false", "true", "true"),
+        ("lidar", "false", "false", "false"),
+        ("depth", "true", "true", "false"),
+        ("depth", "true", "false", "false"),
+        ("depth", "false", "true", "true"),
+        ("depth", "false", "false", "true"),
+    ],
+)
+def test_follow_starts_a_container_only_when_the_camera_needs_one(
+    source: str, slam: str, cube: str, expected: str
+) -> None:
+    """Depth SLAM supplies its own container and lidar only needs one for the cube."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
+    condition = launch.findall("./node_container[@name='rgbd_container']")[0].attrib["if"]
+    context = LaunchContext()
+    context.launch_configurations.update(scan_source=source, slam=slam, fake_target=cube)
+    assert_that(
+        perform_substitutions(context, parse_substitution(condition)).lower(),
+        equal_to(expected),
+        "the camera container was missing or duplicated",
+    )
+
+
+@pytest.mark.parametrize("cube", ["true", "false"])
+def test_follow_registers_depth_once_during_depth_slam(cube: str) -> None:
+    """The cube and RTAB-Map must never both register the same image."""
+    root = Path(__file__).parents[1] / "launch"
+    launch = ElementTree.parse(root / "follow.launch.xml")
+    mapping = ElementTree.parse(root / "rtabmap.launch.xml")
+    context = LaunchContext()
+    context.launch_configurations["fake_target"] = cube
+    context.launch_configurations["register_depth"] = perform_substitutions(
+        context,
+        parse_substitution(launch.findall(".//arg[@name='register_depth']")[0].attrib["value"]),
+    )
+    assert_that(
+        sum(
+            perform_substitutions(context, parse_substitution(node.attrib["if"])).lower() == "true"
+            for tree in (launch, mapping)
+            for node in tree.findall(".//composable_node[@plugin='depth_image_proc::RegisterNode']")
+        ),
+        equal_to(1),
+        "the camera did not have exactly one registration publisher",
     )
