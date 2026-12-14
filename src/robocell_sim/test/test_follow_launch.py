@@ -688,3 +688,23 @@ def test_interactive_depth_scan_reports_the_camera_period() -> None:
         equal_to(0.068),
         "the depth scan advertised a different frame interval",
     )
+
+
+def test_follow_enables_both_probes_only_when_profiling() -> None:
+    """A profile needs both the camera observation and the MPPI input."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
+    assert_that(
+        (
+            [arg.get("default") for arg in launch.findall("./arg[@name='profile']")],
+            [
+                (node.get("exec"), param.get("name"))
+                for node in launch.iter("node")
+                for param in node.findall("./param[@value='$(var profile)']")
+            ],
+        ),
+        equal_to((
+            ["false"],
+            [("aruco.py", "profile"), ("controller_server", "FollowPath.TargetCritic.profile")],
+        )),
+        "the launch did not opt both probes into the same profile",
+    )

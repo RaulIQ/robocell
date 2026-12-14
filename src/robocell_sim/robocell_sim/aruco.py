@@ -7,10 +7,12 @@ from collections.abc import Callable
 import cv2
 import rclpy
 from cv_bridge import CvBridge
-from message_filters import ApproximateTimeSynchronizer, Subscriber  # type: ignore[import-untyped]  # ROS generates message modules without types
+from message_filters import ApproximateTimeSynchronizer, SimpleFilter, Subscriber  # type: ignore[import-untyped]  # ROS generates message modules without types
 from rclpy.impl.rcutils_logger import RcutilsLogger
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.time import Time
 from rclpy.utilities import try_shutdown
+from sensor_msgs.msg import TimeReference
 
 from robocell_sim.robot.implementations.detection.detection import Detected
 from robocell_sim.robot.implementations.detection.projection import Projected
@@ -74,16 +76,39 @@ target = Sighted(
 )
 located = Located(buffer, frame, target, deque(maxlen=16))
 node.create_timer(0.02, lambda: located.flush(recent))
+observe: Callable[[PoseStamped], None] = located
+if settings.flag("profile", default=False):
+    camera = node.create_publisher(PoseStamped, "/profile/camera", 10)
+    frames = node.create_publisher(TimeReference, "/profile/rgb", 10)
+    images = SimpleFilter()
+
+    def receive(image: Image, info: dict[str, int]) -> None:
+        frames.publish(
+            TimeReference(
+                header=image.header,
+                time_ref=Time(nanoseconds=info["source_timestamp"]).to_msg(),
+            )
+        )
+        images.signalMessage(image)
+
+    node.create_subscription(Image, "/camera/image_raw", receive, qos_profile_sensor_data)
+
+    def trace(goal: PoseStamped) -> None:
+        located(goal)
+        camera.publish(goal)
+
+    observe = trace
+else:
+    images = Subscriber(
+        node, Image, "/camera/image_raw", qos_profile=qos_profile_sensor_data
+    )
 survey = Surveyed(
     recent,
     observed,
     (bridge, annotated),
-    (located, target.report),
+    (observe, target.report),
 )
 
-images = Subscriber(
-    node, Image, "/camera/image_raw", qos_profile=qos_profile_sensor_data
-)
 depths = Subscriber(
     node,
     Image,

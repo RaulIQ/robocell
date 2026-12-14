@@ -22,7 +22,8 @@ import matplotlib.pyplot as plt
 from action_msgs.msg import GoalStatus, GoalStatusArray  # type: ignore[import-untyped]
 from geometry_msgs.msg import Point32, Polygon, PoseStamped, Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
-from nav_msgs.msg import OccupancyGrid, Odometry, Path as NavPath  # type: ignore[import-untyped]  # ROS generates message modules without types
+from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
+from nav_msgs.msg import Path as NavPath
 from rclpy.action.client import ActionClient, ClientGoalHandle
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
@@ -54,6 +55,7 @@ from std_srvs.srv import Empty
 
 from docs.following.metrics import Pose, Sample, State, gates, measure
 from docs.following.pacing import Pacing
+from docs.following.profile import Profile
 from docs.following.report import Record
 from docs.following.scenarios import (
     LIMITS,
@@ -355,6 +357,8 @@ def execute(
     database: Path | None = None,
     depth_cloud: bool | None = None,
     visual_fusion: bool = False,
+    profile: bool = False,
+    interactive: bool = False,
 ) -> Record:
     """Run one scenario and save raw evidence beside its computed outcome."""
     output.mkdir(parents=True, exist_ok=False)
@@ -370,6 +374,10 @@ def execute(
         visual_fusion=visual_fusion,
         database=database if database is not None else output / "rtabmap.db",
     )
+    if interactive and not scenario.route:
+        commandline.append("interactive_rgbd:=true")
+    if profile:
+        commandline.append("profile:=true")
     (output / "command.txt").write_text(shlex.join(commandline) + "\n")
     environment = {**os.environ, "ROS_DOMAIN_ID": str(domain)}
     evidence = collector(scenario)
@@ -384,6 +392,7 @@ def execute(
         if scenario.name == "collision_home" and recovery else None
     )
     pacing = Pacing(node) if scenario.name == "frame_pacing" else None
+    probe = Profile(node) if profile else None
     impact_sent = False
     publishers = (
         node.create_publisher(Twist, "/cube/cmd_vel", 1),
@@ -725,6 +734,7 @@ def execute(
     home_cancelled = False
     home_sent = False
     beginning: float | None = None
+    duration = 0.0
     with (output / "launch.log").open("w") as stream:
         process = subprocess.Popen(
             commandline,
@@ -757,6 +767,8 @@ def execute(
                     )
                 ):
                     beginning = evidence.moment()
+                    if probe is not None:
+                        probe.sample()
                     print(
                         f"Scenario starts at simulation {beginning:.3f} s",
                         flush=True,
@@ -818,6 +830,9 @@ def execute(
                 beginning is not None
                 and evidence.moment() - beginning >= scenario.duration
             )
+            if probe is not None and beginning is not None:
+                probe.sample()
+                duration = evidence.moment() - beginning
             for publisher in publishers:
                 publisher.publish(Twist())
             rclpy.spin_once(node, timeout_sec=0.05)
@@ -861,6 +876,10 @@ def execute(
                 path[-1].x - path[0].x, path[-1].y - path[0].y
             )
     failures = gates(scenario, metrics, LIMITS, recovery=recovery)
+    if probe is not None and beginning is not None:
+        metrics.update(probe.report(output, duration))
+        if not metrics["matched_commands"]:
+            failures.append("No velocity command matched a scored frame")
     if home is not None:
         with (output / "localization.jsonl").open("w") as stream:
             for entry in trace:

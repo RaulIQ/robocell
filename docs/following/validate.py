@@ -12,15 +12,15 @@ from docs.following.execution import execute
 from docs.following.report import write
 from docs.following.scenarios import (
     LIMITS,
+    blocked_search,
     collision_return,
     corner,
-    corridor,
-    corner_timeout,
     corner_cancel,
-    blocked_search,
+    corner_timeout,
+    corridor,
     expansion,
-    pacing,
     home_return,
+    pacing,
     scenarios,
     target_origin,
 )
@@ -47,6 +47,14 @@ def main() -> int:
         help="Keep the MuJoCo viewer open without RViz when using --show",
     )
     parser.add_argument("--show", action="store_true")
+    parser.add_argument(
+        "--interactive-rgbd", action="store_true",
+        help="Use the interactive camera cadence even in headless mode",
+    )
+    parser.add_argument(
+        "--profile", action="store_true",
+        help="Record per-process CPU and the RGB-to-command path",
+    )
     parser.add_argument(
         "--slam",
         action="store_true",
@@ -101,6 +109,8 @@ def main() -> int:
         "changes_sha256": hashlib.sha256(changes).hexdigest(),
         "limits": asdict(LIMITS),
         "control": "ros",
+        "profile": arguments.profile,
+        "interactive_rgbd": arguments.interactive_rgbd,
         "robot_spawn": [-2.1, -2.5, 0.0],
         "target_spawn": [*target_origin(selected[0])[:2], 0.05 if selected[0].route else 0.2, 0.0],
         "show": arguments.show,
@@ -135,6 +145,8 @@ def main() -> int:
             database=arguments.database,
             depth_cloud=arguments.depth_cloud,
             visual_fusion=arguments.visual_fusion,
+            profile=arguments.profile,
+            interactive=arguments.interactive_rgbd,
             slam=arguments.slam or scenario in mapped,
         )
         records.append(record)
