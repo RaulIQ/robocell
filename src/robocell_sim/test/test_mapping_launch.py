@@ -415,7 +415,7 @@ def test_cloud_mapping_keeps_loop_links_available_for_statistics() -> None:
 
 
 def test_depth_slam_shares_rgbd_frames_inside_one_process() -> None:
-    """All three RTAB-Map components share their RGB-D transport."""
+    """Registration and RTAB-Map share their RGB-D transport."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
     containers = launch.findall(
         "./node_container[@pkg='rclcpp_components'][@exec='component_container_mt']"
@@ -433,10 +433,11 @@ def test_depth_slam_shares_rgbd_frames_inside_one_process() -> None:
         ],
         equal_to(
             [[
+                ("depth_image_proc::RegisterNode", "register_node"),
                 ("rtabmap_sync::RGBDSync", "rgbd_sync"),
                 ("rtabmap_odom::RGBDOdometry", "rgbd_odometry"),
                 ("rtabmap_slam::CoreWrapper", "rtabmap"),
             ]]
         ),
-        "depth SLAM did not share frames between the three RTAB-Map components",
+        "depth SLAM did not share frames between registration and RTAB-Map",
     )

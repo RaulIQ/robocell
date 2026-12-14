@@ -96,35 +96,42 @@
     <remap from="depth_camera_info" to="/camera/depth/camera_info"/>
     <remap from="scan" to="/scan/depth"/>
   </node>
-  <node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="image_proc" exec="crop_decimate_node" name="depth_preview" output="screen">
-    <param name="use_sim_time" value="true"/>
-    <param name="decimation_x" value="4"/>
-    <param name="decimation_y" value="4"/>
-    <param name="queue_size" value="1"/>
-    <remap from="in/image_raw" to="/camera/depth/image_raw"/>
-    <remap from="out/image_raw" to="/camera/depth/preview/image_raw"/>
-  </node>
-  <node if="$(var fake_target)" pkg="depth_image_proc" exec="register_node" output="screen">
-    <param name="use_sim_time" value="true"/>
-    <param name="fill_upsampling_holes" value="true"/>
-    <remap from="depth/image_rect" to="/camera/depth/image_raw"/>
-    <remap from="depth/camera_info" to="/camera/depth/camera_info"/>
-    <remap from="rgb/camera_info" to="/camera/camera_info"/>
-    <remap from="depth_registered/image_rect" to="/camera/depth_registered/image_raw"/>
-  </node>
-  <node if="$(var fake_target)" pkg="robocell_sim" exec="aruco.py" output="screen">
-    <param name="profile" value="$(var profile)"/>
-    <param name="use_sim_time" value="true"/>
-    <param name="marker_id" value="$(var marker_id)"/>
-    <param name="target_frame" value="odom"/>
-  </node>
-  <node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="depth_image_proc" exec="point_cloud_xyz_node" output="screen">
-    <param name="use_sim_time" value="true"/>
-    <param name="queue_size" value="1"/>
-    <remap from="image_rect" to="/camera/depth/preview/image_raw"/>
-    <remap from="camera_info" to="/camera/depth/preview/camera_info"/>
-    <remap from="points" to="/camera/depth/points"/>
-  </node>
+  <node_container if="$(eval &quot;('$(var scan_source)' == 'depth' and '$(var slam)' != 'true') or ('$(var scan_source)' == 'lidar' and '$(var fake_target)' == 'true')&quot;)" pkg="rclcpp_components" exec="component_container_mt" name="rgbd_container" namespace="" output="screen"/>
+  <load_composable_node target="/rgbd_container">
+    <composable_node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="image_proc" plugin="image_proc::CropDecimateNode" name="depth_preview">
+      <extra_arg name="use_intra_process_comms" value="true"/>
+      <param name="use_sim_time" value="true"/>
+      <param name="decimation_x" value="4"/>
+      <param name="decimation_y" value="4"/>
+      <param name="queue_size" value="1"/>
+      <remap from="in/image_raw" to="/camera/depth/image_raw"/>
+      <remap from="out/image_raw" to="/camera/depth/preview/image_raw"/>
+    </composable_node>
+    <composable_node if="$(var fake_target)" pkg="depth_image_proc" plugin="depth_image_proc::RegisterNode" name="register_node">
+      <extra_arg name="use_intra_process_comms" value="true"/>
+      <param name="use_sim_time" value="true"/>
+      <param name="fill_upsampling_holes" value="true"/>
+      <remap from="depth/image_rect" to="/camera/depth/image_raw"/>
+      <remap from="depth/camera_info" to="/camera/depth/camera_info"/>
+      <remap from="rgb/camera_info" to="/camera/camera_info"/>
+      <remap from="depth_registered/image_rect" to="/camera/depth_registered/image_raw"/>
+    </composable_node>
+    <composable_node if="$(var fake_target)" pkg="robocell_follow" plugin="robocell_follow::Aruco" name="aruco">
+      <extra_arg name="use_intra_process_comms" value="true"/>
+      <param name="profile" value="$(var profile)"/>
+      <param name="use_sim_time" value="true"/>
+      <param name="marker_id" value="$(var marker_id)"/>
+      <param name="target_frame" value="odom"/>
+    </composable_node>
+    <composable_node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="depth_image_proc" plugin="depth_image_proc::PointCloudXyzNode" name="point_cloud_xyz_node">
+      <extra_arg name="use_intra_process_comms" value="true"/>
+      <param name="use_sim_time" value="true"/>
+      <param name="queue_size" value="1"/>
+      <remap from="image_rect" to="/camera/depth/preview/image_raw"/>
+      <remap from="camera_info" to="/camera/depth/preview/camera_info"/>
+      <remap from="points" to="/camera/depth/points"/>
+    </composable_node>
+  </load_composable_node>
   <node pkg="robocell_sim" exec="approached.py" output="screen">
     <param name="use_sim_time" value="true"/>
     <param name="slam" value="$(var slam)"/>

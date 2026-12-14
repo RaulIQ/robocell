@@ -106,13 +106,18 @@ versioned.
 
 With SLAM and Follow active, the robot keeps the past 1.5 seconds of target
 observations in odometry. It transforms both ends of that interval into the
-current map together when it chooses a search direction. After losing the
-configured ArUco marker, it chooses a connected free viewpoint near the
-last track. It scores candidate
-positions by the visible portion of the projected corridor and estimated travel
-time. On an incomplete map it can use a reachable frontier. Nav2 drives to
-the viewpoint and turns the camera along the track. A fresh detection of the
-configured marker restores the ordinary stand-off goal.
+current map together when it chooses a search direction. The robot waits
+for another sighting if the target moved less than 10 cm, its last position
+is at most 12 cm beyond the requested stand-off, and the robot faces it
+within 0.25 radians. Moving forward in that situation could drive into
+the obstacle hiding the marker.
+
+Otherwise, including when the marker disappears near the edge of the
+image, the robot chooses a connected free viewpoint near the last track.
+It scores positions by the visible portion of the projected corridor and
+estimated travel time. On an incomplete map it can use a reachable frontier.
+Nav2 drives to the viewpoint and turns the camera along the track. A fresh
+detection of the configured marker restores the ordinary stand-off goal.
 
 The `search_timeout` launch argument defaults to 16 simulated seconds from
 the last observation. STOP and Cancel follow cancel the active Nav2 goal.

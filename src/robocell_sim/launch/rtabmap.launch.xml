@@ -9,15 +9,16 @@
   <arg name="scan_topic" default="/scan/slam" description="Time-aligned planar scan for registration"/>
   <arg name="rgbd_output" default="/camera/rgbd_image" description="Output topic for synchronized RGB-D frames"/>
   <let name="cloud_mapping" value="$(eval &quot;'true' if '$(var depth_cloud)' == 'true' and '$(var recover)' == 'false' and '$(var localize)' == 'false' else 'false'&quot;)"/>
-  <node if="$(var register_depth)" pkg="depth_image_proc" exec="register_node" output="screen">
-    <param name="use_sim_time" value="true"/>
-    <param name="queue_size" value="10"/>
-    <remap from="depth/image_rect" to="/camera/depth/image_raw"/>
-    <remap from="depth/camera_info" to="/camera/depth/camera_info"/>
-    <remap from="rgb/camera_info" to="/camera/camera_info"/>
-    <remap from="depth_registered/image_rect" to="/camera/depth_registered/image_raw"/>
-  </node>
   <node_container pkg="rclcpp_components" exec="component_container_mt" name="rgbd_container" namespace="" output="screen">
+    <composable_node if="$(var register_depth)" pkg="depth_image_proc" plugin="depth_image_proc::RegisterNode" name="register_node">
+      <extra_arg name="use_intra_process_comms" value="true"/>
+      <param name="use_sim_time" value="true"/>
+      <param name="queue_size" value="10"/>
+      <remap from="depth/image_rect" to="/camera/depth/image_raw"/>
+      <remap from="depth/camera_info" to="/camera/depth/camera_info"/>
+      <remap from="rgb/camera_info" to="/camera/camera_info"/>
+      <remap from="depth_registered/image_rect" to="/camera/depth_registered/image_raw"/>
+    </composable_node>
     <composable_node pkg="rtabmap_sync" plugin="rtabmap_sync::RGBDSync" name="rgbd_sync">
       <extra_arg name="use_intra_process_comms" value="true"/>
       <param name="use_sim_time" value="true"/>

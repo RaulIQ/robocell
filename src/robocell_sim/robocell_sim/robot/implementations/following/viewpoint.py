@@ -2,11 +2,22 @@
 
 from collections import deque
 from collections.abc import Sequence
-from math import ceil, dist, hypot
+from math import atan2, ceil, dist, hypot
 
 from robocell_sim.robot.implementations.following.boundary import (
     Boundary, Cell, adjacent, coordinate, inside, walkable,
 )
+
+
+def settled(
+    previous: tuple[float, float], last: tuple[float, float], distance: float,
+) -> bool:
+    """Hold position for a nearly stationary target centered in the robot frame."""
+    return (
+        dist(previous, last) < 0.1
+        and hypot(*last) <= distance + 0.12
+        and abs(atan2(last[1], last[0])) <= 0.25
+    )
 
 
 def clear(cells: Sequence[int], width: int, start: Cell, end: Cell) -> bool:
