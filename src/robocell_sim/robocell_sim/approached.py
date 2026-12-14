@@ -15,8 +15,9 @@ from std_msgs.msg import Bool, String
 
 from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.robot.implementations.following.approached import Approached, route
+from robocell_sim.robot.implementations.following.viewpoint import settled
 from robocell_sim.ros.implementations.clock.timed import Timed
-from robocell_sim.ros.implementations.pose.frontier import Frontiers, forward
+from robocell_sim.ros.implementations.pose.frontier import Frontiers, forward, inverse
 from robocell_sim.ros.implementations.pose.goal import Goal
 from robocell_sim.ros.implementations.pose.offered import Offered
 from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
@@ -122,12 +123,14 @@ def seek() -> None:
         return
     if not viewpoints:
         try:
-            robot = buffer.lookup_transform("map", "base_footprint", Time()).transform.translation
+            robot = buffer.lookup_transform("map", "base_footprint", Time()).transform
             transform = buffer.lookup_transform("map", "odom", Time()).transform
-            viewpoints.append(search_pose(
-                maps[-1], (robot.x, robot.y), forward(history[0][1], transform),
-                forward(history[-1][1], transform), failed,
-            ))
+            position = (robot.translation.x, robot.translation.y)
+            previous = forward(history[0][1], transform)
+            last = forward(history[-1][1], transform)
+            if settled(inverse(previous, robot), inverse(last, robot), distance):
+                return
+            viewpoints.append(search_pose(maps[-1], position, previous, last, failed))
         except (TransformException, UnreachableError) as error:
             node.get_logger().info(str(error), throttle_duration_sec=2.0)
             return

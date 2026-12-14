@@ -1,10 +1,11 @@
 # RGB-D and ArUco composition
 
-In the #209 trials, composing depth processing and C++ ArUco reduced total
+In the initial #209 trials at `9bbf348`, composing depth processing and C++ ArUco reduced total
 CPU by 19% during cube motion and cut median RGB-to-command latency from
 94 to 76 ms. The p95 time to publish a target increased from 62 to 106 ms.
 All three variants failed the occlusion test. The full pipeline recorded
-three contacts, up from one in the baseline.
+three contacts, up from one in the baseline. See the [follow-up checks](#follow-up-checks)
+for the changes to search and transport.
 
 ## Launch modes
 
@@ -181,3 +182,57 @@ from `/proc` at both ends of each measurement window.
 | Occlusion A | 77.53 | 32.53 / 4.07 / 3.50 | 98.97 | 68.40 | 7.77 | 42.80 | 460.42 |
 | Occlusion B | 112.68 | — | 77.35 | 65.79 | 7.53 | 40.23 | 429.47 |
 | Occlusion C | 136.51 | — | — | 60.37 | 7.57 | 39.60 | 365.87 |
+
+## Follow-up checks
+
+The same seed produced two contact reports on a repeat of C. The first loss
+occurred at 11.26 s. At 11.46 s the robot started to search straight ahead
+while the obstacle was approaching. The first contact followed at 13.70 s.
+The earlier trials also made contact at about 13.7 s. The number of later
+reports varied while the obstacle and the robot remained close together.
+
+The robot now holds position when the [last track](README.md#reacquiring-the-cube-around-a-corner)
+is too short to establish a direction and it is already within the follow
+distance and heading tolerances. The original search deadline still applies.
+This decision uses the observed target and TF. The obstacle's ground truth
+is available only to the validator.
+
+A separate trace of the unmodified launch found 59 camera observations
+that took more than 65 ms from RGB publication. For 54 of those, the ArUco
+callback receiving registered depth had yet to start at 65 ms. Its median
+start time across the 59 was 94 ms, with a further 10 ms to publish the
+camera pose. Several depth and calibration messages arrived together after
+the next RGB frame.
+
+Compose now asks Cyclone DDS for a 4 MiB receive buffer. The request leaves
+the minimum unset so hosts can grant less. On this host `ss -unamp` showed
+the Linux receive limit for the component process increasing from 2 MiB to
+8 MiB. Two runs with only the search change already achieved RGB-to-pose
+p95 values of 45.80 and 43.66 ms. The latter still recorded 31 socket
+drops. The delays were intermittent, so a single low p95 cannot establish
+the effect of the buffer size.
+
+Two repetitions of both [profiled scenarios](control.md) used the updated
+Compose service and checked target displacement and distance before
+searching. Each run passed. The sampled component sockets showed no drops,
+and visual odometry logged no image drops in these runs.
+
+| Run | Matched poses | RGB to camera p95 (ms) | RGB to pose median / p95 (ms) | Contacts | Physical recovery (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Moving 1 | 382 | 36.01 | 35.67 / 43.93 | 0 | — |
+| Moving 2 | 382 | 37.46 | 36.32 / 44.41 | 0 | — |
+| Occlusion 1 | 244 | 36.67 | 35.85 / 44.13 | 0 | 0.500 |
+| Occlusion 2 | 217 | 37.13 | 36.79 / 43.96 | 0 | 0.464 |
+
+Waiting kept the robot clear of the obstacle but extended the longest
+completed loss to 10.89 and 12.71 s. In both runs the robot stopped within
+0.516 s of the last observation. The few commands matched during occlusion
+often reused older observations. RGB-to-command p95 reached 419 ms (12/60
+commands matched) and 469 ms (6/28), up from 158 ms (25/248) in C.
+
+An unprofiled occlusion run with seed 175 also passed with zero contacts,
+a stop time of 0.508 s and physical recovery in 0.432 s. In the corner
+scenario with seed 192, the distance check alone stopped the search
+when the stationary cube disappeared near the edge of the image. The
+heading check keeps the search active outside the 0.25 radian tolerance
+of the follow controller.
