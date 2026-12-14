@@ -466,6 +466,10 @@ grid, live depth scans and the production Home behavior tree. Nav2 succeeded
 seeds 174–176 also returned Home when run sequentially. Concurrent runs
 had sensor and costmap timeouts and did not all complete.
 
+## Control loop profiling
+
+The [control loop profile](control.md) measures RGB-to-command latency, target visibility, horizontal centering error and CPU use during motion and occlusion.
+
 ## Interactive frame pacing
 
 Run this from the repository root with the display available. Use a fresh

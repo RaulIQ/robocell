@@ -18,6 +18,11 @@ class TargetCritic final : public CriticFunction
 
   void initialize() override
   {
+    bool profile;
+    parameters_handler_->getParamGetter(name_)(profile, "profile", false, ParameterType::Static);
+    if (profile) {
+      trace_ = rclcpp::create_publisher<Pose>(parent_.lock(), "/profile/score", rclcpp::QoS(10));
+    }
     subscription_ = parent_.lock()->create_subscription<Pose>(
       "/target/pose", rclcpp::QoS(1),
       [this](Pose::ConstSharedPtr pose) {std::atomic_store(&target_, std::move(pose));});
@@ -38,6 +43,9 @@ class TargetCritic final : public CriticFunction
     if (age < 0.0 || age > 0.5 || !std::isfinite(position.x) || !std::isfinite(position.y)) {
       return;
     }
+    if (trace_) {
+      trace_->publish(*target);
+    }
     const auto & trajectories = data.trajectories;
     const robocell_follow::View view{0.35f, 0.076f};
     const size_t stride = 4;
@@ -56,6 +64,7 @@ class TargetCritic final : public CriticFunction
   }
 
   Pose::ConstSharedPtr target_;
+  rclcpp::Publisher<Pose>::SharedPtr trace_;
   rclcpp::Subscription<Pose>::SharedPtr subscription_;
 };
 
