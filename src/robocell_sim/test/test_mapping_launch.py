@@ -146,13 +146,13 @@ def test_mapping_launch_registers_and_synchronizes_rgbd_frames() -> None:
     output = next(arg.get("default") for arg in launch.iter("arg") if arg.get("name") == "rgbd_output")
     nodes = [
         node
-        for node in launch.iter("node")
+        for node in launch.iter()
         if node.get("pkg") in {"depth_image_proc", "rtabmap_sync"}
     ]
     assert_that(
         [
             (
-                node.get("exec"),
+                node.get("name", node.get("exec")),
                 {
                     parameter.get("name"): parameter.get("value")
                     for parameter in node.iter("param")
@@ -202,13 +202,13 @@ def test_mapping_launch_uses_visual_pose_without_duplicate_odom_tf() -> None:
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
     nodes = [
         node
-        for node in launch.iter("node")
-        if node.get("exec") in {"rgbd_odometry", "rtabmap"}
+        for node in launch.iter("composable_node")
+        if node.get("name") in {"rgbd_odometry", "rtabmap"}
     ]
     assert_that(
         [
             (
-                node.get("exec"),
+                node.get("name"),
                 {
                     parameter.get("name"): parameter.get("value")
                     for parameter in node.iter("param")
@@ -269,7 +269,7 @@ def test_mapping_launch_uses_visual_pose_without_duplicate_odom_tf() -> None:
 def test_mapping_launch_projects_filtered_rgbd_depth_to_the_rtabmap_grid() -> None:
     """RTAB-Map builds the planar grid using obstacle heights in the depth frame."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
-    node = launch.find("./node[@exec='rtabmap']")
+    node = launch.find("./node_container/composable_node[@name='rtabmap']")
     assert_that(
         {
             parameter.get("name"): parameter.get("value")
@@ -294,7 +294,7 @@ def test_mapping_launch_projects_filtered_rgbd_depth_to_the_rtabmap_grid() -> No
 def test_mapping_launch_keeps_the_planar_scan_for_registration() -> None:
     """RTAB-Map consumes the planar scan alongside RGB-D frames."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
-    node = launch.find("./node[@exec='rtabmap']")
+    node = launch.find("./node_container/composable_node[@name='rtabmap']")
     assert_that(
         (
             node.find("param[@name='subscribe_scan']").get("value"),
@@ -317,7 +317,7 @@ def test_mapping_launch_keeps_the_planar_scan_for_registration() -> None:
 def test_recovery_loads_all_map_nodes() -> None:
     """Localization and recovery can match beyond the last estimated pose."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
-    node = launch.find("./node[@exec='rtabmap']")
+    node = launch.find("./node_container/composable_node[@name='rtabmap']")
     parameters = {param.get("name"): param.get("value") for param in node.iter("param")}
     assert_that(
         (
@@ -348,7 +348,7 @@ def test_recovery_accepts_sparse_visual_matches_with_confirmation() -> None:
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
     parameters = {
         parameter.get("name"): parameter.get("value")
-        for parameter in launch.find("./node[@exec='rtabmap']").iter("param")
+        for parameter in launch.find("./node_container/composable_node[@name='rtabmap']").iter("param")
     }
     assert_that(
         parameters.get("Vis/MinInliers"),
@@ -362,7 +362,7 @@ def test_recovery_accepts_sparse_visual_matches_with_confirmation() -> None:
 def test_mapping_launch_uses_planar_icp_for_rgbd_scan_registration() -> None:
     """Mapping and localization use planar ICP with separate search limits."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
-    node = launch.find("./node[@exec='rtabmap']")
+    node = launch.find("./node_container/composable_node[@name='rtabmap']")
     parameters = {param.get("name"): param.get("value") for param in node.iter("param")}
     assert_that(
         (
@@ -400,7 +400,7 @@ def test_cloud_mapping_keeps_loop_links_available_for_statistics() -> None:
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
     parameters = {
         parameter.get("name"): parameter.get("value")
-        for parameter in launch.find("./node[@exec='rtabmap']").iter("param")
+        for parameter in launch.find("./node_container/composable_node[@name='rtabmap']").iter("param")
     }
     assert_that(
         tuple(parameters.get(name) for name in (
@@ -411,4 +411,32 @@ def test_cloud_mapping_keeps_loop_links_available_for_statistics() -> None:
             "'0.0'",
         )),
         "cloud mapping could delete a loop link needed for statistics",
+    )
+
+
+def test_depth_slam_shares_rgbd_frames_inside_one_process() -> None:
+    """All three RTAB-Map components share their RGB-D transport."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/rtabmap.launch.xml")
+    containers = launch.findall(
+        "./node_container[@pkg='rclcpp_components'][@exec='component_container_mt']"
+    )
+    assert_that(
+        [
+            [
+                (node.get("plugin"), node.get("name"))
+                for node in container.findall(
+                    "./composable_node/extra_arg[@name='use_intra_process_comms']"
+                    "[@value='true']/.."
+                )
+            ]
+            for container in containers
+        ],
+        equal_to(
+            [[
+                ("rtabmap_sync::RGBDSync", "rgbd_sync"),
+                ("rtabmap_odom::RGBDOdometry", "rgbd_odometry"),
+                ("rtabmap_slam::CoreWrapper", "rtabmap"),
+            ]]
+        ),
+        "depth SLAM did not share frames between the three RTAB-Map components",
     )
