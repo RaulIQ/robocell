@@ -96,19 +96,11 @@
       <param name="profile" value="$(var profile)"/>
     </composable_node>
   </node_container>
+  <include if="$(equals $(var scan_source) depth)" file="$(find-pkg-share robocell_sim)/launch/depth_scan.launch.xml">
+    <arg name="container" value="/rgbd_container"/>
+    <arg name="period" value="$(if $(var interactive_rgbd) 0.068 0.034)"/>
+  </include>
   <load_composable_node target="/rgbd_container">
-    <composable_node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="robocell_scan" plugin="robocell_scan::Depth" name="depth_scan">
-      <extra_arg name="use_intra_process_comms" value="true"/>
-      <param name="use_sim_time" value="true"/>
-      <param name="output_frame" value="camera_depth_frame"/>
-      <param name="range_min" value="0.45"/>
-      <param name="range_max" value="4.25"/>
-      <param name="scan_height" value="33"/>
-      <param name="scan_time" value="$(eval &quot;0.068 if '$(var interactive_rgbd)' == 'true' else 0.034&quot;)"/>
-      <remap from="depth" to="/camera/depth/image_raw"/>
-      <remap from="depth_camera_info" to="/camera/depth/camera_info"/>
-      <remap from="scan" to="/scan/depth"/>
-    </composable_node>
     <composable_node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="image_proc" plugin="image_proc::CropDecimateNode" name="depth_preview">
       <extra_arg name="use_intra_process_comms" value="true"/>
       <param name="use_sim_time" value="true"/>
