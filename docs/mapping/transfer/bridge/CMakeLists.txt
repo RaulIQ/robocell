@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.16)
+project(transfer_trial)
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(rclcpp_components REQUIRED)
+find_package(sensor_msgs REQUIRED)
+
+add_library(camera SHARED camera.cpp)
+target_compile_features(camera PRIVATE cxx_std_17)
+ament_target_dependencies(camera rclcpp rclcpp_components sensor_msgs)
+rclcpp_components_register_node(camera PLUGIN "trial::Camera" EXECUTABLE transfer)
+install(TARGETS camera DESTINATION lib)
+ament_package()

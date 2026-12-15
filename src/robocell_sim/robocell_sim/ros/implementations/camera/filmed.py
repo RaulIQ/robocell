@@ -31,32 +31,28 @@ class Filmed(Report):
     def publish(self) -> None:
         picture, depth = self._camera.frame()
         stamp = Time(nanoseconds=round(self._data.time * 1e9)).to_msg()
-        self._topic.publish(
-            Image(
-                header=Header(stamp=stamp, frame_id="camera_rgb_optical_frame"),
-                height=picture.shape[0],
-                width=picture.shape[1],
-                encoding="rgb8",
-                step=picture.shape[1] * 3,
-                data=picture.tobytes(),
-            )
+        color = Image(
+            header=Header(stamp=stamp, frame_id="camera_rgb_optical_frame"),
+            height=picture.shape[0],
+            width=picture.shape[1],
+            encoding="rgb8",
+            step=picture.shape[1] * 3,
         )
-        self._depth.publish(
-            Image(
-                header=Header(
-                    stamp=stamp, frame_id="camera_depth_optical_frame"
-                ),
-                height=depth.shape[0],
-                width=depth.shape[1],
-                encoding="16UC1",
-                step=depth.shape[1] * 2,
-                data=np.rint(
-                    np.where(
-                        (depth >= _MIN_DEPTH) & (depth <= _MAX_DEPTH), depth, 0
-                    )
-                    * 1000
+        color.data.frombytes(np.ascontiguousarray(picture))
+        self._topic.publish(color)
+        distance = Image(
+            header=Header(stamp=stamp, frame_id="camera_depth_optical_frame"),
+            height=depth.shape[0],
+            width=depth.shape[1],
+            encoding="16UC1",
+            step=depth.shape[1] * 2,
+        )
+        distance.data.frombytes(
+            np.rint(
+                np.where(
+                    (depth >= _MIN_DEPTH) & (depth <= _MAX_DEPTH), depth, 0
                 )
-                .astype("<u2")
-                .tobytes(),
-            )
+                * 1000
+            ).astype("<u2", order="C").view(np.uint8)
         )
+        self._depth.publish(distance)

@@ -65,7 +65,7 @@ image depth and planar scans within 3 m, treats points up to 2 cm above
 the floor as ground and projects obstacles up to 40 cm. The D415 minimum
 depth is 0.45 m. Depth mode skips the lidar driver and emulator.
 
-Depth SLAM runs RGB-D synchronization, visual odometry and mapping in one ROS 2 component container. The [transport benchmark](transport.md) records CPU use and frame-to-odometry latency. The [expanded pipeline](../following/composition.md) shares registered depth with C++ ArUco.
+Depth SLAM runs RGB-D synchronization, visual odometry and mapping in one ROS 2 component container. The [transport benchmark](transport.md) records CPU use and frame-to-odometry latency. The [camera transfer trials](transfer/README.md) include image preparation in MuJoCo and compare Python, shared memory and a composed C++ publisher. The [expanded pipeline](../following/composition.md) shares registered depth with C++ ArUco.
 
 Each fresh depth-mapping session in Compose prints its RTAB-Map database path under
 `log/`. Stop with Ctrl+C to save it. Set

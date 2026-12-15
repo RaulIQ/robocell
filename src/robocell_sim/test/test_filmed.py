@@ -1,11 +1,14 @@
 """Tests for the report that publishes the picture of the camera."""
 
 import secrets
+from dataclasses import dataclass
 from pathlib import Path
 from struct import pack
-from typing import Any
+from typing import Any, final
 
 import mujoco
+import numpy as np
+import numpy.typing as npt
 from hamcrest import assert_that, close_to, equal_to
 from robocell_sim.ros.implementations.camera.filmed import Filmed
 from robocell_sim.ros.messages import Header, Image
@@ -179,4 +182,34 @@ def test_filmed_marks_depth_below_the_d415_hd_minimum_invalid() -> None:
         bytes(messages[0].data),
         equal_to(bytes(9 * 5 * 2)),
         "depth closer than the D415 minimum did not produce invalid pixels",
+    )
+
+
+@final
+@dataclass(frozen=True)
+class Pair:
+    """Camera with reusable color and depth buffers of different resolutions."""
+
+    color: npt.NDArray[np.uint8]
+    depth: npt.NDArray[np.float32]
+
+    def frame(self) -> tuple[npt.NDArray[np.uint8], npt.NDArray[np.float32]]:
+        return self.color, self.depth
+
+
+def test_filmed_keeps_packed_pixels_after_the_camera_reuses_its_arrays() -> None:
+    rgb = np.arange(72, dtype=np.uint8).reshape((3, 8, 3))[:, ::2]
+    depth = np.array([[0.449, 0.45, 0.6245, 65.535, 65.536, np.nan]], dtype=np.float32)
+    expected = rgb.tobytes()
+    frames: list[Image] = []
+    Filmed(
+        mujoco.MjData(mujoco.MjModel.from_xml_string("<mujoco/>")),
+        Pair(rgb, depth), Kept(frames), Kept(frames),
+    ).publish()
+    rgb.fill(0)
+    depth.fill(0)
+    assert_that(
+        [(image.step, bytes(image.data)) for image in frames],
+        equal_to([(12, expected), (12, pack("<6H", 0, 450, 624, 65535, 0, 0))]),
+        "reusing the camera arrays changed the packed RGB or millimetres",
     )

@@ -3,6 +3,7 @@
 import csv
 import os
 import time
+from collections.abc import Iterable
 from dataclasses import astuple, dataclass
 from functools import partial
 from pathlib import Path
@@ -23,6 +24,20 @@ def rgb(message: TimeReference) -> Event:
     return Event(
         "rgb", wall.sec * 10**9 + wall.nanosec, stamp.sec * 10**9 + stamp.nanosec
     )
+
+
+def local(events: list[Event], trace: Iterable[str]) -> list[Event]:
+    """Use the publication trace for local frames which have no DDS source clock."""
+    times = {}
+    for line in trace:
+        if line.startswith("rgb_intra "):
+            _, stamp, wall, *_ = line.split()
+            times[int(stamp)] = int(wall)
+    return [
+        Event("rgb", times[event.stamp], event.stamp)
+        if event.name == "rgb" and event.stamp in times else event
+        for event in events
+    ]
 
 
 def busy(line: str) -> int:
@@ -123,8 +138,12 @@ class Profile:
         (lower, start, first), (upper, stop, last) = self.samples
         before, after = first.processes, last.processes
         elapsed = (stop - start) / 1e9
+        records = self.events
+        if trace := os.environ.get("ROBOCELL_RGB_TRACE"):
+            with Path(trace).open() as stream:
+                records = local(records, stream)
         events = sorted(
-            (event for event in self.events if lower <= event.wall < upper),
+            (event for event in records if lower <= event.wall < upper),
             key=lambda event: event.wall,
         )
         with (output / "control.csv").open("w") as stream:
