@@ -68,7 +68,6 @@ from robocell_sim.robot.implementations.odometry.compared import Compared
 from robocell_sim.robot.implementations.odometry.gyroscopic import Gyroscopic
 from robocell_sim.robot.interfaces.odometry import Odometry
 from robocell_sim.robot.interfaces.slip import Slip
-from robocell_sim.ros.implementations.camera.shared import Shared
 from robocell_sim.ros.implementations.camera.streamed import Streamed
 from robocell_sim.ros.implementations.clock.clocked import Clocked
 from robocell_sim.ros.implementations.clock.frozen import Frozen, SetBool
@@ -249,12 +248,7 @@ with (
 ):
     node = rclpy.create_node("sim")
     bridge = Advertised(node)
-    memory = os.environ.get("ROBOCELL_CAMERA_MEMORY")
-    harness = (
-        Shared(Path(memory), resources)
-        if memory and node.resolve_topic_name("/camera/image_raw") == "/sim/camera/image_raw"
-        else Wired(node)
-    )
+    harness = Wired(node)
     settings = Declared(node)
     targets = []
     update = 0.0

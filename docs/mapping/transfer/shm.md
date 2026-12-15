@@ -1,55 +1,18 @@
-# Shared memory from MuJoCo to the camera relay
+# Archived shared-memory experiment
 
-The `shm` experiment changes the first hop of the [DDS relay](relay.md).
-Python writes RGB, depth and both CameraInfo streams to shared memory.
-The C++ component in `/rgbd_container` publishes all four public camera
-topics. Local readers still use ROS 2 intra-process delivery. Other ROS
-traffic, including external subscriptions to the public topics, can use DDS.
+The [camera relay](relay.md) now uses standard ROS 2 subscriptions over
+Cyclone DDS for RGB, depth and both CameraInfo streams. Commit `abd7ddf`
+contains the experimental transport and its reproduction instructions.
+The current benchmark can still read archived `shm` traces.
 
-## Run
+## Experimental setup
 
-Start the usual cube simulation with shared memory from the repository root.
-The default `docker compose up` continues to use DDS.
-
-```bash
-docker compose run --rm dev bash docs/mapping/transfer/shm.sh bash docker/workshop.sh
-```
-
-For a timed comparison, run these commands inside the development container.
-Use fresh result directories and run the two modes sequentially.
-
-```bash
-python -m colcon build --symlink-install --packages-up-to robocell_sim
-source install/setup.bash
-bash docs/mapping/transfer/run.sh relay log/dds moving stationary outage
-bash docs/mapping/transfer/run.sh shm log/shm moving stationary outage
-bash docs/mapping/transfer/run.sh shm log/shm-repeat moving
-bash docs/mapping/transfer/run.sh relay log/dds-repeat moving
-```
-
-The harness writes `metrics.json` for motion and rest, and
-`outage/result/summary.json` for recovery. The earlier `shared` and
-`composed` trials used a different bridge with DDS notifications.
-
-## Ownership and limits
-
-The wrapper sets `ROBOCELL_CAMERA_MEMORY` to a private directory under
-`/dev/shm` for one launch. Both processes must see this directory and run
-as the same user on little-endian Linux. Each stream has three slots.
-Together they reserve about 23.1 MiB for 1920 × 1080 RGB, 1280 × 720
-depth and up to 4096 bytes of serialized metadata per slot.
-
-Python writes the metadata and raw pixels under a file lock, then advances
-the generation. One 1 ms timer in C++ checks all four streams. If a writer
-holds the lock, the reader retries on the next tick. A reader more than
-three frames behind logs the loss and resumes at the oldest available slot.
-The Python writer gives up after 100 ms of lock contention.
-
-Python copies pixels into the ring. C++ copies them into one owned ROS
-image and releases the lock before publication. This keeps local readers
-safe when Python reuses a slot. Zero-copy delivery starts at the C++
-publisher. Restart the whole launch to replace the simulator. The wrapper
-removes the files on normal exit.
+Python wrote metadata and raw pixels to four rings in `/dev/shm`. Each
+ring held three frames. The rings used 23.1 MiB in total. One C++ timer
+checked all four rings every millisecond. The relay copied each image
+into an owned ROS message before releasing the file lock so local readers
+could retain the pixels after the simulator reused the slot. Both modes
+used the same intra-process delivery from the C++ publisher onwards.
 
 ## Comparison with the DDS relay
 

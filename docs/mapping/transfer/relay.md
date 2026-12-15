@@ -6,8 +6,14 @@ reader of the four `/sim/camera` topics. Inside `/rgbd_container`, it
 publishes the same messages under `/camera` with intra-process delivery.
 It preserves the capture stamps, optical frames, calibration, encodings,
 dimensions and QoS. The simulator still uses [direct Python packing](README.md).
-The [optional shared-memory input](shm.md) replaces the four DDS input
-topics and keeps the same public outputs and subscribers.
+MuJoCo uses standard ROS 2 publishers and the component uses standard
+ROS 2 subscriptions for all four inputs. DDS delivers each message
+directly to the corresponding subscription callback.
+
+![Camera streams from MuJoCo through the C++ relay to local readers](relay.svg)
+
+The DDS arrow groups two images and their two calibration topics.
+The green arrows show only the raw images. The table includes calibration readers.
 
 | DDS input from MuJoCo | Public C++ output | Readers in the cube launch with depth clouds |
 | --- | --- | --- |
@@ -66,7 +72,33 @@ Output matches use exact simulation timestamps. When profiling, the
 relay publishes the original DDS source clock on `/profile/source` so
 the RGB-to-pose metric includes transport from Python.
 
-## Results
+## Comparison with the original pipeline
+
+The [original baseline A](README.md#resource-use-and-coverage) used Python
+byte strings and a separate depth scanner. The final pipeline combines
+direct Python packing, the DDS relay and the scan and cloud components
+in the RGB-D container. The table compares one baseline run with the
+range across four moving runs and two stationary runs on the same host.
+Each latency is a per-run p95 in milliseconds from render completion.
+
+| Measurement | Original | DDS relay |
+| --- | ---: | ---: |
+| Moving CPU in cores | 3.520 | 3.157–3.342 |
+| Moving first RGB reader | 10.27 | 12.90–13.26 |
+| Moving first depth reader | 15.35 | 14.78–15.98 |
+| Moving depth scan | 16.48 | 16.88–17.70 |
+| Moving visual odometry | 45.30 | 41.70–50.15 |
+| Moving target pose | 44.38 | 43.08–44.73 |
+| Stationary CPU in cores | 2.984 | 2.660–2.693 |
+| Stationary visual odometry | 39.63 | 37.37–37.80 |
+
+Across the four moving runs, all 1,528 frame pairs produced scans and
+target poses. Odometry matched 1,522 timestamps. The real-time factor
+was 0.9999–1.0000. There were no missing capture steps, contacts or
+target losses. CPU use was lower in every run. RGB and scan delivery
+took longer, and moving pose latency overlapped the baseline.
+
+## Individual runs
 
 These single runs used the 68 ms period, 1920 × 1080 RGB and 1280 × 720
 depth. Both ran in real time with no missing capture steps. Each frame
