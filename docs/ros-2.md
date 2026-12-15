@@ -200,6 +200,13 @@ resolution.
 | `/camera/image_raw` | `rgb8` | `camera_rgb_optical_frame` | `/camera/camera_info` |
 | `/camera/depth/image_raw` | `16UC1` in millimeters | `camera_depth_optical_frame` | `/camera/depth/camera_info` |
 
+When the camera relay is enabled, MuJoCo publishes these four streams
+over Cyclone DDS under `/sim/camera`. Only [the C++ relay](mapping/transfer/relay.md)
+subscribes to those inputs. It uses intra-process delivery for readers in
+`/rgbd_container`. Use the public `/camera` topics above for visualization
+and recording. The relay preserves the optical frames and simulation
+timestamps. The standalone workshop publishes directly on `/camera`.
+
 The two ideal pinhole cameras use separate projections. Depth uses the D415
 720p vertical field of view of 40°. Color uses the sensor's 42.5° vertical
 field of view. The optical centers are offset

@@ -1,4 +1,6 @@
 <launch>
+  <arg name="camera_relay" default="$(env ROBOCELL_CAMERA_RELAY true)" description="Publish simulator camera streams through the RGB-D container"/>
+  <arg name="profile" default="false" description="Record the original RGB publication clock"/>
   <arg name="recover" default="false" description="Enable experimental recovery while mapping"/>
   <arg name="depth_cloud" default="false" description="Register 3D depth clouds with the map"/>
   <arg name="detect_slip" default="true" description="Trigger recovery from depth and wheel slip"/>
@@ -10,6 +12,10 @@
   <arg name="rgbd_output" default="/camera/rgbd_image" description="Output topic for synchronized RGB-D frames"/>
   <let name="cloud_mapping" value="$(eval &quot;'true' if '$(var depth_cloud)' == 'true' and '$(var recover)' == 'false' and '$(var localize)' == 'false' else 'false'&quot;)"/>
   <node_container pkg="rclcpp_components" exec="component_container_mt" name="rgbd_container" namespace="" output="screen">
+    <composable_node if="$(var camera_relay)" pkg="robocell_follow" plugin="robocell_follow::Relay" name="camera_relay">
+      <extra_arg name="use_intra_process_comms" value="true"/>
+      <param name="profile" value="$(var profile)"/>
+    </composable_node>
     <composable_node if="$(var register_depth)" pkg="depth_image_proc" plugin="depth_image_proc::RegisterNode" name="register_node">
       <extra_arg name="use_intra_process_comms" value="true"/>
       <param name="use_sim_time" value="true"/>
@@ -101,16 +107,17 @@
       <remap from="odom" to="/odometry/filtered"/>
       <remap from="scan" to="$(var scan_topic)"/>
     </composable_node>
+    <composable_node if="$(var depth_cloud)" pkg="rtabmap_util" plugin="rtabmap_util::PointCloudXYZ" name="recovery_cloud">
+      <extra_arg name="use_intra_process_comms" value="true"/>
+      <param name="use_sim_time" value="true"/>
+      <param name="decimation" value="8"/>
+      <param name="voxel_size" value="0.04"/>
+      <param name="qos" value="2"/>
+      <remap from="depth/image" to="/camera/depth/image_raw"/>
+      <remap from="depth/camera_info" to="/camera/depth/camera_info"/>
+      <remap from="cloud" to="/localization/cloud"/>
+    </composable_node>
   </node_container>
-  <node if="$(var depth_cloud)" pkg="rtabmap_util" exec="point_cloud_xyz" name="recovery_cloud" output="screen">
-    <param name="use_sim_time" value="true"/>
-    <param name="decimation" value="8"/>
-    <param name="voxel_size" value="0.04"/>
-    <param name="qos" value="2"/>
-    <remap from="depth/image" to="/camera/depth/image_raw"/>
-    <remap from="depth/camera_info" to="/camera/depth/camera_info"/>
-    <remap from="cloud" to="/localization/cloud"/>
-  </node>
   <node if="$(eval &quot;'$(var localize)' == 'false' and '$(var recover)' == 'true'&quot;)" pkg="robocell_sim" exec="recover.py" output="screen">
     <param name="detect_slip" value="$(var detect_slip)"/>
     <param name="use_sim_time" value="true"/>

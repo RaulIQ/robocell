@@ -20,6 +20,12 @@ find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(visualization_msgs REQUIRED)
 
+add_library(robocell_relay SHARED relay.cpp)
+target_compile_features(robocell_relay PRIVATE cxx_std_17)
+ament_target_dependencies(robocell_relay rclcpp rclcpp_components sensor_msgs)
+rclcpp_components_register_nodes(robocell_relay "robocell_follow::Relay")
+install(TARGETS robocell_relay DESTINATION lib)
+
 add_library(robocell_aruco SHARED aruco.cpp)
 target_compile_features(robocell_aruco PRIVATE cxx_std_17)
 ament_target_dependencies(robocell_aruco cv_bridge geometry_msgs message_filters rclcpp

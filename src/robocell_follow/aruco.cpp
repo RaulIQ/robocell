@@ -187,7 +187,9 @@ struct Profile final
   {
     Reference reference;
     reference.header = image.header;
-    reference.time_ref = rclcpp::Time(info.get_rmw_message_info().source_timestamp);
+    if (!info.get_rmw_message_info().from_intra_process) {
+      reference.time_ref = rclcpp::Time(info.get_rmw_message_info().source_timestamp);
+    }
     frames->publish(reference);
   }
 };

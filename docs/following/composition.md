@@ -9,17 +9,23 @@ for the changes to search and transport.
 
 ## Launch modes
 
+The [C++ camera relay](../mapping/transfer/relay.md) receives RGB, depth
+and both camera calibrations from MuJoCo over DDS. It publishes these
+four streams inside the container. The depth scan and the optional
+recovery cloud share the full-resolution depth frame with registration
+and preview decimation.
+
 The depth SLAM launch owns `/rgbd_container`. When the cube is enabled, the
 follow launch supplies depth registration with hole filling and disables the
 mapping registration component. RGB-D sync and `robocell_follow::Aruco` read
 the same registered image. The preview branch downsamples raw depth by four
 on each axis before producing the display cloud. Navigation still reads the
-original depth scan. MuJoCo, Nav2 and the optional recovery cloud run separately.
+original depth scan. MuJoCo and Nav2 run separately.
 
 Without depth SLAM, follow starts the container for depth previews or for a
 lidar run with the cube. Lidar without a cube needs no image components.
 
-## Delivery and detection checks
+## Original delivery and detection checks
 
 In a separate run of the stationary workload, the ROS graph reported one
 publisher and two subscribers for the registered image. The display cloud

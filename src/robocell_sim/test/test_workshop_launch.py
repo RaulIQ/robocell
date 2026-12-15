@@ -3,8 +3,13 @@
 import math
 from pathlib import Path
 
+import pytest
 from defusedxml import ElementTree
 from hamcrest import assert_that, close_to, equal_to
+from launch import LaunchContext
+from launch.conditions import IfCondition
+from launch.frontend.parse_substitution import parse_substitution
+from launch.utilities import perform_substitutions
 
 
 def test_workshop_launch_enables_graphical_control_by_default() -> None:
@@ -339,4 +344,59 @@ def test_workshop_launch_starts_gyro_calibration_on_simulated_time() -> None:
             ]
         ),
         "workshop did not start gyro calibration on simulated time",
+    )
+
+
+def test_the_simulator_remaps_both_images_and_both_calibrations_together() -> None:
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/workshop.launch.xml")
+    assert_that(
+        {
+            remap.attrib["from"]: remap.attrib["to"]
+            for remap in launch.findall("./node[@exec='main.py']/remap")
+        },
+        equal_to({
+            f"/camera/{suffix}": f"$(var camera_prefix)/{suffix}"
+            for suffix in ("image_raw", "depth/image_raw", "camera_info", "depth/camera_info")
+        }),
+        "the simulator exposed a stream outside the selected camera namespace",
+    )
+
+
+@pytest.mark.parametrize("mode", ["follow", "mapping"])
+@pytest.mark.parametrize("value", ["true", "True", "1", "false", "False", "0"])
+def test_depth_launches_choose_one_publisher_for_each_camera_topic(
+    mode: str, value: str
+) -> None:
+    root = Path(__file__).parents[1] / "launch"
+    launch = ElementTree.parse(root / f"{mode}.launch.xml")
+    workshop = ElementTree.parse(root / "workshop.launch.xml")
+    context = LaunchContext()
+    context.launch_configurations.update(
+        scan_source="depth", camera_relay=value, fake_target="false", slam="false"
+    )
+
+    def resolve(expression: str) -> str:
+        return perform_substitutions(context, parse_substitution(expression))
+
+    for setting in launch.findall("./let"):
+        context.launch_configurations[setting.attrib["name"]] = resolve(setting.attrib["value"])
+    relay = launch.findall("./include/arg[@name='relay']")[0]
+    context.launch_configurations["relay"] = resolve(relay.attrib["value"])
+    prefix = workshop.findall("./let[@name='camera_prefix']")[0]
+    context.launch_configurations["camera_prefix"] = resolve(prefix.attrib["value"])
+    if mode == "mapping":
+        argument = launch.findall("./include/arg[@name='camera_relay']")[0]
+        context.launch_configurations["camera_relay"] = resolve(argument.attrib["value"])
+        launch = ElementTree.parse(root / "rtabmap.launch.xml")
+    component = launch.findall("./node_container/composable_node[@name='camera_relay']")[0]
+    enabled = IfCondition(parse_substitution(component.attrib["if"])).evaluate(context)
+    topics = workshop.findall("./node[@exec='main.py']/remap")
+    expected = value in ("true", "True", "1")
+    assert_that(
+        (enabled, [resolve(topic.attrib["to"]) for topic in topics]),
+        equal_to((
+            expected,
+            [("/sim" if expected else "") + topic.attrib["from"] for topic in topics],
+        )),
+        "the camera relay and simulator did not agree on the public publisher",
     )

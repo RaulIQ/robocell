@@ -1,4 +1,5 @@
 <launch>
+  <arg name="camera_relay" default="$(env ROBOCELL_CAMERA_RELAY true)" description="Publish simulator camera streams through the RGB-D container"/>
   <arg name="visual_fusion" default="true" description="Fuse validated RGB-D forward velocity in the EKF"/>
   <arg name="detect_slip" default="true" description="Trigger recovery from depth and wheel slip"/>
   <arg name="recover" default="false" description="Enable experimental recovery while mapping with depth"/>
@@ -17,7 +18,9 @@
   <arg name="lidar_port" default="$(env HOME)/.ros/robocell-lidar" description="Shared UART endpoint"/>
   <arg name="seed" default="-1" description="IMU noise seed, negative selects a fresh seed"/>
   <arg name="landmarks" default="false" description="Add visual and geometric localization landmarks"/>
+  <let name="use_relay" value="$(and $(var camera_relay) $(equals $(var scan_source) depth))"/>
   <include file="$(find-pkg-share robocell_sim)/launch/workshop.launch.xml">
+    <arg name="relay" value="$(var use_relay)"/>
     <arg name="visual_fusion" value="$(eval &quot;'$(var scan_source)' == 'depth' and '$(var visual_fusion)' == 'true'&quot;)"/>
     <arg name="fixed_odom" value="false"/>
     <arg name="scan_source" value="$(var scan_source)"/>
@@ -39,24 +42,28 @@
     <param name="capacity" value="$(eval &quot;32 if '$(var scan_source)' == 'depth' else 8&quot;)"/>
     <param name="transform_timeout" value="$(eval &quot;1.5 if '$(var scan_source)' == 'depth' else 0.5&quot;)"/>
   </node>
-  <node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="depthimage_to_laserscan" exec="depthimage_to_laserscan_node" output="screen">
-    <param name="use_sim_time" value="true"/>
-    <param name="output_frame" value="camera_depth_frame"/>
-    <param name="range_min" value="0.45"/>
-    <param name="range_max" value="4.25"/>
-    <param name="scan_height" value="33"/>
-    <param name="scan_time" value="0.034"/>
-    <remap from="depth" to="/camera/depth/image_raw"/>
-    <remap from="depth_camera_info" to="/camera/depth/camera_info"/>
-    <remap from="scan" to="/scan/depth"/>
-  </node>
   <include if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" file="$(find-pkg-share robocell_sim)/launch/rtabmap.launch.xml">
+    <arg name="camera_relay" value="$(var use_relay)"/>
     <arg name="detect_slip" value="$(var detect_slip)"/>
     <arg name="recover" value="$(var recover)"/>
     <arg name="depth_cloud" value="$(var depth_cloud)"/>
     <arg name="localize" value="$(var localize)"/>
     <arg name="rtabmap_database" value="$(var rtabmap_database)"/>
   </include>
+  <load_composable_node target="/rgbd_container">
+    <composable_node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="robocell_scan" plugin="robocell_scan::Depth" name="depth_scan">
+      <extra_arg name="use_intra_process_comms" value="true"/>
+      <param name="use_sim_time" value="true"/>
+      <param name="output_frame" value="camera_depth_frame"/>
+      <param name="range_min" value="0.45"/>
+      <param name="range_max" value="4.25"/>
+      <param name="scan_height" value="33"/>
+      <param name="scan_time" value="0.034"/>
+      <remap from="depth" to="/camera/depth/image_raw"/>
+      <remap from="depth_camera_info" to="/camera/depth/camera_info"/>
+      <remap from="scan" to="/scan/depth"/>
+    </composable_node>
+  </load_composable_node>
   <include if="$(eval &quot;'$(var scan_source)' == 'lidar'&quot;)" file="$(find-pkg-share slam_toolbox)/launch/online_async_launch.py">
     <arg name="autostart" value="true"/>
     <arg name="use_lifecycle_manager" value="false"/>
