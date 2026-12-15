@@ -17,7 +17,7 @@ and preview decimation.
 
 The depth SLAM launch owns `/rgbd_container`. When the cube is enabled, the
 follow launch supplies depth registration with hole filling and disables the
-mapping registration component. RGB-D sync and `robocell_follow::Aruco` read
+mapping registration component. RGB-D sync and `robocell_camera::Aruco` read
 the same registered image. The preview branch downsamples raw depth by four
 on each axis before producing the display cloud. Navigation still reads the
 original depth scan. MuJoCo and Nav2 run separately.

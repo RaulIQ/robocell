@@ -27,6 +27,7 @@
   <exec_depend>python3-tk</exec_depend>
   <exec_depend>rclcpp_components</exec_depend>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>robocell_camera</exec_depend>
   <exec_depend>robocell_follow</exec_depend>
   <exec_depend>robocell_scan</exec_depend>
   <exec_depend>robot_localization</exec_depend>

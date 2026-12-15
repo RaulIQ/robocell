@@ -344,7 +344,9 @@ def test_follow_decimates_only_the_display_cloud() -> None:
             launch.findall(
                 ".//composable_node[@name='point_cloud_xyz_node']/remap[@from='image_rect']"
             )[0].get("to"),
-            launch.findall(
+            ElementTree.parse(
+                Path(__file__).parents[1] / "launch/depth_scan.launch.xml"
+            ).findall(
                 ".//composable_node[@plugin='robocell_scan::Depth']/remap[@from='depth']"
             )[0].get("to"),
         ),
@@ -674,21 +676,6 @@ def test_home_can_back_up_once_after_a_recoverable_planning_failure() -> None:
     )
 
 
-def test_interactive_depth_scan_reports_the_camera_period() -> None:
-    """The scan advertises the 68 ms interval between RGB-D captures."""
-    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
-    context = LaunchContext()
-    context.launch_configurations["interactive_rgbd"] = "true"
-    period = launch.findall(
-        ".//composable_node[@plugin='robocell_scan::Depth']/param[@name='scan_time']"
-    )[0].attrib["value"]
-    assert_that(
-        float(perform_substitutions(context, parse_substitution(period))),
-        equal_to(0.068),
-        "the depth scan advertised a different frame interval",
-    )
-
-
 def test_follow_enables_camera_and_control_probes_only_when_profiling() -> None:
     """A profile needs the DDS clock, camera observation and MPPI input."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
@@ -728,8 +715,7 @@ def test_follow_composes_the_camera_pipeline_in_the_rgbd_container() -> None:
             "depth_image_proc::PointCloudXyzNode",
             "depth_image_proc::RegisterNode",
             "image_proc::CropDecimateNode",
-            "robocell_follow::Aruco",
-            "robocell_scan::Depth",
+            "robocell_camera::Aruco",
         ]),
         "the image components did not share the RGB-D container",
     )

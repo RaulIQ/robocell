@@ -1,0 +1,18 @@
+<launch>
+  <arg name="container" description="Component container for the navigation scan"/>
+  <arg name="period" description="Time between depth frames in seconds"/>
+  <load_composable_node target="$(var container)">
+    <composable_node pkg="robocell_scan" plugin="robocell_scan::Depth" name="depth_scan">
+      <extra_arg name="use_intra_process_comms" value="true"/>
+      <param name="use_sim_time" value="true"/>
+      <param name="output_frame" value="camera_depth_frame"/>
+      <param name="range_min" value="0.45"/>
+      <param name="range_max" value="4.25"/>
+      <param name="scan_height" value="33"/>
+      <param name="scan_time" value="$(var period)"/>
+      <remap from="depth" to="/camera/depth/image_raw"/>
+      <remap from="depth_camera_info" to="/camera/depth/camera_info"/>
+      <remap from="scan" to="/scan/depth"/>
+    </composable_node>
+  </load_composable_node>
+</launch>

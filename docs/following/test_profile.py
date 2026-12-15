@@ -1,10 +1,13 @@
 """Tests for recording the clock used at each end of the control loop."""
 
+import pytest
+import rclpy
 from hamcrest import assert_that, equal_to
+from rclpy.context import Context
 from sensor_msgs.msg import TimeReference
 
 from docs.following.control import Event
-from docs.following.profile import busy, local, rgb
+from docs.following.profile import Profile, busy, local, rgb
 
 
 def test_rgb_event_uses_the_original_dds_source_time() -> None:
@@ -65,4 +68,31 @@ def test_relay_clocks_apply_only_to_the_forwarded_rgb_stamp() -> None:
         local([Event("rgb", 0, 71), Event("pose", 67, 71)], [], [(71, 35), (75, 54)]),
         equal_to([Event("rgb", 35, 71), Event("pose", 67, 71)]),
         "the untraced relay lost the original RGB clock or created a missing frame",
+    )
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["source-first", "image-first"])
+def test_profile_preserves_the_original_dds_time_in_either_arrival_order(first: bool) -> None:
+    """The source clock may reach the probe after ArUco receives the frame."""
+    context = Context()
+    rclpy.init(context=context)
+    node = rclpy.create_node("relay_clock_test", context=context, enable_rosout=False)
+    try:
+        profile = Profile(node)
+        image = TimeReference()
+        image.header.stamp.nanosec = 853
+        source = TimeReference(header=image.header)
+        source.time_ref.nanosec = 173
+        if first:
+            profile.source(source)
+        profile.received(image, {"source_timestamp": 269})
+        if not first:
+            profile.source(source)
+    finally:
+        node.destroy_node()
+        context.shutdown()
+    assert_that(
+        local(profile.events, (), profile.sources.items()),
+        equal_to([Event("rgb", 173, 853), Event("received", 269, 853)]),
+        "the probe lost the RGB publication time when the delivery order changed",
     )
