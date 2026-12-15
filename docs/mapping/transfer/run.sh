@@ -19,11 +19,11 @@ g++ -O2 -std=c++17 -shared -fPIC "$bench/trace.cpp" -o "$work/trace.so"
 export AMENT_PREFIX_PATH=$work:$AMENT_PREFIX_PATH
 export PYTHONPATH=$work:$PWD:$PYTHONPATH
 export ROS_DOMAIN_ID=77
-unset ROBOCELL_RGB_TRACE
+unset ROBOCELL_RGB_TRACE ROBOCELL_CAMERA_MEMORY
 export ROBOCELL_CAMERA_RELAY=false
 export TRANSFER_MODE=$1
 case $TRANSFER_MODE in
-  baseline|direct|shared|composed|relay) ;;
+  baseline|direct|shared|composed|relay|shm) ;;
   *) echo "Unknown camera transport $TRANSFER_MODE" >&2; exit 1 ;;
 esac
 if [ "$TRANSFER_MODE" = relay ]; then
@@ -49,7 +49,8 @@ sed -i "s@<node pkg=\"robocell_sim\" exec=\"main.py\"@<node launch-prefix=\"env 
 shift
 base=$PWD/$1
 shift
-for trial in "$@"; do
+run_workload() (
+  trial=$1
   case $trial in
     stationary|moving|outage) ;;
     *) echo "Unknown workload $trial" >&2; exit 1 ;;
@@ -58,6 +59,10 @@ for trial in "$@"; do
   export TRANSFER_LOG=$TRANSFER_OUTPUT/render.log
   mkdir -p "$base"
   mkdir "$TRANSFER_OUTPUT"
+  if [ "$TRANSFER_MODE" = shm ]; then
+    touch "$TRANSFER_OUTPUT/shm"
+    source "$bench/shm.sh"
+  fi
   if [ "$TRANSFER_MODE" = composed ]; then
     export ROBOCELL_RGB_TRACE=$TRANSFER_OUTPUT/component.log
   fi
@@ -87,4 +92,7 @@ for trial in "$@"; do
   if [ "$trial" != outage ]; then
     python -m docs.mapping.transfer.measure "$TRANSFER_OUTPUT" > "$TRANSFER_OUTPUT/metrics.json"
   fi
+)
+for trial in "$@"; do
+  run_workload "$trial"
 done

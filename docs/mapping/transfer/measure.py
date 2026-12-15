@@ -84,6 +84,9 @@ def traces(path: Path) -> dict[str, dict[int, int]]:
                 events[stream + "_input"] = events[stream]
             events[stream] = first(events[stream + "_intra"], local[stream])
         events[stream + "_pub"] = events[stream + "_dds"] or events[stream + "_intra"]
+    if (path / "shm").exists():
+        events["rgb_pub"] = events["built"]
+        events["depth_pub"] = events["ready"]
     return events
 
 
@@ -131,13 +134,16 @@ def measure(path: Path) -> dict:
         ("rgb_pub", "pose_rcl"), ("rgb_take", "rgb"), ("depth_take", "depth"),
     ]
     for stream in ("rgb", "depth"):
+        if events[stream + "_intra"]:
+            stages.append((stream + "_intra", stream))
         if events[stream + "_input"]:
             stages.extend([
                 ("render", stream + "_input"),
                 (stream + "_pub", stream + "_input"),
                 (stream + "_input", stream + "_intra"),
-                (stream + "_intra", stream),
             ])
+        elif (path / "shm").exists():
+            stages.append((stream + "_pub", stream + "_intra"))
     if not events["rgb_start"]:
         stages.extend([
             ("built", "rgb_rcl"), ("ready", "depth_rcl"),

@@ -82,7 +82,7 @@ resources = ExitStack()
 atexit.register(resources.close)
 log = resources.enter_context(open(os.environ["TRANSFER_LOG"], "w", encoding="ascii"))
 slots = {}
-direct = os.environ["TRANSFER_MODE"] in ("direct", "relay")
+direct = os.environ["TRANSFER_MODE"] in ("direct", "relay", "shm")
 if os.environ["TRANSFER_MODE"] in ("shared", "composed"):
     for name in ("rgb", "depth"):
         slots[name] = resources.enter_context(mapped(Path(os.environ["TRANSFER_MEMORY"]) / name))

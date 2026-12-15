@@ -85,3 +85,18 @@ def test_relay_keeps_dds_arrival_separate_from_local_delivery(tmp_path: Path) ->
         equal_to(({83: 11}, {83: 21}, {83: 24}, {83: 31})),
         "the relay hid DDS transport or counted arrival as local delivery",
     )
+
+
+def test_shared_latency_includes_the_python_handoff(tmp_path: Path) -> None:
+    (tmp_path / "shm").touch()
+    (tmp_path / "render.log").write_text("83 1 2 3 4 5 6 7 8 9\n")
+    (tmp_path / "component.log").write_text(
+        "rgb_intra 83 21 0 0\nrgb_local 0 25 0 0\n"
+        "depth_intra 83 31 0 0\ndepth_local 0 35 0 0\n"
+    )
+    events = traces(tmp_path)
+    assert_that(
+        (events["rgb_pub"], events["depth_pub"], events["rgb"], events["depth"]),
+        equal_to(({83: 4}, {83: 8}, {83: 25}, {83: 35})),
+        "the shared-memory clock skipped the transfer before local publication",
+    )

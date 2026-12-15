@@ -6,7 +6,8 @@ reader of the four `/sim/camera` topics. Inside `/rgbd_container`, it
 publishes the same messages under `/camera` with intra-process delivery.
 It preserves the capture stamps, optical frames, calibration, encodings,
 dimensions and QoS. The simulator still uses [direct Python packing](README.md).
-The relay uses no shared-memory bridge.
+The [optional shared-memory input](shm.md) replaces the four DDS input
+topics and keeps the same public outputs and subscribers.
 
 | DDS input from MuJoCo | Public C++ output | Readers in the cube launch with depth clouds |
 | --- | --- | --- |

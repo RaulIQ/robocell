@@ -1,7 +1,9 @@
 # From rendered RGB-D arrays to ROS 2 callbacks
 
-The [current camera pipeline](relay.md) uses the Python packing from D
-and one C++ DDS subscriber per stream. The original measurements below
+The [default camera pipeline](relay.md) uses the Python packing from D
+and one C++ DDS subscriber per stream. The [shared-memory experiment](shm.md)
+passes both images and both calibrations to that same component without DDS.
+Use `shm` to reproduce it. The original measurements below
 predate the move of depth-to-scan and the recovery cloud into the container.
 Re-running the benchmark today uses the updated component layout.
 

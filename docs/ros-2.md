@@ -200,11 +200,13 @@ resolution.
 | `/camera/image_raw` | `rgb8` | `camera_rgb_optical_frame` | `/camera/camera_info` |
 | `/camera/depth/image_raw` | `16UC1` in millimeters | `camera_depth_optical_frame` | `/camera/depth/camera_info` |
 
-When the RGB-D container runs, MuJoCo publishes these four streams under
+By default, when the RGB-D container runs, MuJoCo publishes these four streams under
 `/sim/camera`. Only [the camera relay](mapping/transfer/relay.md) subscribes
 to that input. Use the public `/camera` topics above for visualization
 and recording. The relay preserves the optical frames and simulation
 timestamps. The standalone workshop publishes directly on `/camera`.
+The [shared-memory experiment](mapping/transfer/shm.md) replaces the
+four private input topics while preserving the public topics.
 
 The two ideal pinhole cameras use separate projections. Depth uses the D415
 720p vertical field of view of 40°. Color uses the sensor's 42.5° vertical
