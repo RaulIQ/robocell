@@ -1,4 +1,6 @@
+#include <stdexcept>
 #include <string>
+#include <utility>
 
 #include <depthimage_to_laserscan/DepthImageToLaserScan.hpp>
 #include <message_filters/sync_policies/exact_time.h>
@@ -62,7 +64,16 @@ public:
 private:
   void project(const Image::ConstSharedPtr & image, const Calibration::ConstSharedPtr & info)
   {
-    scans_->publish(projection_.convert_msg(image, info));
+    Scan::UniquePtr scan;
+    try {
+      scan = projection_.convert_msg(image, info);
+    } catch (const std::runtime_error & error) {
+      RCLCPP_WARN(
+        node_.get_logger(), "Skipping depth scan at %d.%09u because %s",
+        image->header.stamp.sec, image->header.stamp.nanosec, error.what());
+      return;
+    }
+    scans_->publish(std::move(scan));
   }
 
   rclcpp::Node node_;

@@ -1,6 +1,6 @@
 <launch>
   <arg name="relay" default="false" description="Send both camera streams and calibrations to the C++ camera component"/>
-  <let name="camera_prefix" value="$(eval &quot;'/sim/camera' if '$(var relay)'.lower() == 'true' else '/camera'&quot;)"/>
+  <let name="camera_prefix" value="$(if $(var relay) /sim/camera /camera)"/>
   <arg name="visual_fusion" default="false" description="Fuse validated RGB-D forward velocity in the EKF"/>
   <arg name="target_topic" default="/goal_update" description="Topic for the simulated target position"/>
   <arg name="target_frame" default="map" description="Frame used by the simulated target"/>

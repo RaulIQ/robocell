@@ -802,6 +802,10 @@ def test_follow_sends_the_simulator_to_the_relay_only_with_a_camera_container(
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
     context = LaunchContext()
     context.launch_configurations.update(camera_relay=enabled, fake_target=cube, scan_source=source)
+    for setting in launch.findall("./let"):
+        context.launch_configurations[setting.attrib["name"]] = perform_substitutions(
+            context, parse_substitution(setting.attrib["value"])
+        )
     active = launch.findall("./include/arg[@name='relay']")[0].attrib["value"]
     assert_that(
         perform_substitutions(context, parse_substitution(active)).lower(),
