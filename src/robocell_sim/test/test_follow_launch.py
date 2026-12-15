@@ -345,7 +345,7 @@ def test_follow_decimates_only_the_display_cloud() -> None:
                 ".//composable_node[@name='point_cloud_xyz_node']/remap[@from='image_rect']"
             )[0].get("to"),
             launch.findall(
-                "./node[@exec='depthimage_to_laserscan_node']/remap[@from='depth']"
+                ".//composable_node[@plugin='robocell_scan::Depth']/remap[@from='depth']"
             )[0].get("to"),
         ),
         equal_to(
@@ -680,7 +680,7 @@ def test_interactive_depth_scan_reports_the_camera_period() -> None:
     context = LaunchContext()
     context.launch_configurations["interactive_rgbd"] = "true"
     period = launch.findall(
-        "./node[@exec='depthimage_to_laserscan_node']/param[@name='scan_time']"
+        ".//composable_node[@plugin='robocell_scan::Depth']/param[@name='scan_time']"
     )[0].attrib["value"]
     assert_that(
         float(perform_substitutions(context, parse_substitution(period))),
@@ -689,8 +689,8 @@ def test_interactive_depth_scan_reports_the_camera_period() -> None:
     )
 
 
-def test_follow_enables_both_probes_only_when_profiling() -> None:
-    """A profile needs both the camera observation and the MPPI input."""
+def test_follow_enables_camera_and_control_probes_only_when_profiling() -> None:
+    """A profile needs the DDS clock, camera observation and MPPI input."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
     assert_that(
         (
@@ -703,9 +703,13 @@ def test_follow_enables_both_probes_only_when_profiling() -> None:
         ),
         equal_to((
             ["false"],
-            [("aruco", "profile"), ("controller_server", "FollowPath.TargetCritic.profile")],
+            [
+                ("camera_relay", "profile"),
+                ("aruco", "profile"),
+                ("controller_server", "FollowPath.TargetCritic.profile"),
+            ],
         )),
-        "the launch did not opt both probes into the same profile",
+        "the launch did not opt all probes into the same profile",
     )
 
 
@@ -725,6 +729,7 @@ def test_follow_composes_the_camera_pipeline_in_the_rgbd_container() -> None:
             "depth_image_proc::RegisterNode",
             "image_proc::CropDecimateNode",
             "robocell_follow::Aruco",
+            "robocell_scan::Depth",
         ]),
         "the image components did not share the RGB-D container",
     )
@@ -778,4 +783,28 @@ def test_follow_registers_depth_once_during_depth_slam(cube: str) -> None:
         ),
         equal_to(1),
         "the camera did not have exactly one registration publisher",
+    )
+
+
+@pytest.mark.parametrize(
+    ("enabled", "source", "cube", "expected"),
+    [
+        ("true", "depth", "true", "true"),
+        ("true", "depth", "false", "true"),
+        ("true", "lidar", "true", "true"),
+        ("true", "lidar", "false", "false"),
+        ("false", "depth", "true", "false"),
+    ],
+)
+def test_follow_sends_the_simulator_to_the_relay_only_with_a_camera_container(
+    enabled: str, source: str, cube: str, expected: str
+) -> None:
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
+    context = LaunchContext()
+    context.launch_configurations.update(camera_relay=enabled, fake_target=cube, scan_source=source)
+    active = launch.findall("./include/arg[@name='relay']")[0].attrib["value"]
+    assert_that(
+        perform_substitutions(context, parse_substitution(active)).lower(),
+        equal_to(expected),
+        "the simulator bypassed the camera component or published into an empty container",
     )

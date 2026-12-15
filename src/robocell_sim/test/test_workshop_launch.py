@@ -340,3 +340,18 @@ def test_workshop_launch_starts_gyro_calibration_on_simulated_time() -> None:
         ),
         "workshop did not start gyro calibration on simulated time",
     )
+
+
+def test_the_simulator_remaps_both_images_and_both_calibrations_together() -> None:
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/workshop.launch.xml")
+    assert_that(
+        {
+            remap.attrib["from"]: remap.attrib["to"]
+            for remap in launch.findall("./node[@exec='main.py']/remap")
+        },
+        equal_to({
+            f"/camera/{suffix}": f"$(var camera_prefix)/{suffix}"
+            for suffix in ("image_raw", "depth/image_raw", "camera_info", "depth/camera_info")
+        }),
+        "the simulator exposed a stream outside the selected camera namespace",
+    )

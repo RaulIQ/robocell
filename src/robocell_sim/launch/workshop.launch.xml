@@ -1,4 +1,6 @@
 <launch>
+  <arg name="relay" default="false" description="Send both camera streams and calibrations to the C++ camera component"/>
+  <let name="camera_prefix" value="$(eval &quot;'/sim/camera' if '$(var relay)'.lower() == 'true' else '/camera'&quot;)"/>
   <arg name="visual_fusion" default="false" description="Fuse validated RGB-D forward velocity in the EKF"/>
   <arg name="target_topic" default="/goal_update" description="Topic for the simulated target position"/>
   <arg name="target_frame" default="map" description="Frame used by the simulated target"/>
@@ -38,6 +40,10 @@
   <arg name="gyro_variance" default="$(eval '$(var gyro_noise) ** 2')" description="Gyro variance the simulator reports, the square of the gyro noise unless set"/>
   <arg name="accelerometer_variance" default="$(eval '$(var accelerometer_noise) ** 2')" description="Accelerometer variance the simulator reports, the square of the accelerometer noise unless set"/>
   <node pkg="robocell_sim" exec="main.py" args="--headless=$(var headless) --duration=$(var duration) --route=$(var route) --camera=$(var camera) --rgb-decimation=$(var rgb_decimation) --interactive-rgbd=$(var interactive_rgbd) --radar=$(var radar) --survey=$(var survey) --lidar-range-max=$(var lidar_range_max) --scan-source=$(var scan_source) --robot-yaw=$(var robot_yaw) --landmarks=$(var landmarks) --corner=$(var corner) --corridor=$(var corridor)" output="screen">
+    <remap from="/camera/image_raw" to="$(var camera_prefix)/image_raw"/>
+    <remap from="/camera/depth/image_raw" to="$(var camera_prefix)/depth/image_raw"/>
+    <remap from="/camera/camera_info" to="$(var camera_prefix)/camera_info"/>
+    <remap from="/camera/depth/camera_info" to="$(var camera_prefix)/depth/camera_info"/>
     <param name="gyro_variance" value="$(var gyro_variance)"/>
     <param name="accelerometer_variance" value="$(var accelerometer_variance)"/>
     <param name="target_topic" value="$(var target_topic)"/>

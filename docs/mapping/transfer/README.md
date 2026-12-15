@@ -1,6 +1,11 @@
 # From rendered RGB-D arrays to ROS 2 callbacks
 
-**Ship the direct Python copy (D).** It removes an intermediate
+The [current camera pipeline](relay.md) uses the Python packing from D
+and one C++ DDS subscriber per stream. The original measurements below
+predate the move of depth-to-scan and the recovery cloud into the container.
+Re-running the benchmark today uses the updated component layout.
+
+**Original recommendation for Python packing (D).** It removes an intermediate
 full-size byte string from each stream, keeps the normal ROS driver
 interface and requires no new process or buffer protocol. It reduced
 stationary render-to-odometry p95 from 39.63 to 35.94 ms. During motion,

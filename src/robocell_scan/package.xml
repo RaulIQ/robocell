@@ -6,6 +6,9 @@
   <maintainer email="raulalimbekov@gmail.com">RaulIQ</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>depthimage_to_laserscan</depend>
+  <depend>message_filters</depend>
+  <depend>rclcpp_components</depend>
   <depend>laser_geometry</depend>
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>

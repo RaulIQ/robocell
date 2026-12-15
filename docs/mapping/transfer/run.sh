@@ -20,12 +20,15 @@ export AMENT_PREFIX_PATH=$work:$AMENT_PREFIX_PATH
 export PYTHONPATH=$work:$PWD:$PYTHONPATH
 export ROS_DOMAIN_ID=77
 unset ROBOCELL_RGB_TRACE
+export ROBOCELL_CAMERA_RELAY=false
 export TRANSFER_MODE=$1
 case $TRANSFER_MODE in
-  baseline|direct|shared|composed) ;;
+  baseline|direct|shared|composed|relay) ;;
   *) echo "Unknown camera transport $TRANSFER_MODE" >&2; exit 1 ;;
 esac
-if [ "$TRANSFER_MODE" = shared ] || [ "$TRANSFER_MODE" = composed ]; then
+if [ "$TRANSFER_MODE" = relay ]; then
+  export ROBOCELL_CAMERA_RELAY=true
+elif [ "$TRANSFER_MODE" = shared ] || [ "$TRANSFER_MODE" = composed ]; then
   export TRANSFER_MEMORY=$(mktemp -d /dev/shm/robocell.XXXXXX)
   trap 'unlink "$TRANSFER_MEMORY/rgb"; unlink "$TRANSFER_MEMORY/depth"; rmdir "$TRANSFER_MEMORY"' EXIT
   truncate -s 6220808 "$TRANSFER_MEMORY/rgb"
@@ -43,7 +46,6 @@ if [ "$TRANSFER_MODE" = shared ] || [ "$TRANSFER_MODE" = composed ]; then
 fi
 sed -i "s@<node_container pkg=@<node_container launch-prefix=\"env LD_PRELOAD=$work/trace.so TRANSFER_TRACE=\$(env TRANSFER_OUTPUT)/component.log\" pkg=@" "$share/launch/rtabmap.launch.xml"
 sed -i "s@<node pkg=\"robocell_sim\" exec=\"main.py\"@<node launch-prefix=\"env LD_PRELOAD=$work/trace.so TRANSFER_TRACE=\$(env TRANSFER_OUTPUT)/sim.log\" pkg=\"robocell_sim\" exec=\"main.py\"@" "$share/launch/workshop.launch.xml"
-sed -i "s@pkg=\"depthimage_to_laserscan\"@launch-prefix=\"env LD_PRELOAD=$work/trace.so TRANSFER_TRACE=\$(env TRANSFER_OUTPUT)/laser.log\" pkg=\"depthimage_to_laserscan\"@" "$share/launch/follow.launch.xml"
 shift
 base=$PWD/$1
 shift

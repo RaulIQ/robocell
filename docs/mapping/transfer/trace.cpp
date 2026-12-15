@@ -34,6 +34,8 @@ std::string channel(const char * name)
 {
   if (!std::strcmp(name, "/camera/image_raw")) {return "rgb";}
   if (!std::strcmp(name, "/camera/depth/image_raw")) {return "depth";}
+  if (!std::strcmp(name, "/sim/camera/image_raw")) {return "rgb";}
+  if (!std::strcmp(name, "/sim/camera/depth/image_raw")) {return "depth";}
   if (!std::strcmp(name, "/visual/odometry")) {return "odom";}
   if (!std::strcmp(name, "/target/pose")) {return "pose";}
   if (!std::strcmp(name, "/scan/depth")) {return "scan";}

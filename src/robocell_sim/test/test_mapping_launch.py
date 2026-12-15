@@ -117,7 +117,8 @@ def test_mapping_launch_selects_the_camera_producer_for_slam() -> None:
         [
             node.get("to")
             for node in root.findall(
-                "./node[@pkg='depthimage_to_laserscan']/remap[@from='scan']"
+                "./load_composable_node[@target='/rgbd_container']"
+                "/composable_node[@plugin='robocell_scan::Depth']/remap[@from='scan']"
             )
         ],
         equal_to(["/scan/depth"]),
@@ -433,10 +434,12 @@ def test_depth_slam_shares_rgbd_frames_inside_one_process() -> None:
         ],
         equal_to(
             [[
+                ("robocell_follow::Relay", "camera_relay"),
                 ("depth_image_proc::RegisterNode", "register_node"),
                 ("rtabmap_sync::RGBDSync", "rgbd_sync"),
                 ("rtabmap_odom::RGBDOdometry", "rgbd_odometry"),
                 ("rtabmap_slam::CoreWrapper", "rtabmap"),
+                ("rtabmap_util::PointCloudXYZ", "recovery_cloud"),
             ]]
         ),
         "depth SLAM did not share frames between registration and RTAB-Map",

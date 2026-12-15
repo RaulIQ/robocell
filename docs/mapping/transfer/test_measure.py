@@ -72,3 +72,16 @@ def test_local_receipt_is_timed_from_publication_in_the_container(tmp_path: Path
         (events["rgb_pub"], events["rgb"]), equal_to(({83: 17}, {83: 23})),
         "the probe lost the local handoff or counted a duplicate callback",
     )
+
+
+def test_relay_keeps_dds_arrival_separate_from_local_delivery(tmp_path: Path) -> None:
+    (tmp_path / "render.log").write_text("83 1 2 3 4 5 6 7 8 9\n")
+    (tmp_path / "component.log").write_text(
+        "rgb_callback 83 21 11 19\nrgb_intra 83 24 0 0\nrgb_local 0 31 0 0\n"
+    )
+    events = traces(tmp_path)
+    assert_that(
+        (events["rgb_pub"], events["rgb_input"], events["rgb_intra"], events["rgb"]),
+        equal_to(({83: 11}, {83: 21}, {83: 24}, {83: 31})),
+        "the relay hid DDS transport or counted arrival as local delivery",
+    )

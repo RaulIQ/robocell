@@ -26,13 +26,18 @@ def rgb(message: TimeReference) -> Event:
     )
 
 
-def local(events: list[Event], trace: Iterable[str]) -> list[Event]:
-    """Use the publication trace for local frames which have no DDS source clock."""
-    times = {}
+def local(
+    events: list[Event], trace: Iterable[str], sources: Iterable[tuple[int, int]] = ()
+) -> list[Event]:
+    """Prefer the original DDS source clock when a local relay forwards RGB."""
+    times = dict(sources)
     for line in trace:
-        if line.startswith("rgb_intra "):
+        if line.startswith("rgb_callback "):
+            _, stamp, _, source, _ = line.split()
+            times[int(stamp)] = int(source)
+        elif line.startswith("rgb_intra "):
             _, stamp, wall, *_ = line.split()
-            times[int(stamp)] = int(wall)
+            times.setdefault(int(stamp), int(wall))
     return [
         Event("rgb", times[event.stamp], event.stamp)
         if event.name == "rgb" and event.stamp in times else event
@@ -83,7 +88,9 @@ class Profile:
 
     def __init__(self, node: Node) -> None:
         self.events: list[Event] = []
+        self.sources: dict[int, int] = {}
         self.samples: list[tuple[int, int, Usage]] = []
+        node.create_subscription(TimeReference, "/profile/source", self.source, 20)
         node.create_subscription(TimeReference, "/profile/rgb", self.received, 20)
         node.create_subscription(CameraInfo, "/camera/camera_info", self.frame, 10)
         for name, topic in (
@@ -95,6 +102,10 @@ class Profile:
         for name, topic in (("nav", "/cmd_vel_nav"), ("cmd", "/cmd_vel")):
             node.create_subscription(Twist, topic, partial(self.velocity, name), 20)
         node.create_subscription(String, "/target/status", self.status, 10)
+
+    def source(self, message: TimeReference) -> None:
+        event = rgb(message)
+        self.sources[event.stamp] = event.wall
 
     def received(self, message: TimeReference, info: dict[str, int]) -> None:
         source = rgb(message)
@@ -141,7 +152,9 @@ class Profile:
         records = self.events
         if trace := os.environ.get("ROBOCELL_RGB_TRACE"):
             with Path(trace).open() as stream:
-                records = local(records, stream)
+                records = local(records, stream, self.sources.items())
+        elif self.sources:
+            records = local(records, (), self.sources.items())
         events = sorted(
             (event for event in records if lower <= event.wall < upper),
             key=lambda event: event.wall,

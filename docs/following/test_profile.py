@@ -47,3 +47,22 @@ def test_local_source_time_cannot_come_from_unset_middleware_metadata() -> None:
         equal_to([Event("rgb", 54, 211)]),
         "a nonzero middleware field hid the local publication time",
     )
+
+
+def test_relay_cannot_replace_the_original_rgb_publication_clock() -> None:
+    assert_that(
+        local(
+            [Event("rgb", 0, 781)],
+            ["rgb_callback 781 113 97 108", "rgb_intra 781 117 0 0"],
+        ),
+        equal_to([Event("rgb", 97, 781)]),
+        "the relay excluded DDS delivery from the RGB latency",
+    )
+
+
+def test_relay_clocks_apply_only_to_the_forwarded_rgb_stamp() -> None:
+    assert_that(
+        local([Event("rgb", 0, 71), Event("pose", 67, 71)], [], [(71, 35), (75, 54)]),
+        equal_to([Event("rgb", 35, 71), Event("pose", 67, 71)]),
+        "the untraced relay lost the original RGB clock or created a missing frame",
+    )
