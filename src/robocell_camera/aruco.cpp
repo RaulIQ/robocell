@@ -23,7 +23,7 @@
 #include "detection.hpp"
 #include "sighting.hpp"
 
-namespace robocell_follow
+namespace robocell_camera
 {
 using namespace std::chrono_literals;
 using Image = sensor_msgs::msg::Image;
@@ -339,4 +339,4 @@ private:
 
 }
 
-RCLCPP_COMPONENTS_REGISTER_NODE(robocell_follow::Aruco)
+RCLCPP_COMPONENTS_REGISTER_NODE(robocell_camera::Aruco)

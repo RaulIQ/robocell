@@ -2,7 +2,7 @@
 
 #include "sighting.hpp"
 
-namespace robocell_follow
+namespace robocell_camera
 {
 
 TEST(Sighting, KeepsTheLastDetectionForHalfASecond)

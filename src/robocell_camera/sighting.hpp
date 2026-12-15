@@ -1,10 +1,10 @@
-#ifndef ROBOCELL_FOLLOW_SIGHTING_HPP_
-#define ROBOCELL_FOLLOW_SIGHTING_HPP_
+#ifndef ROBOCELL_CAMERA_SIGHTING_HPP_
+#define ROBOCELL_CAMERA_SIGHTING_HPP_
 
 #include <cstdint>
 #include <string>
 
-namespace robocell_follow
+namespace robocell_camera
 {
 
 /** Capture time relative to the simulated clock. */

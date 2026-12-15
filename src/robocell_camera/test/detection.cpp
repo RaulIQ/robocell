@@ -3,7 +3,7 @@
 
 #include "detection.hpp"
 
-namespace robocell_follow
+namespace robocell_camera
 {
 
 cv::Mat scene()

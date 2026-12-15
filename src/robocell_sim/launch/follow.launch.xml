@@ -91,7 +91,7 @@
     </node>
   </group>
   <node_container if="$(or $(and $(equals $(var scan_source) depth) $(not $(var slam))) $(and $(equals $(var scan_source) lidar) $(var fake_target)))" pkg="rclcpp_components" exec="component_container_mt" name="rgbd_container" namespace="" output="screen">
-    <composable_node if="$(var use_relay)" pkg="robocell_follow" plugin="robocell_follow::Relay" name="camera_relay">
+    <composable_node if="$(var use_relay)" pkg="robocell_camera" plugin="robocell_camera::Relay" name="camera_relay">
       <extra_arg name="use_intra_process_comms" value="true"/>
       <param name="profile" value="$(var profile)"/>
     </composable_node>
@@ -127,7 +127,7 @@
       <remap from="rgb/camera_info" to="/camera/camera_info"/>
       <remap from="depth_registered/image_rect" to="/camera/depth_registered/image_raw"/>
     </composable_node>
-    <composable_node if="$(var fake_target)" pkg="robocell_follow" plugin="robocell_follow::Aruco" name="aruco">
+    <composable_node if="$(var fake_target)" pkg="robocell_camera" plugin="robocell_camera::Aruco" name="aruco">
       <extra_arg name="use_intra_process_comms" value="true"/>
       <param name="profile" value="$(var profile)"/>
       <param name="use_sim_time" value="true"/>

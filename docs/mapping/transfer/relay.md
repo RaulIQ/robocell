@@ -1,7 +1,7 @@
 # DDS camera relay in the RGB-D container
 
 The simulator sends both images and their two calibrations to
-`robocell_follow::Relay` over Cyclone DDS. This component is the only
+`robocell_camera::Relay` over Cyclone DDS. This component is the only
 reader of the four `/sim/camera` topics. Inside `/rgbd_container`, it
 publishes the same messages under `/camera` with intra-process delivery.
 It preserves the capture stamps, optical frames, calibration, encodings,

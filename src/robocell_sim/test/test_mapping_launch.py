@@ -434,7 +434,7 @@ def test_depth_slam_shares_rgbd_frames_inside_one_process() -> None:
         ],
         equal_to(
             [[
-                ("robocell_follow::Relay", "camera_relay"),
+                ("robocell_camera::Relay", "camera_relay"),
                 ("depth_image_proc::RegisterNode", "register_node"),
                 ("rtabmap_sync::RGBDSync", "rgbd_sync"),
                 ("rtabmap_odom::RGBDOdometry", "rgbd_odometry"),
@@ -443,4 +443,25 @@ def test_depth_slam_shares_rgbd_frames_inside_one_process() -> None:
             ]]
         ),
         "depth SLAM did not share frames between registration and RTAB-Map",
+    )
+
+
+def test_camera_components_are_available_without_the_navigation_package() -> None:
+    """Mapping and following load camera plugins independently of MPPI."""
+    root = Path(__file__).parents[1]
+    assert_that(
+        [
+            (component.get("pkg"), component.get("plugin"))
+            for name in ("rtabmap", "follow")
+            for component in ElementTree.parse(
+                root / f"launch/{name}.launch.xml"
+            ).iter("composable_node")
+            if component.get("name") in {"camera_relay", "aruco"}
+        ],
+        equal_to([
+            ("robocell_camera", "robocell_camera::Relay"),
+            ("robocell_camera", "robocell_camera::Relay"),
+            ("robocell_camera", "robocell_camera::Aruco"),
+        ]),
+        "the camera components did not load from the independent camera package",
     )

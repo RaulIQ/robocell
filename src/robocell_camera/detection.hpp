@@ -1,5 +1,5 @@
-#ifndef ROBOCELL_FOLLOW_DETECTION_HPP_
-#define ROBOCELL_FOLLOW_DETECTION_HPP_
+#ifndef ROBOCELL_CAMERA_DETECTION_HPP_
+#define ROBOCELL_CAMERA_DETECTION_HPP_
 
 #include <algorithm>
 #include <array>
@@ -11,7 +11,7 @@
 #include <opencv2/aruco.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace robocell_follow
+namespace robocell_camera
 {
 
 /** A metric point and the selected outline for an optional preview. */

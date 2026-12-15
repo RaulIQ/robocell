@@ -728,7 +728,7 @@ def test_follow_composes_the_camera_pipeline_in_the_rgbd_container() -> None:
             "depth_image_proc::PointCloudXyzNode",
             "depth_image_proc::RegisterNode",
             "image_proc::CropDecimateNode",
-            "robocell_follow::Aruco",
+            "robocell_camera::Aruco",
             "robocell_scan::Depth",
         ]),
         "the image components did not share the RGB-D container",

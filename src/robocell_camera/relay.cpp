@@ -8,7 +8,7 @@
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/time_reference.hpp>
 
-namespace robocell_follow
+namespace robocell_camera
 {
 using Image = sensor_msgs::msg::Image;
 using Calibration = sensor_msgs::msg::CameraInfo;
@@ -78,4 +78,4 @@ private:
 };
 }
 
-RCLCPP_COMPONENTS_REGISTER_NODE(robocell_follow::Relay)
+RCLCPP_COMPONENTS_REGISTER_NODE(robocell_camera::Relay)

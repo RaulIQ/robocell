@@ -12,7 +12,7 @@
   <arg name="rgbd_output" default="/camera/rgbd_image" description="Output topic for synchronized RGB-D frames"/>
   <let name="cloud_mapping" value="$(eval &quot;'true' if '$(var depth_cloud)' == 'true' and '$(var recover)' == 'false' and '$(var localize)' == 'false' else 'false'&quot;)"/>
   <node_container pkg="rclcpp_components" exec="component_container_mt" name="rgbd_container" namespace="" output="screen">
-    <composable_node if="$(var camera_relay)" pkg="robocell_follow" plugin="robocell_follow::Relay" name="camera_relay">
+    <composable_node if="$(var camera_relay)" pkg="robocell_camera" plugin="robocell_camera::Relay" name="camera_relay">
       <extra_arg name="use_intra_process_comms" value="true"/>
       <param name="profile" value="$(var profile)"/>
     </composable_node>
