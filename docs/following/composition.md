@@ -236,3 +236,84 @@ scenario with seed 192, the distance check alone stopped the search
 when the stationary cube disappeared near the edge of the image. The
 heading check keeps the search active outside the 0.25 radian tolerance
 of the follow controller.
+
+## ArUco previews on demand
+
+Issue #211 moves camera pose queueing ahead of drawing. Both detectors reuse
+their ArUco configuration. Python limits the depth mask to the marker bounds
+plus the erosion radius, clipped to the image. C++ draws directly into the
+outgoing RGB message. Without a preview subscriber, neither detector draws
+an outline or publishes a rejected frame. Target poses and status transitions
+remain independent of the viewer.
+
+### Identical RGB-D inputs
+
+The baseline was `62e0c02`. Each detector ran separately on the same host
+in the development container. The C++ process was a component container
+with only ArUco loaded. Both nodes used profiling, the optical frame as
+the target frame and `OPENCV_FOR_THREADS_NUM=4`.
+
+The input repeated ten 1920 × 1080 RGB and registered depth pairs every
+68 ms per pair. For index *i* from 0 to 9, ID 7 occupied a 181 px square
+at (560 + 80*i*, 411) with depth 1137 + 47*i* mm. ID 3 was a distractor.
+Every ninth row had a zero sample every seventh column. The camera had
+1450 px focal lengths and principal point (960, 540). After 15 warm-up
+frames, the same process received 120 frames without a viewer, 50 with
+a preview subscriber, then 20 after disconnection.
+
+CPU is process CPU time divided by wall time, in logical cores. Delays
+start at the shared acquisition stamp immediately before sending the
+triplet and end at the ROS publication timestamp. Camera denotes
+`/profile/camera` after queueing. Pose denotes `/target/pose` after the
+20 ms timer processes the queue. Each row gives the sample count per
+version for both outputs. Times are median / p95 in milliseconds.
+
+| Detector and viewer | Frames | CPU before → after | Camera before | Camera after | Pose before | Pose after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| C++ off | 120 | 0.468 → 0.402 | 23.09 / 27.52 | 20.11 / 22.05 | 27.08 / 35.11 | 25.81 / 33.79 |
+| C++ on | 50 | 0.512 → 0.488 | 26.91 / 32.09 | 19.62 / 21.58 | 29.50 / 35.76 | 27.53 / 34.57 |
+| C++ disconnected | 20 | 0.471 → 0.426 | 17.60 / 20.90 | 15.46 / 18.14 | 20.95 / 28.85 | 19.60 / 28.06 |
+| Python off | 120 | 0.673 → 0.534 | 34.04 / 38.02 | 26.25 / 27.80 | 36.85 / 41.13 | 29.53 / 38.78 |
+| Python on | 50 | 0.735 → 0.741 | 38.56 / 41.53 | 30.15 / 32.65 | 42.19 / 45.56 | 42.41 / 45.22 |
+| Python disconnected | 20 | 0.728 → 0.610 | 33.17 / 36.25 | 25.92 / 26.91 | 36.33 / 39.61 | 28.77 / 36.24 |
+
+Without a viewer, CPU use fell 14% in C++ and 21% in Python over the
+120 frames. With a viewer, Python CPU use rose slightly. Each implementation
+returned the same coordinates and frame IDs as its baseline on all 190
+measured frames. Camera publication preceded preview publication on 50/50
+frames for each detector, up from 0/50.
+
+A separate ROS run connected and disconnected the image and marker
+subscribers twice during ten successive detections. Both nodes produced
+ten poses, five previews and five visualization markers. Both reported
+loss, stale input and invalid depth while the viewers were absent.
+On the eight-frame [detection check](#delivery-and-detection-checks),
+the two nodes agreed on all output streams. Preview pixels and timestamps
+matched the expected annotations and unchanged rejected frames. Python
+also matched the original full-image median or missing-depth result on
+2,500 randomly rotated and clipped rectangles with seed 211.
+
+### Moving cube
+
+Both runs of the [#207 moving profile](control.md) used seed 198, the
+68 ms camera period, visual fusion, full-resolution RGB-D and no viewer.
+Here the clock starts at RGB publication. The validator pairs exact
+acquisition stamps inside the 26 s window, so sample counts can differ
+at the boundaries.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| RGB to camera median / p95 (ms) | 30.89 / 34.14 (382) | 28.43 / 32.09 (383) |
+| RGB to pose median / p95 (ms) | 33.85 / 42.08 (382) | 32.32 / 42.56 (382) |
+| RGB to command median / p95 (ms) | 71.06 / 102.05 (106/109) | 71.11 / 100.40 (102/108) |
+| Shared component CPU (cores) | 1.274 | 1.232 |
+| Scenario container CPU (cores) | 3.550 | 3.487 |
+| Target visibility | 100% | 100% |
+| Visual odometry tracking | 99.74% | 100% |
+| Absolute horizontal error p95 | 0.71° | 0.41° |
+| Median following distance | 1.161 m | 1.164 m |
+| Losses / contacts | 0 / 0 | 0 / 0 |
+
+Both runs passed. Earlier camera observations reduced median pose latency
+by 1.53 ms. Pose p95 rose by 0.48 ms while command p95 fell by 1.65 ms.
+These are single runs with different command samples and timer phases.

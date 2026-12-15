@@ -34,6 +34,11 @@ using Marker = visualization_msgs::msg::Marker;
 using Status = std_msgs::msg::String;
 using Policy = message_filters::sync_policies::ApproximateEpsilonTime<Image, Image, Calibration>;
 
+bool watched(const rclcpp::PublisherBase & topic)
+{
+  return topic.get_subscription_count() || topic.get_intra_process_subscription_count();
+}
+
 /** Publishes target poses and retains the last acquisition through brief gaps. */
 class Target final
 {
@@ -56,7 +61,7 @@ public:
     state_.status = status;
     announce();
     RCLCPP_INFO(node_.get_logger(), "Target %d %s", identifier_, status.c_str());
-    if (status != "detected") {
+    if (status != "detected" && watched(*topics_.marker)) {
       Marker marker;
       marker.ns = "camera_target";
       marker.action = Marker::DELETE;
@@ -83,14 +88,16 @@ public:
   {
     topics_.pose->publish(pose);
     state_.stamp = rclcpp::Time(pose.header.stamp).nanoseconds();
-    Marker marker;
-    marker.header = pose.header;
-    marker.ns = "camera_target";
-    marker.type = Marker::SPHERE;
-    marker.pose = pose.pose;
-    marker.scale.x = marker.scale.y = marker.scale.z = 0.12;
-    marker.color.g = marker.color.b = marker.color.a = 1.0;
-    topics_.marker->publish(marker);
+    if (watched(*topics_.marker)) {
+      Marker marker;
+      marker.header = pose.header;
+      marker.ns = "camera_target";
+      marker.type = Marker::SPHERE;
+      marker.pose = pose.pose;
+      marker.scale.x = marker.scale.y = marker.scale.z = 0.12;
+      marker.color.g = marker.color.b = marker.color.a = 1.0;
+      topics_.marker->publish(marker);
+    }
     report("detected");
   }
 
@@ -194,7 +201,7 @@ public:
     rgb_(node.create_subscription<Image>(
         "/camera/image_raw", rclcpp::SensorDataQoS(),
         [this, &profile](Image::ConstSharedPtr image, const rclcpp::MessageInfo & info) {
-          if (profile) {
+          if (profile && watched(*profile->frames)) {
             profile->receive(*image, info);
           }
           sync.add<0>(image);
@@ -272,7 +279,9 @@ private:
   void reject(const Image & image, const std::string & reason)
   {
     target_.report(reason);
-    camera_.preview->publish(image);
+    if (watched(*camera_.preview)) {
+      camera_.preview->publish(image);
+    }
   }
 
   void observe(
@@ -284,17 +293,14 @@ private:
       reject(*image, "stale");
       return;
     }
+    const auto rgb = cv_bridge::toCvShare(image, "rgb8");
     const auto result = camera_.detection(
-      cv_bridge::toCvShare(image, "rgb8")->image,
-      cv_bridge::toCvShare(depth, "16UC1")->image, calibration->k);
+      rgb->image, cv_bridge::toCvShare(depth, "16UC1")->image, calibration->k);
     if (const auto reason = std::get_if<std::string>(&result)) {
       reject(*image, *reason);
       return;
     }
     const auto & observation = std::get<Observation>(result);
-    auto preview = std::make_unique<Image>();
-    cv_bridge::CvImage(image->header, "rgb8", observation.preview).toImageMsg(*preview);
-    camera_.preview->publish(std::move(preview));
     Pose pose;
     pose.header.stamp = image->header.stamp;
     pose.header.frame_id = calibration->header.frame_id;
@@ -303,8 +309,15 @@ private:
     pose.pose.position.z = observation.position.z;
     pose.pose.orientation.w = 1.0;
     location_.queue(pose);
-    if (camera_.profile) {
+    if (camera_.profile && watched(*camera_.profile->observations)) {
       camera_.profile->observations->publish(pose);
+    }
+    if (watched(*camera_.preview)) {
+      auto preview = std::make_unique<Image>();
+      rgb->toImageMsg(*preview);
+      cv::Mat pixels(rgb->image.size(), rgb->image.type(), preview->data.data(), preview->step);
+      observation.draw(pixels);
+      camera_.preview->publish(std::move(preview));
     }
   }
 

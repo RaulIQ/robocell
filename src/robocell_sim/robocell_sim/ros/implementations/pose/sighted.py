@@ -10,7 +10,7 @@ from visualization_msgs.msg import Marker  # type: ignore[import-untyped]  # ROS
 
 from robocell_sim.robot.interfaces.clock import Clock
 from robocell_sim.ros.interfaces.sighting import Sighting
-from robocell_sim.ros.interfaces.topic import Topic
+from robocell_sim.ros.interfaces.topic import Diagnostic, Topic
 from robocell_sim.ros.messages import PoseStamped, TransformException, Vector3
 
 __all__ = ["Marker", "Sighted", "String"]
@@ -24,7 +24,7 @@ class Sighted(Sighting):
     """Publish target poses and retain the last valid acquisition state."""
 
     _clock: Clock
-    _topics: tuple[Topic, Topic, Topic]
+    _topics: tuple[Topic, Diagnostic, Topic]
     _log: tuple[int, Callable[[str], None], Callable[[str], None]]
     _state: list[tuple[str, int]]
 
@@ -40,7 +40,7 @@ class Sighted(Sighting):
         self._state[0] = current, stamp
         self._topics[0].publish(String(data=current))
         self._log[1](f"Target {self._log[0]} {current}")
-        if current != "detected":
+        if current != "detected" and self._topics[1].get_subscription_count():
             self._topics[1].publish(
                 Marker(ns="camera_target", action=Marker.DELETE)
             )
@@ -65,14 +65,15 @@ class Sighted(Sighting):
         """Publish the target pose, diagnostic marker and detection state."""
         self._topics[2].publish(target)
         self._state[0] = self._state[0][0], Time.from_msg(target.header.stamp).nanoseconds
-        self._topics[1].publish(
-            Marker(
-                header=target.header,
-                ns="camera_target",
-                type=Marker.SPHERE,
-                pose=target.pose,
-                scale=Vector3(x=0.12, y=0.12, z=0.12),
-                color=ColorRGBA(r=0.0, g=1.0, b=1.0, a=1.0),
+        if self._topics[1].get_subscription_count():
+            self._topics[1].publish(
+                Marker(
+                    header=target.header,
+                    ns="camera_target",
+                    type=Marker.SPHERE,
+                    pose=target.pose,
+                    scale=Vector3(x=0.12, y=0.12, z=0.12),
+                    color=ColorRGBA(r=0.0, g=1.0, b=1.0, a=1.0),
+                )
             )
-        )
         self.report("detected")

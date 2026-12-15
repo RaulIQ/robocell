@@ -1,11 +1,13 @@
 """Visual target detection in registered color and depth images."""
 
+from collections.abc import Callable
 from typing import Protocol
 
 import numpy as np
 import numpy.typing as npt
 
-Detection = tuple[tuple[float, float, float], npt.NDArray[np.uint8]]
+Rendering = Callable[[], npt.NDArray[np.uint8]]
+Detection = tuple[tuple[float, float, float], Rendering]
 
 
 class DetectionSource(Protocol):
@@ -17,5 +19,5 @@ class DetectionSource(Protocol):
         depth: npt.NDArray[np.uint16],
         matrix: npt.NDArray[np.float64],
     ) -> Detection:
-        """Measure the target position and annotate the selected outline."""
+        """Measure the target position and defer drawing the selected outline."""
         ...

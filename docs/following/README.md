@@ -47,8 +47,9 @@ frontier and resume ordinary following when it has a known route to the
 stand-off point.
 
 The **ArUco target** panel displays the marker outline and ID on
-`/camera/aruco/image_raw`. The detector publishes camera-derived positions
-on `/target/pose` and detection status on `/target/status`. In RViz the
+`/camera/aruco/image_raw`. Both detectors [prepare previews on demand](composition.md#aruco-previews-on-demand).
+Opening or closing the panel leaves camera-derived positions on
+`/target/pose` and detection status on `/target/status` active. In RViz the
 cyan sphere shows the estimate, and the orange cube shows simulated
 ground truth. Keep the cube in reachable space, as it can pass through
 objects.
