@@ -83,19 +83,21 @@ if settings.flag("profile", default=False):
     images = SimpleFilter()
 
     def receive(image: Image, info: dict[str, int]) -> None:
-        frames.publish(
-            TimeReference(
-                header=image.header,
-                time_ref=Time(nanoseconds=info["source_timestamp"]).to_msg(),
+        if frames.get_subscription_count():
+            frames.publish(
+                TimeReference(
+                    header=image.header,
+                    time_ref=Time(nanoseconds=info["source_timestamp"]).to_msg(),
+                )
             )
-        )
         images.signalMessage(image)
 
     node.create_subscription(Image, "/camera/image_raw", receive, qos_profile_sensor_data)
 
     def trace(goal: PoseStamped) -> None:
         located(goal)
-        camera.publish(goal)
+        if camera.get_subscription_count():
+            camera.publish(goal)
 
     observe = trace
 else:

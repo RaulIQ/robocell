@@ -57,7 +57,8 @@ TEST(Detection, AnnotatesTheSelectedMarkerWithoutChangingTheSource)
   const auto image = scene();
   const auto result = Detection{7}(
     image, cv::Mat(240, 280, CV_16U, cv::Scalar(1743)), {180, 0, 140, 0, 175, 120, 0, 0, 1});
-  const auto & preview = std::get<Observation>(result).preview;
+  auto preview = image.clone();
+  std::get<Observation>(result).draw(preview);
   EXPECT_TRUE(cv::norm(image, preview) > 0 && cv::norm(image.colRange(0, 130), preview.colRange(0, 130)) == 0)
     << "the preview did not outline only the selected marker";
 }

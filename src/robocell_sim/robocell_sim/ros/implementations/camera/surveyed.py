@@ -4,18 +4,17 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import final, override
 
-import numpy as np
-import numpy.typing as npt
 from cv_bridge import CvBridge
 from rclpy.time import Time
 
 from robocell_sim.robot.implementations.detection.missing_depth import (
     MissingDepthError,
 )
+from robocell_sim.robot.interfaces.detection import Rendering
 from robocell_sim.robot.interfaces.target_observation import Reading
 from robocell_sim.ros.implementations.pose.observed import Observed
 from robocell_sim.ros.interfaces.preview import Preview
-from robocell_sim.ros.interfaces.topic import Topic
+from robocell_sim.ros.interfaces.topic import Diagnostic
 from robocell_sim.ros.messages import CameraInfo, Image, Point, PoseStamped
 
 
@@ -38,7 +37,7 @@ class Surveyed(Preview):
 
     _recent: Callable[[int], bool]
     _observed: Observed
-    _preview: tuple[CvBridge, Topic]
+    _preview: tuple[CvBridge, Diagnostic]
     _output: tuple[Callable[[PoseStamped], None], Callable[[str], None]]
 
     def __call__(
@@ -55,28 +54,30 @@ class Surveyed(Preview):
         self, image: Image, depth: Image, calibration: CameraInfo
     ) -> None:
         try:
-            observation, pixels = self._observed(image, depth, calibration)
+            observation, render = self._observed(image, depth, calibration)
         except MissingDepthError:
             self.reject(image, "invalid_depth")
         except ValueError:
             self.reject(image, "lost")
         else:
-            self.show(image, observation.reading(), pixels)
+            self.show(image, observation.reading(), render)
 
     @override
     def reject(self, image: Image, reason: str) -> None:
         self._output[1](reason)
-        self._preview[1].publish(image)
+        if self._preview[1].get_subscription_count():
+            self._preview[1].publish(image)
 
     @override
     def show(
-        self, image: Image, reading: Reading, pixels: npt.NDArray[np.uint8]
+        self, image: Image, reading: Reading, render: Rendering
     ) -> None:
         position, source, _, valid = reading
         if not valid:
             self.reject(image, "lost")
             return
-        frame = self._preview[0].cv2_to_imgmsg(pixels, "rgb8")
-        frame.header = image.header
-        self._preview[1].publish(frame)
         self._output[0](pose(image, source, position))
+        if self._preview[1].get_subscription_count():
+            frame = self._preview[0].cv2_to_imgmsg(render(), "rgb8")
+            frame.header = image.header
+            self._preview[1].publish(frame)

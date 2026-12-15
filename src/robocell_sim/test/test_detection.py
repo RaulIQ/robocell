@@ -58,11 +58,12 @@ def test_detection_annotates_only_the_selected_marker() -> None:
     gray[20:85, 20:85] = cv2.aruco.generateImageMarker(dictionary, 3, 65)
     gray[55:120, 150:215] = cv2.aruco.generateImageMarker(dictionary, 7, 65)
     image = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB).astype(np.uint8)
-    position, preview = Detected(cv2.aruco.DICT_4X4_50, 7, Projected((3, 3)))(
+    position, render = Detected(cv2.aruco.DICT_4X4_50, 7, Projected((3, 3)))(
         image,
         np.full(gray.shape, 2300, dtype=np.uint16),
         np.array([[180.0, 0.0, 120.0], [0.0, 175.0, 75.0], [0.0, 0.0, 1.0]]),
     )
+    preview = render()
     assert_that(
         (
             bool(np.any(preview[55:120, 150:215] != image[55:120, 150:215])),
@@ -83,14 +84,15 @@ def test_detection_tracks_a_moving_marker() -> None:
     second = np.full((130, 170), 255, dtype=np.uint8)
     second[35:100, 55:120] = marker
     matrix = np.array([[100.0, 0.0, 80.0], [0.0, 110.0, 60.0], [0.0, 0.0, 1.0]])
+    detect = Detected(cv2.aruco.DICT_4X4_50, 7, Projected((3, 3)))
     assert_that(
         (
-            Detected(cv2.aruco.DICT_4X4_50, 7, Projected((3, 3)))(
+            detect(
                 first,
                 np.full(first.shape, 1200, dtype=np.uint16),
                 matrix,
             )[0],
-            Detected(cv2.aruco.DICT_4X4_50, 7, Projected((3, 3)))(
+            detect(
                 second,
                 np.full(second.shape, 1700, dtype=np.uint16),
                 matrix,

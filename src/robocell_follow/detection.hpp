@@ -14,25 +14,34 @@
 namespace robocell_follow
 {
 
-/** A metric point in the calibrated camera frame and its diagnostic image. */
+/** A metric point and the selected outline for an optional preview. */
 struct Observation final
 {
   const cv::Point3d position;
-  const cv::Mat preview;
+  const std::vector<cv::Point2f> outline;
+  const int identifier;
+
+  void draw(cv::Mat & preview) const
+  {
+    cv::aruco::drawDetectedMarkers(
+      preview, std::vector<std::vector<cv::Point2f>>{outline}, std::vector<int>{identifier});
+  }
 };
 
 /** Locates one configured marker using registered millimetre depth. */
 struct Detection final
 {
   const int identifier;
+  const cv::Ptr<cv::aruco::Dictionary> dictionary =
+    cv::aruco::getPredefinedDictionary(cv::aruco::DICT_4X4_50);
+  const cv::Ptr<cv::aruco::DetectorParameters> parameters = cv::aruco::DetectorParameters::create();
 
   std::variant<Observation, std::string> operator()(
     const cv::Mat & image, const cv::Mat & depth, const std::array<double, 9> & matrix) const
   {
     std::vector<std::vector<cv::Point2f>> outlines;
     std::vector<int> identifiers;
-    cv::aruco::detectMarkers(
-      image, cv::aruco::getPredefinedDictionary(cv::aruco::DICT_4X4_50), outlines, identifiers);
+    cv::aruco::detectMarkers(image, dictionary, outlines, identifiers, parameters);
     const auto match = std::find(identifiers.begin(), identifiers.end(), identifier);
     if (match == identifiers.end()) {
       return "lost";
@@ -43,13 +52,10 @@ struct Detection final
       return "invalid_depth";
     }
     const auto center = cv::mean(outline);
-    auto preview = image.clone();
-    cv::aruco::drawDetectedMarkers(
-      preview, std::vector<std::vector<cv::Point2f>>{outline}, std::vector<int>{identifier});
     return Observation{
       {(center[0] - matrix[2]) * distance / matrix[0],
         (center[1] - matrix[5]) * distance / matrix[4], distance},
-      preview};
+      outline, identifier};
   }
 
 private:

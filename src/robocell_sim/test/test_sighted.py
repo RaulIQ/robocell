@@ -1,7 +1,7 @@
 """Tests for target availability across intermittent camera failures."""
 
 from hamcrest import assert_that, empty, equal_to
-from robocell_sim.ros.implementations.pose.sighted import Sighted
+from robocell_sim.ros.implementations.pose.sighted import Sighted, String
 
 from test.instant import Instant
 from test.kept import Kept
@@ -32,4 +32,18 @@ def test_sighted_expires_a_target_when_valid_frames_stop() -> None:
     ).expire()
     assert_that(
         state[0][0], equal_to("stale"), "an expired pose stayed available"
+    )
+
+
+def test_loss_is_reported_without_publishing_a_marker_to_an_empty_topic() -> None:
+    messages: list[object] = []
+    Sighted(
+        Instant(8.23),
+        (Kept(messages), Kept(messages, ()), Kept([])),
+        (13, lambda _: None, lambda _: None),
+        [("detected", 7_000_000_000)],
+    ).report("lost")
+    assert_that(
+        messages, equal_to([String(data="lost")]),
+        "missing marker subscribers altered the loss report",
     )

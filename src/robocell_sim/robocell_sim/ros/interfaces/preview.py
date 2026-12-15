@@ -2,9 +2,7 @@
 
 from typing import Protocol
 
-import numpy as np
-import numpy.typing as npt
-
+from robocell_sim.robot.interfaces.detection import Rendering
 from robocell_sim.robot.interfaces.target_observation import Reading
 from robocell_sim.ros.messages import CameraInfo, Image
 
@@ -23,7 +21,7 @@ class Preview(Protocol):
         ...
 
     def show(
-        self, image: Image, reading: Reading, pixels: npt.NDArray[np.uint8]
+        self, image: Image, reading: Reading, render: Rendering
     ) -> None:
-        """Publish a preview and the measured position."""
+        """Submit the position and render a preview on demand."""
         ...

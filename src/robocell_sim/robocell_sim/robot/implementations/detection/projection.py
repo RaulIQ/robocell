@@ -27,10 +27,19 @@ class Projected(Projection):
         depth: npt.NDArray[np.uint16],
         matrix: npt.NDArray[np.float64],
     ) -> tuple[float, float, float]:
-        mask = np.zeros(depth.shape, dtype=np.uint8)
-        cv2.fillPoly(mask, [np.rint(corners).astype(np.int32)], (1,))
+        polygon = np.rint(corners).astype(np.int32)
+        x, y, width, height = cv2.boundingRect(polygon)
+        rows, columns = self._erosion
+        left, top = max(0, x - columns // 2), max(0, y - rows // 2)
+        right = min(depth.shape[1], x + width + columns // 2)
+        bottom = min(depth.shape[0], y + height + rows // 2)
+        if right <= left or bottom <= top:
+            raise MissingDepthError("requires valid depth")
+        region = depth[top:bottom, left:right]
+        mask = np.zeros(region.shape, dtype=np.uint8)
+        cv2.fillPoly(mask, [polygon], (1,), offset=(-left, -top))
         interior = cv2.erode(mask, np.ones(self._erosion, dtype=np.uint8))
-        samples = depth[interior != 0]
+        samples = region[interior != 0]
         valid = samples[samples != 0]
         if valid.size == 0:
             error = "requires valid depth"
