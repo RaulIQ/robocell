@@ -156,3 +156,35 @@ In the 34 ms camera outage workload, the validator withheld 44, 44 and
 Visual velocity resumed 106, 64 and 108 simulation milliseconds after
 the first restored frame. The longest EKF gap was 20 ms. All original
 acceptance checks passed.
+
+## RGB profiling order (#217)
+
+The relay chooses the callback when it creates the subscription. With
+profiling off, it only forwards the message. With profiling on, it saves
+the RGB header and original DDS timestamp, moves the image to the local
+publisher, then publishes the reference on `/profile/source`. The probe
+matches by acquisition stamp even when ArUco reports the frame first.
+The diagnostic publisher still runs in the same callback and can occupy
+the executor after the handoff.
+
+A separate replay on an Intel Core i5-12400 used ROS 2 Jazzy, Cyclone DDS
+and Release builds of Relay and ArUco in one multithreaded container.
+Only the RGB input was active. A Python publisher sent the same 1920 × 1080
+`rgb8` byte pattern every 68 ms. ArUco received the frames without running
+detection. A separate observer subscribed to the timing references.
+The [trace hooks](trace.cpp) matched `rgb_callback` and `rgb_intra` by
+stamp. The first interval starts at the callback tracepoint and the second
+at the original DDS publication. Both end at local image publication.
+
+| Relay variant | Frames | Callback to local median / p95 (ms) | DDS to local median / p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Original, profiling on | 140 | 3.30 / 4.82 | 16.65 / 23.04 |
+| Revised, profiling on | 140 | 3.42 / 5.00 | 16.20 / 22.42 |
+| Revised, profiling off | 140 | 3.43 / 4.49 | 16.45 / 22.16 |
+
+The three variants ran in table order and then in reverse. Each run
+excluded ten warm-up frames and retained 70 frames. The table pools
+the two runs per variant. All 280 measured frames with profiling enabled
+retained the original DDS timestamp. The disabled runs emitted no timing
+references. The ordering test confirms that RGB publication comes first.
+These short runs do not establish a repeatable reduction in latency.
