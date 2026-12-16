@@ -67,13 +67,88 @@ def confirmed(match: Match, history: Sequence[Match]) -> bool:
 
 @final
 @dataclass(frozen=True)
+class Motion:
+    """Wheel motion and position at one odometry timestamp."""
+
+    stamp: int
+    speed: float
+    angular: float
+    position: tuple[float, float]
+
+
+@final
+@dataclass(frozen=True)
+class Scan:
+    """Depth baseline paired with the position at acquisition."""
+
+    stamp: int
+    position: tuple[float, float]
+    ranges: tuple[float, ...]
+
+
+@final
+@dataclass(frozen=True)
+class Survey:
+    """Track wheel motion against the loaded map and the latest scan baseline."""
+
+    motion: Motion = Motion(-1, 0.0, 0.0, (0.0, 0.0))
+    loaded: bool = False
+    baseline: tuple[Scan, ...] = ()
+    impact: tuple[float, ...] = ()
+
+
+@final
+@dataclass(frozen=True)
+class Candidate:
+    """One reference observation and its earliest transform check."""
+
+    stamp: int
+    deadline: int
+    loop: int
+    proximity: int
+
+
+@final
+@dataclass(frozen=True)
+class Evidence:
+    """Preserve observation order while transforms catch up to localization."""
+
+    stamp: int = 0
+    pending: tuple[Candidate, ...] = ()
+    confirmations: tuple[Match, ...] = ()
+    transform: int = 0
+
+
+@final
+@dataclass(frozen=True)
+class Attempt:
+    """Simulation time budget for one localization request."""
+
+    started: int = 0
+    failed: bool = False
+
+
+@final
+@dataclass(frozen=True)
 class Recovery:
     """Track a localization attempt until RTAB-Map confirms mapping again."""
 
     phase: Literal["mapping", "entering", "localization", "leaving"] = "mapping"
-    started: int = 0
-    failed: bool = False
-    confirmations: tuple[Match, ...] = ()
+    attempt: Attempt = Attempt()
+    survey: Survey = Survey()
+    evidence: Evidence = Evidence()
+
+    @property
+    def started(self) -> int:
+        return self.attempt.started
+
+    @property
+    def failed(self) -> bool:
+        return self.attempt.failed
+
+    @property
+    def confirmations(self) -> tuple[Match, ...]:
+        return self.evidence.confirmations
 
     @property
     def mode(self) -> str:
@@ -83,30 +158,132 @@ class Recovery:
     def requested(self) -> str:
         return "mapping" if self.phase in {"mapping", "leaving"} else "localization"
 
+    def receive(self, motion: Motion) -> "Recovery":
+        if motion.stamp <= self.survey.motion.stamp:
+            return self
+        survey = replace(self.survey, motion=motion)
+        if (
+            survey.impact
+            and motion.stamp > self.started
+            and released(survey.impact[0], motion.speed)
+        ):
+            return replace(
+                self,
+                survey=replace(survey, impact=()),
+                evidence=replace(self.evidence, stamp=max(self.evidence.stamp, motion.stamp)),
+            )
+        return replace(self, survey=survey)
+
+    def request(self, stamp: int) -> "Recovery":
+        state = self.trigger(stamp)
+        if state is self:
+            return self
+        return replace(state, survey=replace(state.survey, impact=(self.survey.motion.speed,)))
+
+    def scan(self, now: int, stamp: int, ranges: tuple[float, ...]) -> "Recovery":
+        if not self.survey.loaded or self.phase != "mapping" or stamp <= self.evidence.stamp:
+            return self
+        motion = self.survey.motion
+        baseline = self.survey.baseline
+        if baseline and stamp <= baseline[0].stamp:
+            return self
+        if (
+            motion.stamp < 0
+            or abs(stamp - motion.stamp) > 200_000_000
+            or abs(motion.angular) > 0.18
+        ):
+            return replace(self, survey=replace(self.survey, baseline=()))
+        if baseline:
+            previous = baseline[0]
+            elapsed = stamp - previous.stamp
+            if elapsed < 1_000_000_000:
+                return self
+            if elapsed <= 1_500_000_000 and blocked(
+                previous.ranges, ranges, dist(previous.position, motion.position)
+            ):
+                return self.trigger(now)
+        scan = Scan(stamp, motion.position, ranges)
+        return replace(self, survey=replace(self.survey, baseline=(scan,)))
+
     def trigger(self, stamp: int) -> "Recovery":
-        if self.phase == "mapping":
-            return Recovery("entering", stamp)
-        if self.phase == "localization" and self.failed:
-            return Recovery("localization", stamp)
+        if self.phase == "mapping" or (self.phase == "localization" and self.failed):
+            return Recovery(
+                "entering" if self.phase == "mapping" else "localization",
+                Attempt(stamp),
+                replace(self.survey, baseline=(), impact=()),
+                Evidence(stamp),
+            )
         return self
 
     def advance(self, stamp: int) -> "Recovery":
         if not self.failed and self.phase != "mapping" and stamp - self.started > 25_000_000_000:
-            return replace(self, failed=True)
+            return replace(
+                self,
+                attempt=Attempt(self.started, failed=True),
+                evidence=Evidence(self.evidence.stamp),
+            )
         return self
 
-    def acknowledge(self) -> "Recovery":
+    def acknowledge(self, stamp: int = 0) -> "Recovery":
         if self.phase == "entering":
-            return replace(self, phase="localization")
+            return replace(
+                self,
+                phase="localization",
+                evidence=replace(self.evidence, stamp=max(stamp, self.evidence.stamp)),
+            )
         if self.phase == "leaving":
-            return Recovery()
+            return Recovery(
+                attempt=self.attempt if self.failed else Attempt(),
+                survey=self.survey,
+                evidence=Evidence(stamp),
+            )
         return self
 
-    def observe(self, observation: Match) -> "Recovery":
-        if self.phase != "localization":
+    def match(
+        self, now: int, stamp: int, loop: int, proximity: int, *, nodes: int = 0,
+    ) -> "Recovery":
+        state = self
+        if not self.survey.loaded and nodes >= 3:
+            state = replace(self, survey=replace(self.survey, loaded=True))
+        if (
+            self.phase != "localization"
+            or self.failed
+            or self.survey.impact
+            or not accepted(stamp, self.evidence.stamp, loop, proximity)
+        ):
+            return state
+        candidate = Candidate(stamp, now + 150_000_000, loop, proximity)
+        return replace(
+            state,
+            evidence=replace(
+                self.evidence, stamp=stamp, pending=(*self.evidence.pending, candidate)
+            ),
+        )
+
+    def due(self, now: int) -> bool:
+        return bool(self.evidence.pending) and now >= self.evidence.pending[0].deadline
+
+    def confirm(
+        self, now: int, stamp: int, correction: tuple[float, float, float],
+    ) -> "Recovery":
+        if not self.due(now):
             return self
+        candidate = self.evidence.pending[0]
+        if stamp < candidate.stamp or stamp <= self.evidence.transform:
+            return self
+        return self.observe(Match(candidate.loop, candidate.proximity, correction), stamp)
+
+    def observe(self, observation: Match, stamp: int = 0) -> "Recovery":
+        if self.phase != "localization" or self.failed or self.survey.impact:
+            return self
+        consistent = confirmed(observation, self.confirmations)
         return replace(
             self,
-            phase="leaving" if confirmed(observation, self.confirmations) else "localization",
-            confirmations=(retained(observation, self.confirmations),),
+            phase="leaving" if consistent else "localization",
+            evidence=replace(
+                self.evidence,
+                pending=() if consistent else self.evidence.pending[1:],
+                confirmations=(retained(observation, self.confirmations),),
+                transform=stamp,
+            ),
         )
