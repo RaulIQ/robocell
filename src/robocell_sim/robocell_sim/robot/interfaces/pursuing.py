@@ -1,8 +1,16 @@
 """The operator and target events that govern a navigation goal."""
 
-from typing import Literal, Protocol
+from dataclasses import dataclass
+from typing import Literal, Protocol, final
 
-Stage = Literal["idle", "pending", "active", "viewpoint", "arrived", "blocked"]
+Stage = Literal[
+    "idle", "pending", "seeking", "active", "viewpoint",
+    "canceling", "leaving", "arrived", "blocked",
+]
+Event = Literal[
+    "sent", "accepted", "rejected", "cancel", "refused",
+    "canceled", "aborted", "succeeded", "finished",
+]
 Decision = Literal["start", "cancel", "wait"]
 
 
@@ -29,6 +37,10 @@ class Pursuing(Protocol):
         """Record the goal's action state."""
         ...
 
+    def event(self, event: Event, *, changed: bool = False) -> "Outcome":
+        """Apply one action response to the submitted goal."""
+        ...
+
     def decision(self) -> Decision:
         """Decide whether Nav2 should start, cancel or wait."""
         ...
@@ -44,3 +56,13 @@ class Pursuing(Protocol):
     def released(self) -> bool:
         """Tell whether Home can take over navigation."""
         ...
+
+
+@final
+@dataclass(frozen=True)
+class Outcome:
+    """Describe the next pursuit and any viewpoint to report to Search."""
+
+    pursuit: Pursuing
+    event: str
+    report: bool = False

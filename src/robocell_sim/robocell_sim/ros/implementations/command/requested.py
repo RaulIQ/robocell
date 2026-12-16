@@ -5,8 +5,7 @@ from typing import final
 
 from rclpy.time import Time
 
-from robocell_sim.robot.implementations.following.pursuit import Pursuit
-from robocell_sim.robot.interfaces.pursuing import Stage
+from robocell_sim.robot.interfaces.pursuing import Outcome, Pursuing
 from robocell_sim.ros.messages import PoseStamped
 
 
@@ -15,7 +14,7 @@ from robocell_sim.ros.messages import PoseStamped
 class Requested:
     """Preserve observation order across target loss and action callbacks."""
 
-    pursuit: Pursuit
+    pursuit: Pursuing
     target: tuple[PoseStamped, ...] = ()
     stamp: int = -1
     event: str = "idle"
@@ -48,5 +47,5 @@ class Requested:
             event="waiting" if pursuit.requested() else "canceled",
         )
 
-    def goal(self, stage: Stage, event: str) -> "Requested":
-        return replace(self, pursuit=self.pursuit.goal(stage), event=event)
+    def goal(self, outcome: Outcome) -> "Requested":
+        return replace(self, pursuit=outcome.pursuit, event=outcome.event)

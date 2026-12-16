@@ -3,7 +3,7 @@
 import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
-from robocell_sim.robot.interfaces.pursuing import Decision, Stage
+from robocell_sim.robot.interfaces.pursuing import Decision, Outcome, Stage
 from robocell_sim.ros.implementations.command.requested import Requested
 from robocell_sim.ros.messages import PoseStamped
 
@@ -19,7 +19,8 @@ def test_stop_cannot_restart_follow_when_the_cube_reappears(
         Pursuit(_intent="follow", _stage=stage, _visible=stage != "idle")
     )
     stopped = request.toggle()
-    ended = stopped.goal("idle", "ended").offer(PoseStamped(), search=False)
+    result = Outcome(stopped.pursuit.goal("idle"), "ended")
+    ended = stopped.goal(result).offer(PoseStamped(), search=False)
     assert_that(
         (stopped.pursuit.decision(), ended.pursuit.decision()),
         equal_to((immediate, "wait")),
@@ -42,7 +43,8 @@ def test_losing_the_target_cannot_erase_the_latest_timestamp() -> None:
 def test_operator_cancellation_cannot_leave_a_search_goal_active() -> None:
     request = Requested(Pursuit(_intent="follow", _stage="idle", _visible=False))
     visible = request.offer(PoseStamped(), search=False)
-    search = visible.offer(PoseStamped(), search=True).goal("viewpoint", "searching")
+    offered = visible.offer(PoseStamped(), search=True)
+    search = offered.goal(offered.pursuit.event("sent").pursuit.event("accepted"))
     canceled = search.toggle().offer(PoseStamped(), search=True)
     assert_that(
         (canceled.pursuit.decision(), canceled.pursuit.goal("idle").decision()),
