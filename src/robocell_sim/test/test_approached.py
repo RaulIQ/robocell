@@ -14,32 +14,31 @@ from rclpy.node import Node
 from rclpy.time import Time
 from robocell_sim.ros.interfaces.follow_request import String
 from robocell_sim.ros.messages import Header, PoseStamped
+from rosgraph_msgs.msg import Clock
 from std_msgs.msg import Bool
 
 
 def _replay(node: Node, arrival: int, events: list[tuple[int, str]]) -> None:
+    def record(message: String) -> None:
+        events.append((clock.now().nanoseconds, message.data))
+
     clock = node.get_clock()
     executor = SingleThreadedExecutor(context=node.context)
     executor.add_node(node)
-    status = node.create_subscription(
-        String,
-        "/follow/search_status",
-        lambda message: events.append((clock.now().nanoseconds, message.data)),
-        10,
-    )
+    status = node.create_subscription(String, "/follow/search_status", record, 10)
     deadline = time.monotonic() + 2.0
     while not status.get_publisher_count():
         if time.monotonic() >= deadline:
             raise TimeoutError("Search status publisher did not appear")
         executor.spin_once(timeout_sec=0.01)
     receive = {item.topic_name: item.callback for item in node.subscriptions}
-    clock.set_ros_time_override(Time(seconds=10))
+    receive["/clock"](Clock(clock=Time(seconds=10).to_msg()))
     receive["/follow/enabled"](Bool(data=True))
     receive["/target/pose"](
         PoseStamped(header=Header(frame_id="odom", stamp=clock.now().to_msg()))
     )
     for moment in (10_600, 11_000, 12_400, 12_800):
-        clock.set_ros_time_override(Time(nanoseconds=moment * 1_000_000))
+        receive["/clock"](Clock(clock=Time(nanoseconds=moment * 1_000_000).to_msg()))
         if moment == arrival:
             receive["/map"](OccupancyGrid())
         for _ in range(12):
