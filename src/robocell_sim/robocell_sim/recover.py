@@ -4,10 +4,12 @@
 import json
 import math
 import time
-from collections import deque
+from contextlib import suppress
 
 import rclpy
 from nav_msgs.msg import Odometry
+from rclpy.clock import Clock, ClockType
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
@@ -17,11 +19,12 @@ from std_msgs.msg import String
 from std_srvs.srv import Empty
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from robocell_sim.recovery import Match, accepted, blocked, confirmed, released, retained
+from robocell_sim.recovery import Match, Recovery, accepted, blocked, released
 
-rclpy.init()
-try:
-    node = Node("mapping_recovery")
+
+def recovery(node: Node) -> None:
+    """Bind the simulated clock, scan and RTAB-Map services to one attempt."""
+    clock = node.get_clock()
     buffer = Buffer()
     listener = TransformListener(buffer, node)
     clients = {
@@ -33,17 +36,13 @@ try:
         QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
     )
     status.publish(String(data="ready"))
-    started = 0.0
-    failed = False
-    mode = "mapping"
-    requested = mode
+    state = Recovery()
     pending = None
     sent = 0.0
     odometry = Odometry()
     impact: float | None = None
     anchor = None
     loaded = False
-    confirmations = deque(maxlen=1)
     last_match = 0
     candidate: tuple[int, int, int] | None = None
 
@@ -52,7 +51,7 @@ try:
             json.dumps(
                 {
                     "event": event,
-                    "time": node.get_clock().now().nanoseconds / 1e9,
+                    "time": clock.now().nanoseconds / 1e9,
                     **details,
                 },
                 sort_keys=True,
@@ -60,33 +59,30 @@ try:
         )
 
     def receive(message: Odometry) -> None:
-        global odometry, impact, last_match
+        nonlocal odometry, impact, last_match
         odometry = message
         if impact is not None and released(impact, message.twist.twist.linear.x):
             last_match = max(last_match, Time.from_msg(message.header.stamp).nanoseconds)
             impact = None
 
     def trigger(**details: object) -> None:
-        global requested, started, failed, candidate, last_match
-        requested = "localization"
-        started = time.monotonic()
-        failed = False
+        nonlocal state, candidate, last_match
+        last_match = clock.now().nanoseconds
+        state = state.trigger(last_match)
         candidate = None
-        last_match = node.get_clock().now().nanoseconds
-        confirmations.clear()
         report("recovery_triggered", **details)
         status.publish(String(data="recovering"))
 
     def request(_: Empty.Request, response: Empty.Response) -> Empty.Response:
-        global impact
-        if mode == requested and (mode == "mapping" or failed):
+        nonlocal impact
+        if state.phase == "mapping" or (state.phase == "localization" and state.failed):
             impact = odometry.twist.twist.linear.x
             trigger(source="request")
         return response
 
     def observe(message: LaserScan) -> None:
-        global anchor
-        if not loaded or mode != "mapping" or requested != mode:
+        nonlocal anchor
+        if not loaded or state.phase != "mapping":
             return
         stamp = Time.from_msg(message.header.stamp).nanoseconds
         age = abs(stamp - Time.from_msg(odometry.header.stamp).nanoseconds)
@@ -111,9 +107,9 @@ try:
             anchor = (stamp, point.x, point.y, message.ranges)
 
     def match(message: Info) -> None:
-        global loaded, last_match, candidate
+        nonlocal loaded, last_match, candidate
         loaded = loaded or len(message.wm_state) >= 3
-        if mode != "localization" or requested != mode or impact is not None:
+        if state.phase != "localization" or impact is not None:
             return
         stamp = Time.from_msg(message.header.stamp).nanoseconds
         recognized = accepted(
@@ -130,14 +126,14 @@ try:
             return
         last_match = stamp
         candidate = (
-            node.get_clock().now().nanoseconds + 150_000_000,
+            clock.now().nanoseconds + 150_000_000,
             message.loop_closure_id,
             message.proximity_detection_id,
         )
 
     def confirm() -> None:
-        global requested, candidate
-        if candidate is None or node.get_clock().now().nanoseconds < candidate[0]:
+        nonlocal state, candidate
+        if candidate is None or clock.now().nanoseconds < candidate[0]:
             return
         try:
             stamped = buffer.lookup_transform("map", "odom", Time())
@@ -158,46 +154,45 @@ try:
             proximity,
             (transform.translation.x, transform.translation.y, heading),
         )
-        consistent = confirmed(observation, confirmations)
-        confirmations.append(retained(observation, confirmations))
+        state = state.observe(observation)
         report(
             "localization_correction",
             correction=list(observation.correction),
-            confirmations=len(confirmations),
-            consistent=consistent,
+            confirmations=len(state.confirmations),
+            consistent=state.phase == "leaving",
             loop=loop,
             proximity=proximity,
             match_stamp=last_match / 1e9,
             tf_stamp=Time.from_msg(stamped.header.stamp).nanoseconds / 1e9,
         )
-        if consistent:
-            requested = "mapping"
 
     def switch() -> None:
-        global pending, sent, mode, anchor, last_match, candidate, failed
+        nonlocal pending, sent, state, anchor, last_match, candidate
         confirm()
-        if not failed and (mode != "mapping" or requested != mode):
-            if time.monotonic() - started > 25:
-                failed = True
-                report(
-                    "recovery_timeout",
-                    elapsed_s=time.monotonic() - started,
-                    last_match=last_match / 1e9,
-                )
-                status.publish(String(data="failed"))
+        now = clock.now().nanoseconds
+        previous = state
+        state = state.advance(now)
+        if state.failed and not previous.failed:
+            report(
+                "recovery_timeout",
+                elapsed_s=(now - state.started) / 1e9,
+                last_match=last_match / 1e9,
+            )
+            status.publish(String(data="failed"))
+        requested = state.requested
         if pending is not None:
             if pending.done():
                 response = pending.result()
                 pending = None
                 if response is not None:
-                    mode = requested
+                    state = state.acknowledge()
+                    mode = state.mode
                     if mode == "localization":
-                        last_match = node.get_clock().now().nanoseconds
+                        last_match = clock.now().nanoseconds
                     else:
                         status.publish(String(data="ready"))
                     anchor = None
                     candidate = None
-                    confirmations.clear()
                     node.get_logger().info(f"RTAB-Map switched to {mode}")
                     report("recovery_mode", mode=mode)
             elif time.monotonic() - sent > 5:
@@ -205,7 +200,7 @@ try:
                 pending = None
                 node.get_logger().warning(f"RTAB-Map did not confirm {requested} mode")
             return
-        if requested != mode and clients[requested].service_is_ready():
+        if requested != state.mode and clients[requested].service_is_ready():
             pending = clients[requested].call_async(Empty.Request())
             sent = time.monotonic()
 
@@ -218,7 +213,24 @@ try:
             LaserScan, "/scan/slam", observe, qos_profile_sensor_data
         )
     node.create_subscription(Info, "/info", match, qos_profile_sensor_data)
-    node.create_timer(0.05, switch)
-    rclpy.spin(node)
-finally:
-    rclpy.try_shutdown()
+    node.create_timer(0.05, switch, clock=Clock(clock_type=ClockType.STEADY_TIME))
+    try:
+        rclpy.spin(node)
+    finally:
+        listener.unregister()
+
+
+def main() -> None:
+    """Release the recovery node on shutdown."""
+    rclpy.init()
+    node = Node("mapping_recovery")
+    try:
+        with suppress(KeyboardInterrupt, ExternalShutdownException):
+            recovery(node)
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == "__main__":
+    main()

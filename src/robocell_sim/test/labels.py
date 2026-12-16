@@ -18,4 +18,4 @@ class View:
         pass
 
     def enabled(self, *, value: bool) -> None:
-        pass
+        self.labels.append("enabled" if value else "disabled")

@@ -23,9 +23,9 @@ from robocell_sim.ros.implementations.pose.offered import Offered
 from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
 from robocell_sim.ros.implementations.pose.viewpoint import search_pose
 from robocell_sim.ros.messages import (
-    TransformException,
     Buffer,
     PoseStamped,
+    TransformException,
     TransformListener,
 )
 
@@ -64,22 +64,28 @@ enabled = False
 controllers = node.create_publisher(
     String, "/follow/controller", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 )
-controller = "FollowPath"
+modes = node.create_publisher(String, "/follow/goal_mode", 10)
+mode = "direct"
 direct = Approached(distance)
 
 
 def select(name: str) -> None:
     """Switch controllers only when the observed approach changes."""
-    global controller
-    if name != controller:
-        controller = name
-        controllers.publish(String(data=name))
+    global mode
+    if name != mode:
+        mode = name
+        controllers.publish(String(data="HomePath" if mode == "trail" else "FollowPath"))
+
+
+def report(frontier: bool) -> None:
+    """Report the map planner's choice for this approach."""
+    modes.publish(String(data="frontier" if frontier else mode))
 
 
 def approach(target: tuple[float, float], robot: tuple[float, float]) -> tuple[float, float]:
     """Use path steering along the measured trail and camera steering for direct goals."""
     points = route(trail, distance, target, robot)
-    select("HomePath" if points else "FollowPath")
+    select("trail" if points else "direct")
     return points[0] if points else direct(target, robot)
 
 
@@ -88,7 +94,7 @@ def enable(message: Bool) -> None:
     global enabled
     enabled = message.data
     if not enabled:
-        select("FollowPath")
+        select("direct")
         trail.clear()
         failed.clear()
         history.clear()
@@ -172,7 +178,7 @@ goal = Goal(approach)
 goals = Offered(
     observations,
     buffer,
-    Frontiers(maps, buffer, goal) if slam else goal,
+    Frontiers(maps, buffer, goal, report) if slam else goal,
     (output, recent, warn),
 )
 if slam:

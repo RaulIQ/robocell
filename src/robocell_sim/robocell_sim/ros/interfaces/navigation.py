@@ -2,17 +2,28 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, Protocol
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal, Protocol, final
 
 if TYPE_CHECKING:
     from nav2_msgs.action import NavigateToPose
     from rclpy.task import Future
 
-    from robocell_sim.ros.interfaces.follow_request import String
-    from robocell_sim.ros.interfaces.home import Home
-    from robocell_sim.ros.messages import PoseStamped
+    from robocell_sim.robot.interfaces.pursuing import Pursuing
+    from robocell_sim.robot.interfaces.returning import Returning
 
 Mode = Literal["follow", "home"]
+
+
+@final
+@dataclass(frozen=True)
+class Status:
+    """Navigation decisions and their last reported outcomes."""
+
+    pursuit: Pursuing
+    target: str
+    home: Returning
+    trip: str
 
 
 class Navigation(Protocol):
@@ -38,20 +49,8 @@ class Navigation(Protocol):
         """Check whether all autonomous goals have ended."""
         ...
 
-
-class Routing(Protocol):
-    """Apply Home decisions through the map and action endpoint."""
-
-    def send(self, pose: PoseStamped) -> None:
-        """Submit the saved map pose."""
-        ...
-
-    def advance(self, origin: Home, *, released: bool) -> None:
-        """Apply one decision after checking the pursuit."""
-        ...
-
-    def recover(self, status: String) -> None:
-        """Interpret the localization status."""
+    def status(self) -> Status:
+        """Observe both requests on the same event loop."""
         ...
 
 
