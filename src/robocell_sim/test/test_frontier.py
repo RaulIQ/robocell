@@ -109,3 +109,29 @@ def test_frontier_goal_switches_when_the_map_connects_the_approach() -> None:
         equal_to((1.0, 2.2)),
         "newly mapped free space did not restore the ordinary approach",
     )
+
+
+def test_a_trail_bend_cannot_be_reported_as_a_frontier() -> None:
+    from robocell_sim.robot.implementations.following.approached import route
+
+    modes = []
+    trail = [(1.0, 0.0), (1.5, 0.0), (2.0, 0.0), (2.0, 0.5)]
+    target = observation(2.0)
+    target.pose.position.y = 0.5
+    goal = Frontiers(
+        deque([grid((0, 0, 0, 0), 4)]), Frame(TransformStamped()),
+        Goal(lambda point, robot: route(trail, 1.0, point, robot)[0]), modes.append,
+    )
+    goal(target, (0.0, 0.0))
+    assert_that(modes, equal_to([False]), "a reachable trail bend counted as a frontier")
+
+
+def test_only_map_substitution_reports_a_frontier() -> None:
+    maps = deque([grid((0, 0, -1, -1), 4)])
+    modes = []
+    goal = Frontiers(maps, Frame(TransformStamped()), Goal(Approached(1.0)), modes.append)
+    target = observation(3.2)
+    goal(target, (0.0, 0.0))
+    maps.append(grid((0, 0, 0, -1), 4))
+    goal(target, (0.0, 0.0))
+    assert_that(modes, equal_to([True, False]), "the planner did not report both choices")

@@ -1,6 +1,7 @@
 """Navigation goals constrained by reachable map frontiers."""
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import atan2, cos, floor, sin
 from typing import Protocol, final
@@ -108,14 +109,15 @@ def guided(
     grid: OccupancyGrid,
     buffer: _Transforms,
     robot: tuple[float, float],
+    report: Callable[[bool], None],
 ) -> PoseStamped:
     """Apply the current map to an ordinary approach goal."""
     transform = buffer.lookup_transform(grid.header.frame_id, "odom", Time()).transform
     position = goal.pose.position
     choice, target_cell = selection(grid, transform, (position.x, position.y), robot)
-    if choice == target_cell:
-        return goal
-    goal.pose.position.x, goal.pose.position.y = waypoint(choice, grid, transform)
+    if choice != target_cell:
+        goal.pose.position.x, goal.pose.position.y = waypoint(choice, grid, transform)
+    report(choice != target_cell)
     return goal
 
 
@@ -127,6 +129,7 @@ class Frontiers:
     _maps: deque[OccupancyGrid]
     _buffer: _Transforms
     _goal: Goal
+    _report: Callable[[bool], None] = lambda _: None
 
     def __call__(
         self, observation: PoseStamped, robot: tuple[float, float]
@@ -136,5 +139,5 @@ class Frontiers:
             error = "No occupancy map is available for frontier selection"
             raise UnreachableError(error)
         return guided(
-            self._goal(observation, robot), self._maps[-1], self._buffer, robot
+            self._goal(observation, robot), self._maps[-1], self._buffer, robot, self._report
         )

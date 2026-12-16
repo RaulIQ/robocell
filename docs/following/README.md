@@ -229,7 +229,10 @@ observe the cube before its approach point enters the map. The cube then
 moves toward the robot. While the stand-off approach point is unknown, the approach node
 offers a reachable frontier toward it. When a known free route connects
 the robot to the stand-off point, ordinary following resumes. The scenario
-requires map growth and evidence of both goal modes.
+requires map growth and evidence of both goal modes. The planner publishes
+`direct`, `trail` or `frontier` on `/follow/goal_mode` for each map-guided
+goal. Only `frontier` and `direct` count toward this check while the robot
+is at least 1.3 m from the cube.
 
 ```bash
 python -m docs.following.validate \
@@ -238,7 +241,10 @@ python -m docs.following.validate \
 
 ## Return home
 
-The panel and headless scenarios use the same navigation client. Home waits
+The panel and headless scenarios use the same navigation client. The panel
+renders its status and owns the button labels. Both clients discard older
+goals across Follow and Search transitions. Goal age and the 25-second
+localization recovery deadline use simulation time. Home waits
 for Follow or Search to release its goal. During localization recovery the
 client cancels Home and waits for both the result and a fresh map transform.
 When recovery succeeds, it sends the original map pose once. Stop, failed

@@ -1,7 +1,15 @@
 """Tests for detecting an odometry discrepancy and confirming recovery."""
 
 from hamcrest import assert_that, equal_to
-from robocell_sim.recovery import Match, accepted, blocked, confirmed, released, retained
+from robocell_sim.recovery import (
+    Match,
+    Recovery,
+    accepted,
+    blocked,
+    confirmed,
+    released,
+    retained,
+)
 
 
 def test_unchanged_ranges_disagree_with_wheel_travel() -> None:
@@ -167,4 +175,25 @@ def test_reversing_after_impact_allows_fresh_localization_evidence() -> None:
         released(0.26, -0.18),
         equal_to(True),
         "reversing away from the pallet kept localization blocked",
+    )
+
+
+def test_recovery_timeout_counts_only_simulated_time() -> None:
+    active = Recovery().trigger(3_940_000_000)
+    paused = active.advance(3_940_000_000)
+    assert_that(
+        (paused.failed, paused.advance(28_940_000_001).failed),
+        equal_to((False, True)),
+        "recovery failed during a pause or missed its simulation deadline",
+    )
+
+
+def test_recovery_requires_confirmation_and_mapping_acknowledgement() -> None:
+    active = Recovery().trigger(7_500_000_000).acknowledge()
+    first = active.observe(Match(41, 0, (0.32, 0.04, 0.02)))
+    second = first.observe(Match(0, 29, (0.33, 0.05, 0.01)))
+    assert_that(
+        (first.requested, second.requested, second.mode, second.acknowledge().mode),
+        equal_to(("localization", "mapping", "localization", "mapping")),
+        "recovery resumed mapping without two matches and acknowledgement",
     )

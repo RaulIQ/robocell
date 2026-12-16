@@ -1,35 +1,15 @@
-"""Navigation callbacks and the control panel status contract."""
+"""Follow decisions exposed to the navigation client."""
 
-from __future__ import annotations
+from typing import Protocol
 
-from typing import TYPE_CHECKING, Protocol
-
-if TYPE_CHECKING:
-    from rclpy.action.client import ClientGoalHandle
-    from rclpy.task import Future
-
-    from robocell_sim.ros.messages import PoseStamped
+from robocell_sim.robot.interfaces.pursuing import Pursuing
 
 
 class Following(Protocol):
-    """Submit and track a Nav2 action for the selected target."""
+    """Describe pursuit progress independently of the ROS goal handle."""
 
-    def transition(self) -> None:
-        """Apply the operator's latest request."""
-        ...
+    @property
+    def pursuit(self) -> Pursuing: ...
 
-    def start(self) -> None:
-        """Submit a fresh target goal when the server is ready."""
-        ...
-
-    def accepted(self, future: Future, pose: PoseStamped, search: bool) -> None:
-        """Handle the goal acknowledgement."""
-        ...
-
-    def cancelled(self, future: Future, goal: ClientGoalHandle, search: bool) -> None:
-        """Handle the goal cancellation response."""
-        ...
-
-    def finished(self, future: Future, pose: PoseStamped, search: bool) -> None:
-        """Clear the completed goal and update follow state."""
-        ...
+    @property
+    def event(self) -> str: ...

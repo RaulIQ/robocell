@@ -179,3 +179,24 @@ def test_home_turn_resumes_on_the_first_velocity_with_twenty_inliers() -> None:
         equal_to([9_912_000_000]),
         "fusion accepted a weak match or delayed the first reliable velocity",
     )
+
+
+def test_expired_slip_cannot_bridge_an_ambiguous_measurement() -> None:
+    def drive(node: Node) -> None:
+        receive = {item.topic_name: item.callback for item in node.subscriptions}
+        for moment, speed in (
+            (1_000, 0.0), (1_136, 0.0), (1_680, 0.05), (1_748, 0.0)
+        ):
+            stamp = moment * 1_000_000
+            node.get_clock().set_ros_time_override(Time(nanoseconds=stamp))
+            receive["/wheel/odometry"](_motion(stamp, 0.25))
+            image = _motion(stamp, speed)
+            receive["/odom_info"](OdomInfo(header=image.header, inliers=57))
+            receive["/visual/odometry"](image)
+        receive["/wheel/odometry"](_motion(1_760_000_000, 0.25))
+
+    assert_that(
+        _replay(37, drive, (4, 5))[1],
+        equal_to([0.0002] * 5),
+        "expired evidence joined two stops separated by ambiguous motion",
+    )

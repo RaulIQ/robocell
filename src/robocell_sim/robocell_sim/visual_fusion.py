@@ -11,7 +11,13 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rtabmap_msgs.msg import OdomInfo
 
-from robocell_sim.visual_velocity import Velocity, stopped, trusted, wheel_variance
+from robocell_sim.visual_velocity import (
+    Velocity,
+    fresh,
+    slip,
+    trusted,
+    wheel_variance,
+)
 
 
 def stamp(message: Odometry | OdomInfo) -> int:
@@ -35,7 +41,7 @@ def fusion(node: Node) -> None:
     wheels = node.create_publisher(Odometry, "/fusion/wheel", 10)
     visuals = node.create_publisher(Odometry, "/fusion/visual", 10)
     history: deque[Velocity] = deque(maxlen=50)
-    evidence: deque[Velocity] = deque(maxlen=2)
+    evidence: tuple[Velocity, ...] = ()
     frames: dict[int, Odometry] = {}
     reports: dict[int, OdomInfo] = {}
     previous = -1
@@ -43,12 +49,12 @@ def fusion(node: Node) -> None:
     def wheel(message: Odometry) -> None:
         motion = velocity(message)
         history.append(motion)
-        message.twist.covariance[0] = wheel_variance(motion, tuple(evidence))
+        message.twist.covariance[0] = wheel_variance(motion, evidence)
         wheels.publish(message)
 
     def fuse(moment: int) -> None:
         """Match visual velocity to wheel motion at the time of capture."""
-        nonlocal previous
+        nonlocal previous, evidence
         if moment <= previous or moment not in frames or moment not in reports:
             return
         message = frames.pop(moment)
@@ -57,22 +63,13 @@ def fusion(node: Node) -> None:
         motion = velocity(message)
         age = node.get_clock().now().nanoseconds - moment
         if not (
-            0 <= age <= 650_000_000
+            fresh(age / 1e9)
             and message.child_frame_id == "base_footprint"
             and trusted(motion, report.inliers, report.lost)
         ):
-            evidence.clear()
+            evidence = ()
             return
-        wheel = next(
-            (sample for sample in reversed(history) if sample.stamp <= motion.stamp),
-            None,
-        )
-        if wheel is None or motion.stamp - wheel.stamp >= 0.05:
-            evidence.clear()
-        elif stopped(wheel, motion):
-            evidence.append(motion)
-        elif len(evidence) < 2 or not stopped(wheel, motion, limit=wheel.forward / 2):
-            evidence.clear()
+        evidence = slip(history, evidence, motion)
         message.twist.covariance[0] = max(motion.variance, 0.0001)
         visuals.publish(message)
 
@@ -84,10 +81,10 @@ def fusion(node: Node) -> None:
         fuse(moment)
 
     def tracking(message: OdomInfo) -> None:
-        nonlocal previous
+        nonlocal previous, evidence
         moment = stamp(message)
         if message.lost and moment > previous:
-            evidence.clear()
+            evidence = ()
             previous = moment
             return
         reports[moment] = message

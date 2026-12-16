@@ -9,7 +9,8 @@ import signal
 import subprocess
 import time
 from collections import deque
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import final
 
@@ -23,8 +24,10 @@ from action_msgs.msg import GoalStatus, GoalStatusArray  # type: ignore[import-u
 from geometry_msgs.msg import Point32, Polygon, PoseStamped, Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav_msgs.msg import Path as NavPath
+from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.subscription import Subscription
 from rclpy.time import Time
 from rclpy.utilities import try_shutdown
 from robocell_sim.recovery import accepted
@@ -58,26 +61,6 @@ from docs.following.scenarios import (
     manual,
     target_origin,
 )
-
-
-@final
-@dataclass(frozen=True)
-class View:
-    """Retain the headless control state used by the production follow client."""
-
-    _labels: dict[str, object]
-
-    def status(self, text: str) -> None:
-        """Record the current follow status."""
-        self._labels["status"] = text
-
-    def button(self, text: str) -> None:
-        """Record the current follow action."""
-        self._labels["button"] = text
-
-    def enabled(self, *, value: bool) -> None:
-        """Record whether another follow request is accepted."""
-        self._labels["enabled"] = value
 
 
 @final
@@ -152,17 +135,13 @@ class Collector:
         """Record valid camera acquisitions for latency measurements."""
         self._events["detection"].append(stamp(message))
 
-    def goal(self, message: PoseStamped, observation: PoseStamped) -> None:
-        """Distinguish intermediate frontier goals from ordinary approaches."""
+    def goal(self, message: String) -> None:
+        """Count only the choices reported by the map planner."""
         state = self._state[0]
-        target = state.target
-        if math.hypot(target.x - state.robot.x, target.y - state.robot.y) < 1.3:
+        if math.hypot(state.target.x - state.robot.x, state.target.y - state.robot.y) < 1.3:
             return
-        goal = message.pose.position
-        detected = observation.pose.position
-        separation = math.hypot(goal.x - detected.x, goal.y - detected.y)
-        name = "direct_goal" if math.isclose(separation, 1.0) else "frontier_goal"
-        self._events[name].append(self.moment())
+        if message.data in {"frontier", "direct"}:
+            self._events[f"{message.data}_goal"].append(self.moment())
 
     def command(self, message: Twist) -> None:
         """Record the velocity actually selected by the multiplexer."""
@@ -345,62 +324,37 @@ def launch(
     ]
 
 
-def execute(
-    scenario: Scenario,
-    output: Path,
-    seed: int,
-    domain: int,
-    show: bool,
-    *,
-    rviz: bool = True,
-    slam: bool = False,
-    landmarks: bool = False,
-    recovery: bool = True,
-    database: Path | None = None,
-    depth_cloud: bool | None = None,
-    visual_fusion: bool = False,
-    profile: bool = False,
-    interactive: bool = False,
-) -> Record:
-    """Run one scenario and save raw evidence beside its computed outcome."""
-    output.mkdir(parents=True, exist_ok=False)
-    commandline = launch(
-        scenario,
-        seed,
-        show,
-        slam=slam,
-        rviz=rviz,
-        landmarks=landmarks,
-        recovery=recovery,
-        depth_cloud=depth_cloud,
-        visual_fusion=visual_fusion,
-        interactive=interactive,
-        database=database if database is not None else output / "rtabmap.db",
-    )
-    if profile:
-        commandline.append("profile:=true")
-    (output / "command.txt").write_text(shlex.join(commandline) + "\n")
-    environment = {**os.environ, "ROS_DOMAIN_ID": str(domain)}
-    evidence = collector(scenario)
-    scan = [-1.0]
-    rclpy.init(domain_id=domain)
-    node = rclpy.create_node(
-        f"validation_{scenario.name}",
-        parameter_overrides=[Parameter("use_sim_time", value=True)],
-    )
-    trigger = (
-        node.create_client(Empty, "/localization/recover")
-        if scenario.name == "collision_home" and recovery else None
-    )
-    pacing = Pacing(node) if scenario.name == "frame_pacing" else None
-    probe = Profile(node) if profile else None
-    impact_sent = False
-    publishers = (
-        node.create_publisher(Twist, "/cube/cmd_vel", 1),
-        node.create_publisher(Twist, "/obstacle/cmd_vel", 1),
-        node.create_publisher(Twist, "/cmd_vel_manual", 1),
-    )
-    maps: deque[OccupancyGrid] = deque(maxlen=1)
+@final
+@dataclass(frozen=True)
+class Localization:
+    """Raw Home outcomes, encoder errors and matched camera timestamps."""
+
+    results: list[tuple[int, float]] = field(default_factory=list)
+    errors: list[tuple[float, float]] = field(default_factory=list)
+    reports: dict[float, tuple[bool, int, int]] = field(default_factory=dict)
+    visuals: set[float] = field(default_factory=set)
+
+
+@final
+@dataclass(frozen=True)
+class Recording:
+    """Evidence from one scenario, independent of the launch process."""
+
+    evidence: Collector
+    maps: deque[OccupancyGrid] = field(default_factory=lambda: deque(maxlen=1))
+    trace: list[dict[str, object]] = field(default_factory=list)
+    localization: Localization = field(default_factory=Localization)
+
+
+def observe(
+    node: Node, scenario: Scenario, recording: Recording,
+    home_buffer: Buffer | None, start: Callable[[], float | None],
+    *, visual_fusion: bool,
+) -> tuple[list[Subscription], Trace]:
+    """Record sensor, planner and Home events on the scenario timeline."""
+    evidence = recording.evidence
+    maps = recording.maps
+    trace = recording.trace
     observations: deque[PoseStamped] = deque(maxlen=32)
 
     def detected(message: PoseStamped) -> None:
@@ -411,10 +365,9 @@ def execute(
         for observation in reversed(observations):
             if observation.header.stamp == message.header.stamp:
                 evidence._events["observed_goal"].append(evidence.moment())
-                evidence.goal(message, observation)
                 break
 
-    subscriptions = [
+    subscriptions: list[Subscription] = [
         node.create_subscription(Odometry, "/ground_truth/odom", evidence.robot, 10),
         node.create_subscription(
             PoseStamped, "/target/ground_truth", evidence.target, 1
@@ -424,6 +377,7 @@ def execute(
         ),
         node.create_subscription(PoseStamped, "/target/pose", detected, 1),
         node.create_subscription(PoseStamped, "/goal_update", goal, 1),
+        node.create_subscription(String, "/follow/goal_mode", evidence.goal, 10),
         node.create_subscription(
             String, "/follow/search_status",
             lambda message: evidence._events["expired"].append(evidence.moment())
@@ -436,22 +390,15 @@ def execute(
         node.create_subscription(Twist, "/cmd_vel", evidence.command, 10),
         node.create_subscription(String, "/contacts", evidence.contact, 10),
         node.create_subscription(
-            LaserScan,
-            "/scan/navigation",
-            lambda _: scan.__setitem__(0, evidence.moment()) if scan[0] < 0 else None,
-            10,
-        ),
-        node.create_subscription(
             OccupancyGrid,
             "/map",
             lambda message: (evidence.mapping(message), maps.append(message)),
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         ),
     ]
-    trace: list[dict[str, object]] = []
-    route = deque(scenario.route)
     if scenario.route:
         def record(event: str, data: object) -> None:
+            beginning = start()
             if beginning is not None:
                 trace.append({"event": event, "time": evidence.moment() - beginning, "data": data})
 
@@ -516,25 +463,14 @@ def execute(
             node.create_subscription(GoalStatusArray, "/follow_path/_action/status", abort, 10),
             node.create_subscription(GoalStatusArray, "/navigate_to_pose/_action/status", retry, 10),
         ])
-    action = client(node)
-
-    home_buffer = (
-        Buffer(node=node)
-        if scenario.name in {"home_return", "collision_home"}
-        else None
-    )
-    home_listeners = (
-        [TransformListener(home_buffer, node)] if home_buffer is not None else []
-    )
-
-    results: list[tuple[int, float]] = []
+    results = recording.localization.results
     recovery_state = "ready"
     last_match = 0
     current_error: float | None = None
 
-    wheel_errors: list[tuple[float, float]] = []
-    reports: dict[float, tuple[bool, int, int]] = {}
-    visuals: set[float] = set()
+    wheel_errors = recording.localization.errors
+    reports = recording.localization.reports
+    visuals = recording.localization.visuals
 
     def registration(message: OdomInfo) -> None:
         moment = stamp(message)
@@ -664,19 +600,7 @@ def execute(
                     qos_profile_sensor_data,
                 )
             )
-    wheels = [False]
-    subscriptions.append(
-        node.create_subscription(
-            JointState,
-            "/joint_states",
-            lambda _: wheels.__setitem__(0, True),
-            10,
-        )
-    )
     subscriptions.append(node.create_subscription(String, "/target/status", evidence.status, 1))
-
-    def stop() -> None:
-        publishers[2].publish(Twist())
 
     def completed_home(status: int) -> None:
         truth = evidence._state[0].robot
@@ -706,18 +630,105 @@ def execute(
             "goal": [pose.pose.position.x, pose.pose.position.y],
         })
 
+    return subscriptions, Trace(sent_home, completed_home, rejected_home)
+
+
+def execute(
+    scenario: Scenario,
+    output: Path,
+    seed: int,
+    domain: int,
+    show: bool,
+    *,
+    rviz: bool = True,
+    slam: bool = False,
+    landmarks: bool = False,
+    recovery: bool = True,
+    database: Path | None = None,
+    depth_cloud: bool | None = None,
+    visual_fusion: bool = False,
+    profile: bool = False,
+    interactive: bool = False,
+) -> Record:
+    """Run one scenario and save raw evidence beside its computed outcome."""
+    output.mkdir(parents=True, exist_ok=False)
+    commandline = launch(
+        scenario,
+        seed,
+        show,
+        slam=slam,
+        rviz=rviz,
+        landmarks=landmarks,
+        recovery=recovery,
+        depth_cloud=depth_cloud,
+        visual_fusion=visual_fusion,
+        interactive=interactive,
+        database=database if database is not None else output / "rtabmap.db",
+    )
+    if profile:
+        commandline.append("profile:=true")
+    (output / "command.txt").write_text(shlex.join(commandline) + "\n")
+    environment = {**os.environ, "ROS_DOMAIN_ID": str(domain)}
+    evidence = collector(scenario)
+    rclpy.init(domain_id=domain)
+    node = rclpy.create_node(
+        f"validation_{scenario.name}",
+        parameter_overrides=[Parameter("use_sim_time", value=True)],
+    )
+    trigger = (
+        node.create_client(Empty, "/localization/recover")
+        if scenario.name == "collision_home" and recovery else None
+    )
+    pacing = Pacing(node) if scenario.name == "frame_pacing" else None
+    probe = Profile(node) if profile else None
+    impact_sent = False
+    publishers = (
+        node.create_publisher(Twist, "/cube/cmd_vel", 1),
+        node.create_publisher(Twist, "/obstacle/cmd_vel", 1),
+        node.create_publisher(Twist, "/cmd_vel_manual", 1),
+    )
+    action = client(node)
+
+    home_buffer = (
+        Buffer(node=node)
+        if scenario.name in {"home_return", "collision_home"}
+        else None
+    )
+    home_listeners = (
+        [TransformListener(home_buffer, node)] if home_buffer is not None else []
+    )
+
+    wheels = False
+    scan = -1.0
+    beginning: float | None = None
+    route = deque(scenario.route)
+    recording = Recording(evidence)
+
+    def scanned(_: LaserScan) -> None:
+        nonlocal scan
+        if scan < 0:
+            scan = evidence.moment()
+
+    def ready(_: JointState) -> None:
+        nonlocal wheels
+        wheels = True
+
+    def stop() -> None:
+        publishers[2].publish(Twist())
+
+    subscriptions, trace = observe(
+        node, scenario, recording, home_buffer, lambda: beginning, visual_fusion=visual_fusion
+    )
+    subscriptions.extend([
+        node.create_subscription(LaserScan, "/scan/navigation", scanned, 10),
+        node.create_subscription(JointState, "/joint_states", ready, 10),
+    ])
     requested = navigation(
-        node, action,
-        Controls(
-            View({}), stop, lambda callback: callback,
-            Trace(sent_home, completed_home, rejected_home),
-        ),
-        mapping=(home_buffer, View({})) if home_buffer is not None else None,
+        node, action, Controls(stop, lambda callback: callback, trace), mapping=home_buffer
     )
     completed = False
     home_cancelled = False
     home_sent = False
-    beginning: float | None = None
     duration = 0.0
     with (output / "launch.log").open("w") as stream:
         process = subprocess.Popen(
@@ -738,12 +749,12 @@ def execute(
                 if (
                     beginning is None
                     and evidence.moment() > 0
-                    and wheels[0]
+                    and wheels
                     and action.server_is_ready()  # type: ignore[no-untyped-call]
-                    and scan[0] >= 0
-                    and evidence.moment() - scan[0] >= 1.0
+                    and scan >= 0
+                    and evidence.moment() - scan >= 1.0
                     and publishers[0].get_subscription_count() > 0
-                    and (not slam or bool(maps))
+                    and (not slam or bool(recording.maps))
                     and (
                         scenario.name not in {"crossing_obstacle", "loss_recovery"}
                         or publishers[1].get_subscription_count() > 0
@@ -830,23 +841,39 @@ def execute(
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
+    return score(
+        scenario, output, recording, beginning=beginning, completed=completed,
+        recovery=recovery, visual_fusion=visual_fusion,
+        pacing=pacing, probe=probe, duration=duration,
+    )
+
+
+def score(
+    scenario: Scenario, output: Path, recording: Recording,
+    *, beginning: float | None, completed: bool, recovery: bool, visual_fusion: bool,
+    pacing: Pacing | None = None, probe: Profile | None = None, duration: float = 0.0,
+) -> Record:
+    """Score and save a captured run after all ROS resources have closed."""
+    evidence = recording.evidence
+    localization = recording.localization
+    results = localization.results
     samples, events = align(evidence._samples, evidence._events, beginning or 0.0)
     if scenario.route:
         with (output / "navigation.jsonl").open("w") as stream:
-            for entry in trace:
+            for entry in recording.trace:
                 stream.write(json.dumps(entry) + "\n")
-    if maps:
-        save_map(output, maps[-1])
+    if recording.maps:
+        save_map(output, recording.maps[-1])
     save(output, samples, events)
     metrics = measure(scenario, samples, events)
     if scenario.name == "collision_home" and visual_fusion and beginning is not None:
-        metrics.update(odometry(reports, visuals, beginning, evidence._events))
+        metrics.update(odometry(localization.reports, localization.visuals, beginning, evidence._events))
     contacts = events.get("pallet", [])
     if beginning is not None and contacts:
         metrics["wheel_impact_error_m"] = max(
             (
                 error
-                for moment, error in wheel_errors
+                for moment, error in localization.errors
                 if contacts[0] <= moment - beginning < RETREAT_END
             ),
             default=0.0,
@@ -863,9 +890,9 @@ def execute(
         metrics.update(probe.report(output, duration))
         if not metrics["matched_commands"]:
             failures.append("No velocity command matched a scored frame")
-    if home_buffer is not None:
+    if scenario.name in {"home_return", "collision_home"}:
         with (output / "localization.jsonl").open("w") as stream:
-            for entry in trace:
+            for entry in recording.trace:
                 stream.write(json.dumps(entry) + "\n")
         if not results or results[-1][0] != GoalStatus.STATUS_SUCCEEDED:
             failures.append("Nav2 did not report a successful Home result")

@@ -15,7 +15,7 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 
 from robocell_sim.display.implementations.control.deferred import Deferred
-from robocell_sim.display.implementations.control.follow_view import Labeled
+from robocell_sim.display.implementations.control.follow_view import Labeled, present
 from robocell_sim.display.implementations.control.intent import Intent
 from robocell_sim.display.implementations.control.keyboard import Keyboard
 from robocell_sim.display.implementations.control.layout import Layout, controls
@@ -126,6 +126,7 @@ def pulse() -> None:
     events.dispatch()
     if requests:
         requests[0].update()
+        present(requests[0].status(), follow, home, available=requests[0].available())
     if focused.is_set() and intent().velocity() != (0.0, 0.0):
         publish()
     window.after(50, pulse)
@@ -178,15 +179,16 @@ if cube is not None:
             row=10, column=0, columnspan=2, sticky="ew", pady=(8, 0)
         )
         home_status.grid(row=11, column=0, columnspan=2, sticky="w")
+    follow = Labeled(following, follow_button)
+    home = Labeled(home_status, home_button) if home_buffer is not None else None
     requested = navigation(
         node,
         client(node),
-        Controls(Labeled(following, follow_button), halt, events.callback),
-        mapping=(home_buffer, Labeled(home_status, home_button))
-        if home_buffer is not None
-        else None,
+        Controls(halt, events.callback),
+        mapping=home_buffer,
     )
     requests.append(requested)
+    present(requested.status(), follow, home, available=requested.available())
     if home_buffer is not None:
         home_button.configure(command=lambda: requested.toggle("home"))
     follow_button.configure(command=lambda: requested.toggle("follow"))

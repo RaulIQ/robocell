@@ -3,10 +3,11 @@
 import math
 
 import pytest
-from geometry_msgs.msg import TransformStamped, Twist  # type: ignore[import-untyped]
+from geometry_msgs.msg import PoseStamped, TransformStamped, Twist  # type: ignore[import-untyped]
 from hamcrest import assert_that, close_to, equal_to
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]
 from robocell_sim.ros.messages import Buffer
+from std_msgs.msg import String
 
 from docs.following.execution import (
     align,
@@ -240,4 +241,45 @@ def test_loss_obscures_the_moving_cube_without_driving_through_it() -> None:
         (min(clearance) > 0.3, hidden[0], any(hidden), hidden[-1]),
         equal_to((True, False, True, False)),
         "the obstacle overlapped the cube or failed to hide and reveal it",
+    )
+
+
+def test_planner_decisions_cannot_turn_a_trail_bend_into_a_frontier() -> None:
+    evidence = collector(expansion())
+    for mode in ("trail", "frontier", "direct"):
+        evidence.goal(String(data=mode))
+    assert_that(
+        (len(evidence._events["frontier_goal"]), len(evidence._events["direct_goal"])),
+        equal_to((1, 1)),
+        "a trail bend counted as a direct goal or frontier",
+    )
+
+
+def test_scoring_retains_the_home_verdict_without_running_ros(tmp_path) -> None:
+    from action_msgs.msg import GoalStatus
+
+    from docs.following.execution import Recording, score
+
+    scenario = collision_return()
+    recording = Recording(collector(scenario))
+    recording.localization.results.append((GoalStatus.STATUS_SUCCEEDED, 0.41))
+    result = score(
+        scenario, tmp_path, recording, beginning=2.7, completed=True,
+        recovery=False, visual_fusion=False,
+    )
+    assert_that(
+        "Nav2 reported Home success outside the 0.25 m tolerance" in result.outcome["failures"],
+        equal_to(True),
+        "scoring ignored a Home success outside the physical tolerance",
+    )
+
+
+def test_standing_at_the_target_cannot_prove_a_direct_approach() -> None:
+    evidence = collector(expansion())
+    evidence.target(PoseStamped())
+    evidence.goal(String(data="direct"))
+    assert_that(
+        evidence._events["direct_goal"],
+        equal_to([]),
+        "a stationary goal within the stand-off distance counted as an approach",
     )

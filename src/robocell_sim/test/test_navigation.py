@@ -17,7 +17,9 @@ from rclpy.action.server import ActionServer, ServerGoalHandle
 from rclpy.context import Context
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rclpy.task import Future
+from rclpy.time import Time
 from robocell_sim.display.implementations.control.deferred import Deferred
 from robocell_sim.ros.implementations.command.navigation import (
     Controls,
@@ -30,7 +32,6 @@ from robocell_sim.ros.interfaces.follow_request import String
 from robocell_sim.ros.interfaces.navigation import Endpoint, Navigation
 from robocell_sim.ros.messages import Buffer, PoseStamped
 
-from test.labels import View
 from test.mapped import mapped
 
 
@@ -43,10 +44,10 @@ class Goal:
     cancellations: list[Future]
 
 
-def _finish(goal: Goal) -> None:
+def _finish(goal: Goal, status: int = GoalStatus.STATUS_CANCELED) -> None:
     goal.result.set_result(
         NavigateToPose.Impl.GetResultService.Response(
-            status=GoalStatus.STATUS_CANCELED
+            status=status
         )
     )
 
@@ -114,6 +115,8 @@ def _session(
     *, deferred: bool, stop: Callable[[], None] = lambda: None
 ) -> Session:
     node = _node()
+    node.set_parameters([Parameter("use_sim_time", value=True)])
+    node.get_clock().set_ros_time_override(Time(seconds=13))
     buffer = _map(node)
     events = Deferred(queue.SimpleQueue())
     endpoint = Nav2([], [])
@@ -121,11 +124,10 @@ def _session(
         node,
         endpoint,
         Controls(
-            View([]),
             stop,
             events.callback if deferred else lambda callback: callback,
         ),
-        mapping=(buffer, View([])),
+        mapping=buffer,
     )
     commands.update()
     callbacks = {item.topic_name: item.callback for item in node.subscriptions}
@@ -148,7 +150,7 @@ def _accept(run: Session) -> Goal:
 def _follow(run: Session) -> None:
     commands, _, callbacks, _, _ = run
     commands.toggle("follow")
-    callbacks["/goal_update"](PoseStamped())
+    callbacks["/goal_update"](_pose(0))
     _tick(run)
 
 
@@ -158,7 +160,7 @@ def _search(run: Session) -> Goal:
     pursuit = _acknowledge(endpoint)
     _tick(run)
     callbacks["/target/status"](String(data="lost"))
-    callbacks["/follow/search_goal"](PoseStamped())
+    callbacks["/follow/search_goal"](_pose(0))
     _tick(run)
     _finish(pursuit)
     _tick(run)
@@ -203,7 +205,7 @@ def test_stop_holds_zero_until_a_pending_follow_goal_releases_nav2(
     commands.update()
     held = bool(stops)
     _finish(goal)
-    callbacks["/goal_update"](PoseStamped())
+    callbacks["/goal_update"](_pose(0))
     _tick(run)
     stops.clear()
     commands.update()
@@ -222,12 +224,8 @@ def test_an_old_viewpoint_cannot_replace_the_reacquired_cube(
     run = _session(deferred=deferred)
     _, endpoint, callbacks, _, _ = run
     search = _search(run)
-    sighting = PoseStamped()
-    sighting.header.stamp.sec = 13
-    viewpoint = PoseStamped()
-    viewpoint.header.stamp.sec = 12
-    callbacks["/goal_update"](sighting)
-    callbacks["/follow/search_goal"](viewpoint)
+    callbacks["/goal_update"](_pose(13))
+    callbacks["/follow/search_goal"](_pose(12))
     _tick(run)
     _finish(search)
     _tick(run)
@@ -295,7 +293,7 @@ def test_stop_during_home_acceptance_cancels_the_late_goal(
     commands.stop()
     goal = _accept(run)
     _finish(goal)
-    callbacks["/goal_update"](PoseStamped())
+    callbacks["/goal_update"](_pose(0))
     _tick(run)
     assert_that(
         (len(goal.cancellations), endpoint.goals, commands.released()),
@@ -368,12 +366,11 @@ def _home(node: Node, outcomes: list[int]) -> Navigation:
         node,
         action,
         Controls(
-            View([]),
             lambda: None,
             lambda callback: callback,
             Trace(completed=outcomes.append),
         ),
-        mapping=(_map(node), View([])),
+        mapping=_map(node),
     )
     commands.toggle("home")
     return commands
@@ -448,4 +445,80 @@ def test_stopping_home_keeps_manual_zero_until_nav2_releases_the_goal() -> None:
         len(stops),
         equal_to(1),
         "the robot did not hold zero during cancellation",
+    )
+
+
+def _pose(tick: int) -> PoseStamped:
+    pose = PoseStamped()
+    pose.header.stamp = Time(seconds=12, nanoseconds=(tick + 1) * 50_000_000).to_msg()
+    return pose
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_an_old_goal_cannot_cancel_search_before_a_fresh_sighting(
+    *, deferred: bool
+) -> None:
+    run = _session(deferred=deferred)
+    _, endpoint, callbacks, _, _ = run
+    search = _search(run)
+    callbacks["/follow/search_goal"](_pose(11))
+    callbacks["/goal_update"](_pose(9))
+    _tick(run)
+    delayed = len(search.cancellations)
+    callbacks["/goal_update"](_pose(12))
+    _tick(run)
+    _finish(search)
+    _tick(run)
+    assert_that(
+        (delayed, len(search.cancellations), endpoint.goals),
+        equal_to((0, 1, ["", "search.xml", ""])),
+        "a delayed goal canceled Search or the new sighting did not resume Follow",
+    )
+
+
+def test_home_status_is_available_without_a_panel() -> None:
+    commands, _, _, _, _ = _session(deferred=False)
+    commands.toggle("home")
+    status = commands.status()
+    assert_that(
+        (status.home.busy(), status.pursuit.requested()),
+        equal_to((True, False)),
+        "navigation did not expose the active Home request",
+    )
+
+
+@pytest.mark.parametrize("status", [GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_SUCCEEDED])
+def test_completed_search_waits_for_a_different_viewpoint(status: int) -> None:
+    run = _session(deferred=False)
+    _, endpoint, callbacks, _, _ = run
+    search = _search(run)
+    callbacks["/follow/search_goal"](_pose(1))
+    _finish(search, status)
+    callbacks["/follow/search_goal"](_pose(0))
+    callbacks["/follow/search_goal"](_pose(2))
+    waiting = list(endpoint.goals)
+    alternate = _pose(3)
+    alternate.pose.position.x = 0.4
+    callbacks["/follow/search_goal"](alternate)
+    assert_that(
+        (waiting, endpoint.goals),
+        equal_to((["", "search.xml"], ["", "search.xml", "search.xml"])),
+        "navigation repeated a failed viewpoint or ignored its replacement",
+    )
+
+
+@pytest.mark.parametrize("deferred", [True, False])
+def test_expired_search_cannot_restart_from_a_delayed_viewpoint(*, deferred: bool) -> None:
+    run = _session(deferred=deferred)
+    commands, endpoint, callbacks, _, _ = run
+    search = _search(run)
+    callbacks["/follow/search_status"](String(data="search expired"))
+    callbacks["/follow/search_goal"](_pose(4))
+    _tick(run)
+    _finish(search)
+    _tick(run)
+    assert_that(
+        (commands.released(), len(search.cancellations), endpoint.goals),
+        equal_to((True, 1, ["", "search.xml"])),
+        "a delayed viewpoint relaunched an expired search",
     )
