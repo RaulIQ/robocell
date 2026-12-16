@@ -1,5 +1,6 @@
 """Tests for detecting an odometry discrepancy and confirming recovery."""
 
+import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.recovery import (
     Match,
@@ -331,4 +332,21 @@ def test_an_inconsistent_correction_cannot_be_reused_for_another_reference() -> 
         two.confirm(10_350_000_000, 10_240_000_000, (0.54, 0.04, 0.02)),
         equal_to(two),
         "a repeated transform consumed another match after retaining a visual reference",
+    )
+
+
+@pytest.mark.parametrize("stamp", [1_500_000_000, 1_420_000_000])
+def test_an_old_scan_cannot_discard_the_slip_baseline(stamp: int) -> None:
+    ranges = (1.39,) * 63
+    loaded = Recovery().match(998_000_000, 982_000_000, 0, 0, nodes=5)
+    start = loaded.receive(Motion(1_000_000_000, 0.21, 0.03, (0.12, 0.2)))
+    baseline = start.scan(1_000_000_000, 1_000_000_000, ranges)
+    moving = baseline.receive(Motion(1_500_000_000, 0.21, 0.02, (0.23, 0.2)))
+    recent = moving.scan(1_500_000_000, 1_500_000_000, ranges)
+    push = recent.receive(Motion(2_050_000_000, 0.21, 0.01, (0.34, 0.2)))
+    delayed = push.scan(2_050_000_000, stamp, ranges)
+    assert_that(
+        delayed.scan(2_050_000_000, 2_050_000_000, ranges).phase,
+        equal_to("entering"),
+        "a repeated or out-of-order scan discarded the slip baseline",
     )

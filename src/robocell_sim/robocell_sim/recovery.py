@@ -185,25 +185,24 @@ class Recovery:
             return self
         motion = self.survey.motion
         baseline = self.survey.baseline
-        if baseline and stamp <= baseline[0].stamp:
-            return self
+        state = replace(self, evidence=replace(self.evidence, stamp=stamp))
         if (
             motion.stamp < 0
             or abs(stamp - motion.stamp) > 200_000_000
             or abs(motion.angular) > 0.18
         ):
-            return replace(self, survey=replace(self.survey, baseline=()))
+            return replace(state, survey=replace(self.survey, baseline=()))
         if baseline:
             previous = baseline[0]
             elapsed = stamp - previous.stamp
             if elapsed < 1_000_000_000:
-                return self
+                return state
             if elapsed <= 1_500_000_000 and blocked(
                 previous.ranges, ranges, dist(previous.position, motion.position)
             ):
                 return self.trigger(now)
         scan = Scan(stamp, motion.position, ranges)
-        return replace(self, survey=replace(self.survey, baseline=(scan,)))
+        return replace(state, survey=replace(self.survey, baseline=(scan,)))
 
     def trigger(self, stamp: int) -> "Recovery":
         if self.phase == "mapping" or (self.phase == "localization" and self.failed):
