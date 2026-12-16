@@ -693,3 +693,31 @@ def test_a_viewpoint_completed_during_cancellation_cannot_restart(
         equal_to((1, event, ["", "search.xml"])),
         "Search ignored the result and restarted the completed viewpoint",
     )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_refused_cancellation_retries_on_update_without_new_sightings(
+    *, deferred: bool
+) -> None:
+    run = _session(deferred=deferred)
+    _, _, callbacks, events, _ = run
+    _follow(run)
+    previous = _accept(run)
+    callbacks["/clock"](SimpleNamespace(clock=Time(seconds=14).to_msg()))
+    _tick(run)
+    previous.cancellations[0].set_result(CancelGoal.Response())
+    events.dispatch()
+    immediate = len(previous.cancellations)
+    _tick(run)
+    _tick(run)
+    _finish(previous)
+    callbacks["/goal_update"](_pose(39))
+    _tick(run)
+    current = _accept(run)
+    previous.cancellations[-1].set_result(CancelGoal.Response())
+    _tick(run)
+    assert_that(
+        (immediate, len(previous.cancellations), current.cancellations),
+        equal_to((1, 2, [])),
+        "Follow failed to retry once or retried against the new goal",
+    )

@@ -166,7 +166,11 @@ def follow(
             transition()
 
     def update() -> None:
-        if (state.target and not recent(state.stamp)) or state.pursuit.stopping():
+        if (
+            (state.target and not recent(state.stamp))
+            or state.pursuit.stopping()
+            or state.pursuit.decision() == "cancel"
+        ):
             transition()
 
     node.create_subscription(
