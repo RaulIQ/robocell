@@ -651,12 +651,37 @@ def test_rejection_cannot_block_a_newer_viewpoint(*, deferred: bool) -> None:
 
 
 @pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("age", [500_000_000, -10_000_000])
+def test_search_expiry_cannot_interrupt_a_fresh_reacquisition(
+    age: int, *, deferred: bool
+) -> None:
+    run = _session(deferred=deferred)
+    commands, endpoint, callbacks, _, _ = run
+    search = _search(run)
+    sighting = PoseStamped()
+    sighting.header.stamp = Time(nanoseconds=13_000_000_000 - age).to_msg()
+    callbacks["/goal_update"](sighting)
+    callbacks["/follow/search_status"](String(data="search expired"))
+    _tick(run)
+    _finish(search)
+    _tick(run)
+    assert_that(
+        (commands.status().pursuit.requested(), endpoint.goals),
+        equal_to((True, ["", "search.xml", ""])),
+        "Follow did not resume after a fresh sighting and a delayed Search expiry",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("tick", [0, 4], ids=["1s", "0.8s"])
 def test_expiry_before_the_first_map_cannot_leave_follow_requested(
-    *, deferred: bool
+    tick: int, *, deferred: bool
 ) -> None:
     run = _session(deferred=deferred)
     commands, _, callbacks, _, _ = run
-    _follow(run)
+    commands.toggle("follow")
+    callbacks["/goal_update"](_pose(tick))
+    _tick(run)
     pursuit = _accept(run)
     callbacks["/clock"](
         SimpleNamespace(clock=Time(seconds=13, nanoseconds=50_000_000).to_msg())
@@ -668,7 +693,7 @@ def test_expiry_before_the_first_map_cannot_leave_follow_requested(
     assert_that(
         (commands.released(), len(pursuit.cancellations)),
         equal_to((True, 1)),
-        "Follow ignored Search expiry before its next clock update",
+        "Follow did not honor Search expiry before its next clock update",
     )
 
 
