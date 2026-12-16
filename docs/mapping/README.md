@@ -60,6 +60,13 @@ image depth and planar scans within 3 m, treats points up to 2 cm above
 the floor as ground and projects obstacles up to 40 cm. The D415 minimum
 depth is 0.45 m.
 
+The scan adapter waits for the transform into `odom` at the depth frame’s
+capture time. It keeps up to 32 scans. The default 1.5 s TF timeout starts
+when the scan arrives and runs on the ROS clock, so pausing the workshop
+also pauses this deadline. A missing transform cannot block a newer scan
+with a known pose. Once a scan is published, older and duplicate stamps
+are discarded. Rewinding the clock starts a new sequence.
+
 Depth SLAM runs RGB-D synchronization, visual odometry and mapping in one ROS 2 component container. The [transport benchmark](transport.md) records CPU use and frame-to-odometry latency. The [camera transfer trials](transfer/README.md) include image preparation in MuJoCo and compare Python, shared memory and a composed C++ publisher. The [expanded pipeline](../following/composition.md) shares registered depth with C++ ArUco.
 
 Each fresh depth-mapping session in Compose prints its RTAB-Map database path under
