@@ -565,3 +565,108 @@ def test_stale_status_cancels_an_expired_goal_without_polling(*, deferred: bool)
         equal_to(1),
         "a stale diagnostic did not cancel an expired observation",
     )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_late_result_cannot_block_the_replacement_viewpoint(
+    *, deferred: bool
+) -> None:
+    run = _session(deferred=deferred)
+    _, endpoint, callbacks, _, _ = run
+    search = _search(run)
+    alternate = _pose(7)
+    alternate.pose.position.x = 0.57
+    callbacks["/follow/search_goal"](alternate)
+    _finish(search, GoalStatus.STATUS_ABORTED)
+    _tick(run)
+    assert_that(
+        endpoint.goals,
+        equal_to(["", "search.xml", "search.xml"]),
+        "the old result blocked a different viewpoint offered before completion",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_follow_restart_waits_for_the_withdrawn_goal_to_finish(
+    *, deferred: bool
+) -> None:
+    run = _session(deferred=deferred)
+    commands, endpoint, callbacks, _, _ = run
+    _follow(run)
+    commands.stop()
+    commands.toggle("follow")
+    callbacks["/goal_update"](_pose(15))
+    _tick(run)
+    previous = _accept(run)
+    waiting = list(endpoint.goals)
+    _finish(previous)
+    _tick(run)
+    current = _accept(run)
+    previous.cancellations[0].set_result(CancelGoal.Response())
+    _tick(run)
+    assert_that(
+        (waiting, len(previous.cancellations), endpoint.goals, current.cancellations),
+        equal_to(([""], 1, ["", ""], [])),
+        "Follow retained the withdrawn goal or canceled its replacement",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_rejection_cannot_resubmit_the_same_request_immediately(
+    *, deferred: bool
+) -> None:
+    run = _session(deferred=deferred)
+    commands, endpoint, _, _, _ = run
+    _follow(run)
+    endpoint.pending.pop().set_result(SimpleNamespace(accepted=False))
+    _tick(run)
+    commands.stop()
+    assert_that(
+        (endpoint.goals, commands.released()),
+        equal_to(([""], True)),
+        "the rejected request retried immediately or retained control after Stop",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_rejection_cannot_block_a_newer_viewpoint(*, deferred: bool) -> None:
+    run = _session(deferred=deferred)
+    _, endpoint, callbacks, _, _ = run
+    _follow(run)
+    pursuit = _accept(run)
+    callbacks["/follow/search_goal"](_pose(2))
+    _tick(run)
+    _finish(pursuit)
+    _tick(run)
+    alternative = _pose(7)
+    alternative.pose.position.x = 0.53
+    callbacks["/follow/search_goal"](alternative)
+    endpoint.pending.pop().set_result(SimpleNamespace(accepted=False))
+    _tick(run)
+    assert_that(
+        endpoint.goals,
+        equal_to(["", "search.xml", "search.xml"]),
+        "the old rejection blocked a replacement offered during acceptance",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_expiry_before_the_first_map_cannot_leave_follow_requested(
+    *, deferred: bool
+) -> None:
+    run = _session(deferred=deferred)
+    commands, _, callbacks, _, _ = run
+    _follow(run)
+    pursuit = _accept(run)
+    callbacks["/clock"](
+        SimpleNamespace(clock=Time(seconds=13, nanoseconds=50_000_000).to_msg())
+    )
+    callbacks["/follow/search_status"](String(data="search expired"))
+    _tick(run)
+    _finish(pursuit)
+    _tick(run)
+    assert_that(
+        (commands.released(), len(pursuit.cancellations)),
+        equal_to((True, 1)),
+        "Follow ignored Search expiry before its next clock update",
+    )

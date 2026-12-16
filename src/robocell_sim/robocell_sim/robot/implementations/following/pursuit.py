@@ -3,7 +3,13 @@
 from dataclasses import dataclass, replace
 from typing import Literal, final, override
 
-from robocell_sim.robot.interfaces.pursuing import Decision, Pursuing, Stage
+from robocell_sim.robot.interfaces.pursuing import (
+    Decision,
+    Event,
+    Outcome,
+    Pursuing,
+    Stage,
+)
 
 
 @final
@@ -11,7 +17,7 @@ from robocell_sim.robot.interfaces.pursuing import Decision, Pursuing, Stage
 class Pursuit(Pursuing):
     """Coordinate operator intent, goal lifetime and target availability."""
 
-    _intent: Literal["follow", "stop"]
+    _intent: Literal["follow", "restart", "stop"]
     _stage: Stage
     _visible: bool
     _search: Literal["off", "ready", "active"] = "off"
@@ -19,8 +25,13 @@ class Pursuit(Pursuing):
     @override
     def toggle(self) -> "Pursuit":
         visible = self._visible and not self.searching()
+        intent: Literal["restart", "follow"] = (
+            "restart" if self.stopping() else "follow"
+        )
         return replace(
-            self, _intent="stop" if self.requested() else "follow", _visible=visible,
+            self,
+            _intent="stop" if self.requested() else intent,
+            _visible=visible,
             _search="ready" if visible and not self.requested() else "off",
         )
 
@@ -42,11 +53,63 @@ class Pursuit(Pursuing):
 
     @override
     def goal(self, stage: Stage) -> "Pursuit":
+        if self._intent == "restart" and stage in {"idle", "arrived", "blocked"}:
+            return replace(self, _stage=stage, _intent="follow")
         return replace(self, _stage=stage)
 
     @override
+    def event(self, event: Event, *, changed: bool = False) -> Outcome:
+        search = self._stage in {"seeking", "viewpoint", "leaving"}
+        match event:
+            case "sent":
+                return Outcome(
+                    self.goal("seeking" if self.searching() else "pending"), "starting"
+                )
+            case "accepted":
+                return (
+                    Outcome(self.goal("viewpoint"), "searching")
+                    if search
+                    else Outcome(self.goal("active"), "following")
+                )
+            case "rejected":
+                pursuit = self.goal("idle")
+                if (
+                    not changed
+                    and self._intent != "restart"
+                    and search == self.searching()
+                ):
+                    pursuit = (
+                        self.goal("blocked") if search else pursuit.sight(visible=False)
+                    )
+                return Outcome(pursuit, "rejected")
+            case "cancel":
+                return Outcome(
+                    self.goal("leaving" if search else "canceling"),
+                    "lost" if self.requested() else "canceling",
+                )
+            case "refused":
+                return Outcome(
+                    self.goal("viewpoint" if search else "active"), "refused"
+                )
+            case _:
+                return self._finish(event, changed=changed)
+
+    def _finish(self, event: Event, *, changed: bool) -> Outcome:
+        if self._stage not in {"active", "viewpoint", "canceling", "leaving"}:
+            return Outcome(self, "ended")
+        search = self._stage == "viewpoint" and self.searching()
+        pursuit = self.goal("blocked" if search and not changed else "idle")
+        if search and event in {"aborted", "succeeded"}:
+            return Outcome(
+                pursuit,
+                "inspected" if event == "succeeded" else "blocked",
+                report=True,
+            )
+        return Outcome(pursuit, "canceled" if event == "canceled" else "ended")
+
+    @override
     def decision(self) -> Decision:
-        wanted = self.requested() and self._visible
+        wanted = self._intent == "follow" and self._visible
         result: Decision = "wait"
         if wanted and (
             self._stage == "idle"
@@ -61,11 +124,11 @@ class Pursuit(Pursuing):
 
     @override
     def requested(self) -> bool:
-        return self._intent == "follow"
+        return self._intent != "stop"
 
     @override
     def stopping(self) -> bool:
-        return not self.requested() and not self.released()
+        return self._intent != "follow" and not self.released()
 
     @override
     def released(self) -> bool:
