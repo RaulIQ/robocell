@@ -26,12 +26,67 @@ from docs.following.scenarios import (
 )
 
 
+def test_home_exposes_the_seven_featureless_frames_between_accepted_velocities() -> None:
+    """Reproduce the seed 175 gap during the last turn at Home."""
+    reports = {
+        48.280: (False, 43, 44),
+        48.382: (True, 0, 31),
+        **{
+            stamp: (True, 0, 0)
+            for stamp in (48.450, 48.586, 48.654, 48.756, 48.858, 48.960, 49.062)
+        },
+        49.164: (True, 0, 2),
+        49.232: (False, 0, 24),
+        49.334: (True, 17, 24),
+        49.436: (False, 0, 72),
+        49.538: (False, 49, 119),
+    }
+    scores = odometry(
+        reports, {48.280, 49.538}, 1.68,
+        {"home_goal": [48.1], "home_result": [49.8]},
+    )
+    assert_that(
+        (
+            round(scores["home_visual_gap_s"], 3),
+            round(scores["home_visual_gap_start_s"], 3),
+            round(scores["home_visual_gap_end_s"], 3),
+            scores["home_visual_gap_reports"],
+            scores["home_visual_gap_zero_features"],
+        ),
+        equal_to((1.258, 46.6, 47.858, 12, 7)),
+        "the Home gap lost its capture times or feature counts",
+    )
+
+
+def test_home_excludes_reports_before_dispatch_and_at_the_result() -> None:
+    scores = odometry(
+        {37.8: (False, 81, 92), 38.1: (True, 0, 0), 40.2: (False, 42, 75)},
+        {37.8, 40.2},
+        1.53,
+        {"home_goal": [38.1], "home_result": [40.2]},
+    )
+    assert_that(
+        (scores["home_visual_reports"], scores["home_visual_gap_zero_features"]),
+        equal_to((1, 1)),
+        "Home included an outside frame or dropped its first failed report",
+    )
+
+
+def test_unfinished_home_cannot_claim_a_measured_gap() -> None:
+    assert_that(
+        odometry({}, set(), 1.83, {"home_goal": [37.9], "home_result": []}),
+        not_(has_item("home_visual_gap_s")),
+        "an unfinished action produced a Home gap",
+    )
+
+
 def test_earlier_delays_cannot_hide_a_gap_in_the_pallet_retreat() -> None:
     assert_that(
         odometry(
-            {14.5: (False, 32), 16.4: (False, 61), 16.8: (False, 47)},
+            {14.5: (False, 32, 54), 16.4: (False, 61, 93), 16.8: (False, 47, 52)},
             {14.5, 16.4, 16.8},
             2.0,
+            {},
         )["retreat_visual_gap_s"],
         close_to(1.9, 1e-9),
         "the retreat gap included delays before the robot reversed",
@@ -41,7 +96,7 @@ def test_earlier_delays_cannot_hide_a_gap_in_the_pallet_retreat() -> None:
 def test_velocity_coverage_requires_a_matching_tracking_report() -> None:
     assert_that(
         tracking(
-            {3.15: (False, 67), 3.27: (True, 0), 3.43: (False, 29)},
+            {3.15: (False, 67, 82), 3.27: (True, 0, 7), 3.43: (False, 29, 55)},
             {3.15, 3.27, 3.44},
             3.1,
             3.5,
@@ -54,7 +109,7 @@ def test_velocity_coverage_requires_a_matching_tracking_report() -> None:
 def test_visual_gaps_include_the_untracked_end_of_the_drive() -> None:
     assert_that(
         tracking(
-            {2.7: (False, 35), 2.9: (False, 54), 4.7: (False, 75)},
+            {2.7: (False, 35, 91), 2.9: (False, 54, 72), 4.7: (False, 75, 96)},
             {4.7, 2.9, 2.7},
             2.5,
             4.1,
@@ -76,10 +131,10 @@ def test_inlier_statistics_include_failed_registrations_during_the_drive() -> No
     assert_that(
         tracking(
             {
-                1.8: (False, 134),
-                2.3: (True, 0),
-                2.4: (False, 48),
-                3.0: (False, 56),
+                1.8: (False, 134, 168),
+                2.3: (True, 0, 0),
+                2.4: (False, 48, 77),
+                3.0: (False, 56, 80),
             },
             {2.4},
             2.0,
