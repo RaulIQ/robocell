@@ -345,6 +345,48 @@ Final Home distances were 9.2 and 9.6 cm.
 
 All 565 tests passed in ROS Jazzy. Run evidence is in `log/187-validation`.
 
+### Distinguishing timing errors from tracking loss
+
+For [#224](https://github.com/RaulIQ/robocell/issues/224), two headless
+`collision_home` runs used revision `940bf10`, ROS Jazzy, Cyclone DDS,
+software rendering and seed 175. Run from a sourced workspace with a
+fresh output directory.
+
+```bash
+python -m docs.following.validate --scenario collision_home --seed 175 \
+  --no-recovery --depth-cloud --visual-fusion --output log/vo-175
+```
+
+In the first run, an independent observer matched downstream samples
+to their inputs by exact timestamp. All 7,676 calibrated IMU samples,
+3,940 wheel odometry samples and 526 fused visual velocities matched.
+All 785 depth scans reached navigation with their original stamps.
+The median wall time between the two scan callbacks was 5.4 ms and the
+maximum was 11.5 ms. Five costmap freshness warnings occurred at startup.
+No scan expired waiting for TF and the controller reported no costmap
+timeout.
+
+In the second run, consecutive `/visual/odometry` stamps were 14.960 s
+and 17.816 s. The observer saw 28 navigation scans and recorded 22 RGB-D
+pairs between them. To distinguish stages, match each RGB-D stamp to
+the image and calibration stamps, check TF from the camera to
+`base_footprint` and from there to `odom` at that time, then compare
+`/odom_info`, `/visual/odometry` and `/fusion/visual`. A missing report
+alone cannot establish tracking loss. Check the `lost` flag explicitly.
+
+Two standalone odometry replays used the recorded images. One kept
+the original capture intervals. The other assigned a 100 ms interval
+to 190 pairs, supplied the corresponding recorded poses before each
+frame and held the simulation clock at each capture time. In the latter
+replay, all 190 pairs had matching timestamps, available TF and a tracking
+report. Twenty reports indicated lost tracking. Neither replay produced
+velocity for any of the 22 images inside the original gap.
+
+Registration reported too few inliers even with synchronized inputs.
+Replaying the images preserves the original viewpoint changes between
+captures. The effect of frame rate and feature coverage remains open in
+[#225](https://github.com/RaulIQ/robocell/issues/225).
+
 ### Camera outage regression
 
 Run the headless scenario from the ROS Jazzy workspace with the built overlay

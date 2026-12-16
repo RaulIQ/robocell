@@ -45,6 +45,31 @@ file; the same tree is in [tf_tree.pdf](tf_tree.pdf).
 | `camera_link`, `camera_rgb_frame` | The camera body and its lens, x forward as on the robot.                                                              |
 | `camera_rgb_optical_frame` | The lens in optical axes, z forward, x right and y down, where pictures and their calibration live.                          |
 
+## Sensor time and TF2
+
+Use the acquisition time in `header.stamp` to place a measurement in
+space. The camera records MuJoCo time when it queues a snapshot for
+rendering. The RGB image, depth image and both calibrations share that stamp.
+The [scan adapter](../src/robocell_scan/scan.cpp) checks TF at the depth
+stamp. [ArUco](../src/robocell_camera/aruco.cpp) transforms each detected
+pose at the RGB stamp. If TF is behind the camera, the latest transform
+helps decide whether to wait.
+
+Planning also needs the robot's current pose. Once the target observation
+is in `odom`, [the approach planner](../src/robocell_sim/robocell_sim/ros/implementations/pose/offered.py)
+uses the latest `odom → base_footprint` to choose where to drive.
+Search uses the latest map correction. Home records the initial pose in
+`map` and checks that SLAM is still current. Use the ROS clock to
+measure the age of a sample and a monotonic clock to measure elapsed
+wall time between callbacks. A simulation pause separates the two.
+
+With visual fusion enabled, the EKF receives `/fusion/wheel`,
+`/fusion/visual` and `/imu/calibrated` asynchronously. It retains 0.7 s
+of history for delayed measurements. Each relay preserves its source
+timestamp, including when slip changes the wheel covariance.
+See the [timing and tracking checks](following/README.md#distinguishing-timing-errors-from-tracking-loss)
+for an example of a gap in visual velocity while scans continued.
+
 ## Wheel odometry and EKF
 
 The `odometry` node converts wheel angles from `/joint_states` to encoder
