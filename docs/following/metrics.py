@@ -121,37 +121,57 @@ def stopping(
 
 
 def tracking(
-    reports: dict[float, tuple[bool, int]],
+    reports: dict[float, tuple[bool, int, int]],
     velocities: set[float],
     start: float,
     finish: float,
+    *,
+    origin: float = 0.0,
 ) -> dict[str, float]:
-    """Score visual velocities by capture time over the full maneuver."""
+    """Score a capture interval and the reports between accepted velocities."""
     frames = {t: report for t, report in reports.items() if start <= t < finish}
     valid = sorted(t for t in velocities.intersection(frames) if not frames[t][0])
+    left, right = max(
+        pairwise([start, *valid, finish]), key=lambda pair: pair[1] - pair[0]
+    )
+    features = [
+        count for t, (lost, _, count) in frames.items()
+        if left <= t < right and (lost or t not in velocities)
+    ]
     return {
         "visual_reports": len(frames),
-        "visual_lost": sum(lost for lost, _ in frames.values()),
+        "visual_lost": sum(lost for lost, _, _ in frames.values()),
         "visual_coverage": len(valid) / len(frames) if frames else 0.0,
-        "visual_gap_s": max(b - a for a, b in pairwise([start, *valid, finish])),
+        "visual_gap_s": right - left,
+        "visual_gap_start_s": left - origin,
+        "visual_gap_end_s": right - origin,
+        "visual_gap_reports": len(features),
+        "visual_gap_zero_features": features.count(0),
         "visual_median_inliers": (
-            statistics.median(count for _, count in frames.values()) if frames else 0.0
+            statistics.median(count for _, count, _ in frames.values()) if frames else 0.0
         ),
     }
 
 
 def odometry(
-    reports: dict[float, tuple[bool, int]],
+    reports: dict[float, tuple[bool, int, int]],
     velocities: set[float],
     beginning: float,
+    events: dict[str, list[float]],
 ) -> dict[str, float]:
-    """Separate the pallet retreat from delays earlier in the drive."""
-    retreat = tracking(
-        reports, velocities, beginning + RETREAT_START, beginning + RETREAT_END
-    )
+    """Score the initial maneuver, retreat and completed Home action separately."""
+    windows = {
+        "": (beginning, beginning + PALLET_TURN_END),
+        "retreat_": (beginning + RETREAT_START, beginning + RETREAT_END),
+    }
+    if events.get("home_goal") and events.get("home_result"):
+        windows["home_"] = (events["home_goal"][-1], events["home_result"][-1])
     return {
-        **tracking(reports, velocities, beginning, beginning + PALLET_TURN_END),
-        **{f"retreat_{name}": value for name, value in retreat.items()},
+        prefix + name: value
+        for prefix, (start, finish) in windows.items()
+        for name, value in tracking(
+            reports, velocities, start, finish, origin=beginning
+        ).items()
     }
 
 

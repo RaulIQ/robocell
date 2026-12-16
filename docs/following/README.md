@@ -461,6 +461,38 @@ tracking on retreat. A separate gap of 1.258 s occurred on the way
 Home in the Compose run. Seven consecutive reports contained no
 features. The robot still reached Home within the 0.25 m tolerance.
 
+### Visual tracking on the way Home
+
+For [#227](https://github.com/RaulIQ/robocell/issues/227), the same
+metrics with the `home_` prefix cover captures from `home_goal` up to
+but excluding `home_result`. An unfinished action has no Home scores.
+`home_visual_gap_start_s` and `home_visual_gap_end_s` give the longest
+gap's boundaries in seconds from scenario start. Within that gap,
+`home_visual_gap_reports` counts reports without an accepted velocity
+and `home_visual_gap_zero_features` counts those with no features.
+The `odom_info` entries in `localization.jsonl` preserve each feature
+count, inlier count and tracking status at the simulation capture time.
+
+The original log shows seven featureless reports between 46.600 and
+47.858 s. To inspect the images, we recorded a new seed 175 drive with
+the Compose settings and replayed 236 RGB-D pairs with registered depth
+and their original timestamps. The drive and replay both lost velocity
+from 46.260 to 47.892 s. Of 23 reports in that gap, 13 had no features.
+
+During the turn, the camera faced the south wall from about 0.38 m away.
+The simulated D415 discards depths below 0.45 m. On ten consecutive
+frames, ORB found 127–202 corners per color image but the registered
+depth image contained only zeros. As the wall left the view, the first
+frame with 44 features initialized tracking. The next frame, 68 ms
+later, produced 35 inliers from 40 matches. The relay accepted that
+capture immediately with the 20-inlier minimum unchanged. Home finished
+11.3 cm from the start, within the 25 cm tolerance.
+
+In a second drive, an independent subscriber confirmed all 199 Home
+reports and the 1.564 s gap from 46.504 to 48.068 s. Fourteen of the
+22 reports in the gap had no features. The relay accepted the next
+estimate with 32 inliers, 68 ms after tracking initialized again.
+
 ### Wheel weight at pallet contact
 
 For [#228](https://github.com/RaulIQ/robocell/issues/228), a seed 175

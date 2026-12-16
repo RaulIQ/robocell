@@ -269,6 +269,7 @@ def collector(scenario: Scenario) -> Collector:
             "free_cells": [],
             "recovery_cells": [],
             "home_goal": [],
+            "home_result": [],
             "home_cells": [],
             "match": [],
             "frontier_goal": [],
@@ -532,11 +533,16 @@ def execute(
     current_error: float | None = None
 
     wheel_errors: list[tuple[float, float]] = []
-    reports: dict[float, tuple[bool, int]] = {}
+    reports: dict[float, tuple[bool, int, int]] = {}
     visuals: set[float] = set()
 
     def registration(message: OdomInfo) -> None:
-        reports[stamp(message)] = (message.lost, message.inliers)
+        moment = stamp(message)
+        reports[moment] = (message.lost, message.inliers, message.features)
+        trace.append({
+            "event": "odom_info", "time": moment, "features": message.features,
+            "inliers": message.inliers, "lost": message.lost,
+        })
 
     def wheel_drift(message: Odometry) -> None:
         """Measure encoder drift during the impact before any sensor fusion."""
@@ -676,6 +682,7 @@ def execute(
         truth = evidence._state[0].robot
         error = math.hypot(truth.x + 2.1, truth.y + 2.5)
         results.append((status, error))
+        evidence._events["home_result"].append(evidence.moment())
         trace.append({
             "event": "home_result", "time": evidence.moment(),
             "status": status, "truth_error_m": error,
@@ -833,7 +840,7 @@ def execute(
     save(output, samples, events)
     metrics = measure(scenario, samples, events)
     if scenario.name == "collision_home" and visual_fusion and beginning is not None:
-        metrics.update(odometry(reports, visuals, beginning))
+        metrics.update(odometry(reports, visuals, beginning, evidence._events))
     contacts = events.get("pallet", [])
     if beginning is not None and contacts:
         metrics["wheel_impact_error_m"] = max(

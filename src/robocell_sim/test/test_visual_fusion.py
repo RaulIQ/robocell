@@ -154,3 +154,28 @@ def test_expired_frames_and_late_reports_cannot_rewind_visual_time() -> None:
         equal_to([10_000_000_000, 10_130_000_000]),
         "fusion forwarded an expired or out-of-order frame",
     )
+
+
+def _turn(node: Node) -> None:
+    receive = {s.topic_name: s.callback for s in node.subscriptions}
+    for moment, lost, features, inliers in (
+        (9_708_000_000, True, 0, 0),
+        (9_776_000_000, True, 4, 0),
+        (9_844_000_000, False, 44, 19),
+        (9_912_000_000, False, 46, 20),
+    ):
+        image = _motion(moment, 0.006)
+        receive["/odom_info"](
+            OdomInfo(header=image.header, features=features, inliers=inliers, lost=lost)
+        )
+        if inliers:
+            receive["/visual/odometry"](image)
+
+
+def test_home_turn_resumes_on_the_first_velocity_with_twenty_inliers() -> None:
+    """Keep the first reliable capture after a featureless wall."""
+    assert_that(
+        _replay(37, _turn, (1, 0))[0],
+        equal_to([9_912_000_000]),
+        "fusion accepted a weak match or delayed the first reliable velocity",
+    )
