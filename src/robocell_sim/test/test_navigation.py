@@ -413,6 +413,38 @@ def test_invalid_recovery_status_cannot_impersonate_an_action_result() -> None:
     )
 
 
+@pytest.mark.parametrize("response", ["acceptance", "result"])
+def test_a_replayed_home_callback_cannot_release_another_trip(response: str) -> None:
+    node = _node()
+    callbacks: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
+    events = Deferred(callbacks)
+    endpoint = Nav2([], [])
+    commands = navigation(
+        node, endpoint, Controls(lambda: None, events.callback), mapping=_map(node)
+    )
+    commands.toggle("home")
+    first = _acknowledge(endpoint)
+    acceptance = callbacks.get_nowait()
+    acceptance()
+    _finish(first)
+    result = callbacks.get_nowait()
+    result()
+    commands.toggle("home")
+    second = _acknowledge(endpoint)
+    events.dispatch()
+    if response == "acceptance":
+        acceptance()
+    else:
+        result()
+    events.dispatch()
+    commands.stop()
+    assert_that(
+        (len(first.cancellations), len(second.cancellations)),
+        equal_to((0, 1)),
+        "a repeated Home callback displaced the current goal",
+    )
+
+
 def test_a_late_cancel_response_cannot_interrupt_the_resumed_goal() -> None:
     """Ignore a rejected cancellation for an old goal."""
     run = _session(deferred=False)
