@@ -1,8 +1,10 @@
 """Tests for detecting an odometry discrepancy and confirming recovery."""
 
+import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.recovery import (
     Match,
+    Motion,
     Recovery,
     accepted,
     blocked,
@@ -196,4 +198,155 @@ def test_recovery_requires_confirmation_and_mapping_acknowledgement() -> None:
         (first.requested, second.requested, second.mode, second.acknowledge().mode),
         equal_to(("localization", "mapping", "localization", "mapping")),
         "recovery resumed mapping without two matches and acknowledgement",
+    )
+
+
+def test_a_delayed_transform_cannot_consume_the_pending_match() -> None:
+    active = Recovery().trigger(11_750_000_000).acknowledge()
+    match = active.match(12_000_000_000, 12_000_000_000, 37, 0)
+    correction = (0.32, 0.04, 0.02)
+    early = match.confirm(12_149_999_999, 12_010_000_000, correction)
+    stale = early.confirm(12_150_000_000, 11_990_000_000, correction)
+    fresh = stale.confirm(12_150_000_000, 12_010_000_000, correction)
+    replay = fresh.confirm(12_200_000_000, 12_010_000_000, (2.1, 0.4, 0.3))
+    assert_that(
+        (early, stale, fresh.confirmations, replay),
+        equal_to((match, match, (Match(37, 0, correction),), fresh)),
+        "a late transform lost the original match or evaluated it more than once",
+    )
+
+
+def test_new_matches_cannot_postpone_confirmation_of_an_earlier_one() -> None:
+    active = Recovery().trigger(9_000_000_000).acknowledge()
+    first = active.match(10_000_000_000, 10_000_000_000, 41, 0)
+    second = first.match(10_100_000_000, 10_100_000_000, 0, 29)
+    one = second.confirm(10_150_000_000, 10_010_000_000, (0.32, 0.04, 0.02))
+    two = one.confirm(10_250_000_000, 10_110_000_000, (0.33, 0.05, 0.01))
+    assert_that(
+        (one.phase, two.requested, two.mode, two.acknowledge().mode),
+        equal_to(("localization", "mapping", "localization", "mapping")),
+        "fresh matches delayed confirmation or bypassed mapping acknowledgement",
+    )
+
+
+def test_stale_wheel_motion_cannot_release_an_impact() -> None:
+    moving = Recovery().receive(Motion(1_100, 0.23, -0.02, (0.1, 0.3)))
+    active = moving.request(1_200).acknowledge(1_300)
+    stale = active.receive(Motion(1_199, 0.0, 0.0, (0.2, 0.4)))
+    free = stale.receive(Motion(1_400, -0.14, 0.01, (0.3, 0.5)))
+    assert_that(
+        (
+            stale.match(1_500, 1_450, 13, 0),
+            free.match(1_500, 1_400, 18, 0),
+            free.match(1_500, 1_401, 21, 0).due(150_001_500),
+        ),
+        equal_to((stale, free, True)),
+        "an old wheel reading released the impact or a buffered frame counted",
+    )
+
+
+def test_repeated_timestamps_and_references_cannot_confirm_recovery() -> None:
+    active = Recovery().trigger(3_200).acknowledge(3_400)
+    first = active.match(3_700, 3_600, 31, 0)
+    duplicate = first.match(3_800, 3_600, 55, 0)
+    repeated = duplicate.match(3_900, 3_700, 0, 31)
+    one = repeated.confirm(150_003_700, 3_600, (0.32, 0.04, 0.02))
+    two = one.confirm(150_003_900, 3_700, (0.33, 0.05, 0.01))
+    assert_that(
+        (active.match(3_500, 3_399, 4, 0), duplicate, two.phase),
+        equal_to((active, first, "localization")),
+        "duplicate or buffered observations confirmed recovery",
+    )
+
+
+def test_restarting_drops_pending_matches_and_previous_corrections() -> None:
+    active = Recovery().trigger(12_000_000_000).acknowledge()
+    first = active.observe(Match(9, 0, (0.32, 0.04, 0.02)))
+    pending = first.match(36_950_000_000, 36_940_000_000, 0, 77)
+    failed = pending.advance(37_100_000_000)
+    retry = failed.trigger(37_200_000_000)
+    assert_that(
+        (
+            failed.confirm(37_100_000_000, 37_010_000_000, (0.31, 0.04, 0.02)),
+            retry.match(37_300_000_000, 37_010_000_000, 0, 77),
+            retry.confirmations,
+            retry.due(37_400_000_000),
+        ),
+        equal_to((failed, retry, (), False)),
+        "expired evidence leaked into the next localization attempt",
+    )
+
+
+def test_scans_require_a_loaded_map_and_a_new_baseline_after_turning() -> None:
+    ranges = (1.42,) * 68
+    start = Recovery().receive(Motion(1_000_000_000, 0.23, 0.03, (0.11, 0.2)))
+    loaded = start.match(1_000_000_000, 998_000_000, 0, 0, nodes=4)
+    baseline = loaded.scan(1_000_000_000, 1_000_000_000, ranges)
+    turn = baseline.receive(Motion(1_500_000_000, 0.24, 0.21, (0.21, 0.2)))
+    reset = turn.scan(1_500_000_000, 1_500_000_000, ranges)
+    travel = reset.receive(Motion(2_100_000_000, 0.23, 0.03, (0.33, 0.2)))
+    next_scan = travel.scan(2_100_000_000, 2_100_000_000, ranges)
+    push = next_scan.receive(Motion(3_200_000_000, 0.22, 0.03, (0.49, 0.2)))
+    blocked = push.scan(3_200_000_000, 3_200_000_000, ranges)
+    assert_that(
+        (start.scan(1_000_000_000, 1_000_000_000, ranges), next_scan.phase, blocked.phase),
+        equal_to((start, "mapping", "entering")),
+        "a scan ignored map loading, motion or baseline renewal",
+    )
+
+
+def test_one_transform_cannot_confirm_two_queued_references() -> None:
+    active = Recovery().trigger(9_000_000_000).acknowledge()
+    first = active.match(10_000_000_000, 10_000_000_000, 41, 0)
+    second = first.match(10_100_000_000, 10_100_000_000, 0, 29)
+    one = second.confirm(10_250_000_000, 10_120_000_000, (0.32, 0.04, 0.02))
+    duplicate = one.confirm(10_300_000_000, 10_120_000_000, (0.32, 0.04, 0.02))
+    fresh = duplicate.confirm(10_350_000_000, 10_310_000_000, (0.33, 0.05, 0.01))
+    assert_that(
+        (duplicate.phase, fresh.phase),
+        equal_to(("localization", "leaving")),
+        "a repeated transform confirmed recovery or consumed the second reference",
+    )
+
+
+def test_a_delayed_mapping_acknowledgement_cannot_revoke_failure() -> None:
+    active = Recovery().trigger(11_000_000_000).acknowledge()
+    first = active.observe(Match(41, 0, (0.32, 0.04, 0.02)))
+    second = first.observe(Match(0, 29, (0.33, 0.05, 0.01)))
+    failed = second.advance(36_000_000_001)
+    assert_that(
+        failed.acknowledge(36_200_000_000).failed,
+        equal_to(obj=True),
+        "a late mapping response reported success after failure",
+    )
+
+
+def test_an_inconsistent_correction_cannot_be_reused_for_another_reference() -> None:
+    active = Recovery().trigger(9_000_000_000).acknowledge()
+    first = active.match(10_000_000_000, 10_000_000_000, 41, 0)
+    second = first.match(10_100_000_000, 10_100_000_000, 0, 29)
+    third = second.match(10_200_000_000, 10_200_000_000, 0, 27)
+    one = third.confirm(10_250_000_000, 10_120_000_000, (0.32, 0.04, 0.02))
+    two = one.confirm(10_300_000_000, 10_240_000_000, (0.54, 0.04, 0.02))
+    assert_that(
+        two.confirm(10_350_000_000, 10_240_000_000, (0.54, 0.04, 0.02)),
+        equal_to(two),
+        "a repeated transform consumed another match after retaining a visual reference",
+    )
+
+
+@pytest.mark.parametrize("stamp", [1_500_000_000, 1_420_000_000])
+def test_an_old_scan_cannot_discard_the_slip_baseline(stamp: int) -> None:
+    ranges = (1.39,) * 63
+    loaded = Recovery().match(998_000_000, 982_000_000, 0, 0, nodes=5)
+    start = loaded.receive(Motion(1_000_000_000, 0.21, 0.03, (0.12, 0.2)))
+    baseline = start.scan(1_000_000_000, 1_000_000_000, ranges)
+    moving = baseline.receive(Motion(1_500_000_000, 0.21, 0.02, (0.23, 0.2)))
+    recent = moving.scan(1_500_000_000, 1_500_000_000, ranges)
+    push = recent.receive(Motion(2_050_000_000, 0.21, 0.01, (0.34, 0.2)))
+    delayed = push.scan(2_050_000_000, stamp, ranges)
+    assert_that(
+        delayed.scan(2_050_000_000, 2_050_000_000, ranges).phase,
+        equal_to("entering"),
+        "a repeated or out-of-order scan discarded the slip baseline",
     )
