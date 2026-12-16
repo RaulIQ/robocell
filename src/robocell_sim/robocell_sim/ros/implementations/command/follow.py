@@ -1,8 +1,8 @@
 """Connect operator intent, target observations and Nav2 for one client."""
 
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
-from rclpy.action.client import ActionClient, ClientGoalHandle
 from rclpy.node import Node
 
 from robocell_sim.display.interfaces.follow_view import FollowView
@@ -10,12 +10,16 @@ from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.ros.implementations.command.navigated import Navigated
 from robocell_sim.ros.implementations.command.requested import Requested, session
 from robocell_sim.ros.interfaces.follow_request import Dispatch, FollowRequest, String
+from robocell_sim.ros.interfaces.navigation import Endpoint
 from robocell_sim.ros.messages import PoseStamped
+
+if TYPE_CHECKING:
+    from rclpy.action.client import ClientGoalHandle
 
 
 def follow(
     node: Node,
-    navigation: ActionClient,
+    navigation: Endpoint,
     view: FollowView,
     stop: Callable[[], None],
     dispatch: Dispatch,

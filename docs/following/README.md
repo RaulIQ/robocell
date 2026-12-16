@@ -228,8 +228,14 @@ python -m docs.following.validate \
 
 ## Return home
 
-The `home_return` scenario leaves the initial area for 12 seconds, requests
-Home and gives the robot the rest of a 45-second run to return. It passes
+The panel and headless scenarios use the same navigation client. Home waits
+for Follow or Search to release its goal. During localization recovery the
+client cancels Home and waits for both the result and a fresh map transform.
+When recovery succeeds, it sends the original map pose once. Stop, failed
+recovery or a stale transform cancels the request.
+
+The `home_return` scenario follows the cube for 12 seconds, requests Home at
+14 seconds and gives the robot the rest of a 45-second run to return. It passes
 only when the final position is within 0.25 m of the initial pose, the map
 keeps growing and no contact occurs. Seed 174 returned within 0.131 m with
 zero contacts and 1207 new known free cells.

@@ -25,7 +25,7 @@ from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import PoseStamped, Twist  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.utilities import remove_ros_args, try_shutdown
+from rclpy.utilities import remove_ros_args
 from sensor_msgs.msg import JointState  # type: ignore[import-untyped]
 from std_msgs.msg import Header, String  # type: ignore[import-untyped]  # ROS generates message modules without types
 from tf2_ros import Buffer, TransformListener  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
@@ -72,6 +72,7 @@ from robocell_sim.robot.interfaces.slip import Slip
 from robocell_sim.ros.implementations.camera.streamed import Streamed
 from robocell_sim.ros.implementations.clock.clocked import Clocked
 from robocell_sim.ros.implementations.clock.frozen import Frozen, SetBool
+from robocell_sim.ros.implementations.clock.session import session
 from robocell_sim.ros.implementations.imu.sampled import Sampled
 from robocell_sim.ros.implementations.motor.direct import Direct
 from robocell_sim.ros.implementations.motor.measured import Measured
@@ -232,9 +233,9 @@ if atlas is not None:
 survey = 0.0
 ranges = tuple(math.inf for _ in range(360))
 
-rclpy.init()
 with (
     suppress(KeyboardInterrupt, ExternalShutdownException),
+    session() as running,
     ExitStack() as resources,
 ):
     node = rclpy.create_node("sim")
@@ -475,7 +476,8 @@ with (
     refresh = frame
     beginning = frame
     while (
-        node.context.ok()
+        running()
+        and node.context.ok()
         and (viewer is None or viewer.is_running())
         and (
             options.duration == 0
@@ -580,5 +582,3 @@ with (
             viewer.sync(state_only=interactive)
             refresh = now + 1 / 30
         time.sleep(max(0.0, model.opt.timestep - (time.monotonic() - now)))
-
-try_shutdown()

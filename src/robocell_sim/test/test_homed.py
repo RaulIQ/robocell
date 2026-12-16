@@ -9,16 +9,7 @@ from robocell_sim.ros.implementations.command.homed import Homed, goal
 from robocell_sim.ros.messages import Buffer, Header, PoseStamped
 
 from test.instant import Instant
-
-
-def mapped(stamp: int) -> TransformStamped:
-    """Create a map correction at an explicit ROS timestamp."""
-    transform = TransformStamped(
-        header=Header(stamp=Time(nanoseconds=stamp).to_msg(), frame_id="map"),
-        child_frame_id="odom",
-    )
-    transform.transform.rotation.w = 1.0
-    return transform
+from test.mapped import mapped
 
 
 def test_homed_keeps_the_goal_anchored_in_the_slam_map() -> None:

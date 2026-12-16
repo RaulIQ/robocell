@@ -6,10 +6,10 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, final, override
 
-from ament_index_python.packages import get_package_share_directory
 from action_msgs.msg import GoalStatus  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
+from ament_index_python.packages import get_package_share_directory
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
-from rclpy.action.client import ActionClient, ClientGoalHandle
+from rclpy.action.client import ClientGoalHandle
 
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.ros.interfaces.following import Following
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from rclpy.task import Future
 
     from robocell_sim.display.interfaces.follow_view import FollowView
+    from robocell_sim.ros.interfaces.navigation import Endpoint
 
 State = tuple[
     list[tuple[PoseStamped, float]], list[tuple[ClientGoalHandle, bool]], list[Pursuit]
@@ -65,7 +66,7 @@ def active(state: State, view: FollowView, goal: ClientGoalHandle, search: bool)
 class Navigated(Following):
     """Start, cancel and complete navigation for the selected target."""
 
-    _navigation: ActionClient
+    _navigation: Endpoint
     _state: State
     _view: FollowView
     _controls: tuple[
@@ -96,7 +97,7 @@ class Navigated(Following):
     @override
     def start(self) -> None:
         target, _, pursuit = self._state
-        if not target or not self._navigation.server_is_ready():  # type: ignore[no-untyped-call]  # Jazzy action client lacks annotations
+        if not target or not self._navigation.server_is_ready():
             self._view.status("Waiting for Nav2 and the cube pose")
             return
         pose, arrival = target[-1]

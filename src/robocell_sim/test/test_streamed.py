@@ -1,13 +1,15 @@
 """Tests for RGB-D rendering outside the physics thread."""
 
 import queue
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
 import mujoco
 import numpy as np
-from hamcrest import assert_that, close_to, equal_to, less_than
+import pytest
+from hamcrest import assert_that, calling, close_to, equal_to, less_than, raises
 from robocell_sim.hardware.implementations.camera.pinhole import Pinhole
 from robocell_sim.ros.implementations.camera.streamed import Snapshot, Streamed
 
@@ -106,4 +108,29 @@ def test_streamed_publishes_a_synchronized_pair_from_the_worker() -> None:
         time.monotonic() - started,
         less_than(5.0),
         "worker took too long to deliver the pair",
+    )
+
+
+def test_camera_shutdown_cannot_wait_forever_for_a_stalled_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Report a camera that missed the shutdown deadline."""
+    data = mujoco.MjData(mujoco.MjModel.from_xml_string("<mujoco/>"))
+    camera = Streamed(
+        data, queue.Queue(1), (64, 48), (80, 60), Kept([]), Kept([])
+    )
+    blocked = threading.Event()
+    monkeypatch.setattr(Streamed, "show", lambda _: blocked.wait(timeout=1))
+
+    def close() -> None:
+        try:
+            with camera.streaming(timeout=0.05):
+                pass
+        finally:
+            blocked.set()
+
+    assert_that(
+        calling(close),
+        raises(RuntimeError, "Camera thread did not stop"),
+        "the camera did not report the missed shutdown deadline",
     )

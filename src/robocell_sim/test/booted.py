@@ -73,8 +73,8 @@ class Booted(Boot):
         self._patch.setattr(
             rclpy,
             "init",
-            lambda: initialize(
-                domain_id=secrets.SystemRandom().randint(0, 101)
+            lambda **options: initialize(
+                domain_id=secrets.SystemRandom().randint(0, 101), **options
             ),
         )
 

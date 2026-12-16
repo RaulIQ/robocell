@@ -1,0 +1,399 @@
+"""The control panel and experiments share one navigation lifecycle."""
+
+import queue
+import secrets
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from types import SimpleNamespace
+from typing import final, override
+
+import pytest
+from action_msgs.msg import GoalStatus
+from action_msgs.srv import CancelGoal
+from hamcrest import assert_that, equal_to
+from nav2_msgs.action import NavigateToPose
+from rclpy.action.server import ActionServer, ServerGoalHandle
+from rclpy.context import Context
+from rclpy.executors import SingleThreadedExecutor
+from rclpy.node import Node
+from rclpy.task import Future
+from robocell_sim.display.implementations.control.deferred import Deferred
+from robocell_sim.ros.implementations.command.navigation import (
+    Controls,
+    Trace,
+    client,
+    navigation,
+    shutdown,
+)
+from robocell_sim.ros.interfaces.follow_request import String
+from robocell_sim.ros.interfaces.navigation import Endpoint, Navigation
+from robocell_sim.ros.messages import Buffer, PoseStamped
+
+from test.labels import View
+from test.mapped import mapped
+
+
+@final
+@dataclass(frozen=True)
+class Goal:
+    """Hold the result until the simulated robot finishes moving."""
+
+    result: Future
+    cancellations: list[Future]
+
+
+def _finish(goal: Goal) -> None:
+    goal.result.set_result(
+        NavigateToPose.Impl.GetResultService.Response(
+            status=GoalStatus.STATUS_CANCELED
+        )
+    )
+
+
+@final
+@dataclass(frozen=True)
+class Nav2(Endpoint):
+    """Keep goal acceptance independent of result and cancellation timing."""
+
+    goals: list[str]
+    pending: list[Future]
+
+    @override
+    def server_is_ready(self) -> bool:
+        """Advertise availability without accepting overlapping goals."""
+        return not self.pending
+
+    @override
+    def send_goal_async(self, goal: NavigateToPose.Goal) -> Future:
+        """Record the selected behavior tree."""
+        self.goals.append(goal.behavior_tree.split("/")[-1])
+        self.pending.append(Future())
+        return self.pending[-1]
+
+
+def _acknowledge(endpoint: Nav2) -> Goal:
+    goal = Goal(Future(), [])
+
+    def cancel() -> Future:
+        goal.cancellations.append(Future())
+        return goal.cancellations[-1]
+
+    endpoint.pending.pop(0).set_result(
+        SimpleNamespace(
+            accepted=True,
+            get_result_async=lambda: goal.result,
+            cancel_goal_async=cancel,
+        )
+    )
+    return goal
+
+
+Session = tuple[
+    Navigation,
+    Nav2,
+    dict[str, Callable[..., None]],
+    Deferred,
+    Buffer,
+]
+
+
+def _node() -> Node:
+    context = Context()
+    context.init(domain_id=secrets.SystemRandom().randint(0, 101))
+    return Node(f"navigation{secrets.token_hex(4)}", context=context)
+
+
+def _map(node: Node) -> Buffer:
+    buffer = Buffer()
+    buffer.set_transform(mapped(node.get_clock().now().nanoseconds), "test")
+    return buffer
+
+
+def _session(
+    *, deferred: bool, stop: Callable[[], None] = lambda: None
+) -> Session:
+    node = _node()
+    buffer = _map(node)
+    events = Deferred(queue.SimpleQueue())
+    endpoint = Nav2([], [])
+    commands = navigation(
+        node,
+        endpoint,
+        Controls(
+            View([]),
+            stop,
+            events.callback if deferred else lambda callback: callback,
+        ),
+        mapping=(buffer, View([])),
+    )
+    commands.update()
+    callbacks = {item.topic_name: item.callback for item in node.subscriptions}
+    return commands, endpoint, callbacks, events, buffer
+
+
+def _tick(run: Session) -> None:
+    commands, _, _, events, _ = run
+    events.dispatch()
+    commands.update()
+
+
+def _accept(run: Session) -> Goal:
+    _, endpoint, _, _, _ = run
+    goal = _acknowledge(endpoint)
+    _tick(run)
+    return goal
+
+
+def _follow(run: Session) -> None:
+    commands, _, callbacks, _, _ = run
+    commands.toggle("follow")
+    callbacks["/goal_update"](PoseStamped())
+    _tick(run)
+
+
+def _search(run: Session) -> Goal:
+    _, endpoint, callbacks, _, _ = run
+    _follow(run)
+    pursuit = _acknowledge(endpoint)
+    _tick(run)
+    callbacks["/target/status"](String(data="lost"))
+    callbacks["/follow/search_goal"](PoseStamped())
+    _tick(run)
+    _finish(pursuit)
+    _tick(run)
+    return _acknowledge(endpoint)
+
+
+def _interrupt(run: Session) -> Goal:
+    commands, _, callbacks, _, _ = run
+    commands.toggle("home")
+    goal = _accept(run)
+    callbacks["/localization/recovery"](String(data="recovering"))
+    _tick(run)
+    return goal
+
+
+def _resume(run: Session, outcome: str) -> None:
+    commands, _, callbacks, _, buffer = run
+    if outcome == "stop":
+        commands.stop()
+    if outcome == "stale":
+        buffer.clear()
+        commands.update()
+    if outcome == "failed":
+        callbacks["/localization/recovery"](String(data="failed"))
+    callbacks["/localization/recovery"](String(data="ready"))
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_home_waits_for_follow_acceptance_and_completion(
+    *, deferred: bool
+) -> None:
+    """Hand off only after the delayed Follow goal has ended."""
+    run = _session(deferred=deferred)
+    commands, endpoint, _, _, _ = run
+    _follow(run)
+    commands.toggle("home")
+    goal = _accept(run)
+    waiting = list(endpoint.goals)
+    _finish(goal)
+    _tick(run)
+    assert_that(
+        (waiting, len(goal.cancellations), endpoint.goals),
+        equal_to(([""], 1, ["", "home.xml"])),
+        "Home did not wait for Follow to end",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("outcome", ["ready", "failed", "stale", "stop"])
+def test_only_successful_recovery_repeats_home(
+    outcome: str, *, deferred: bool
+) -> None:
+    """Resume once unless the map or request became invalid."""
+    run = _session(deferred=deferred)
+    commands, endpoint, _, _, _ = run
+    goal = _interrupt(run)
+    _resume(run, outcome)
+    _finish(goal)
+    _tick(run)
+    _tick(run)
+    assert_that(
+        (len(goal.cancellations), endpoint.goals, commands.released()),
+        equal_to(
+            (
+                1,
+                ["home.xml"] * (2 if outcome == "ready" else 1),
+                outcome != "ready",
+            )
+        ),
+        "Home did not cancel once or resumed without successful recovery",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_stop_during_home_acceptance_cancels_the_late_goal(
+    *, deferred: bool
+) -> None:
+    """Keep the operator's Stop in effect across a delayed acceptance."""
+    run = _session(deferred=deferred)
+    commands, endpoint, callbacks, _, _ = run
+    commands.toggle("home")
+    commands.stop()
+    goal = _accept(run)
+    _finish(goal)
+    callbacks["/goal_update"](PoseStamped())
+    _tick(run)
+    assert_that(
+        (len(goal.cancellations), endpoint.goals, commands.released()),
+        equal_to((1, ["home.xml"], True)),
+        "Stop did not cancel pending Home or a late sighting restarted motion",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_home_cancels_the_search_viewpoint_before_taking_over(
+    *, deferred: bool
+) -> None:
+    """Wait for the Search result before starting Home."""
+    run = _session(deferred=deferred)
+    commands, endpoint, _, _, _ = run
+    search = _search(run)
+    _tick(run)
+    commands.toggle("home")
+    waiting = list(endpoint.goals)
+    _finish(search)
+    _tick(run)
+    assert_that(
+        (waiting, len(search.cancellations), endpoint.goals),
+        equal_to((["", "search.xml"], 1, ["", "search.xml", "home.xml"])),
+        "Home did not wait for the Search viewpoint to finish",
+    )
+
+
+def test_follow_cannot_interrupt_home() -> None:
+    """Keep target sightings from taking back control during Home."""
+    run = _session(deferred=False)
+    commands, endpoint, _, _, _ = run
+    commands.toggle("home")
+    goal = _acknowledge(endpoint)
+    _follow(run)
+    assert_that(
+        (len(goal.cancellations), endpoint.goals),
+        equal_to((0, ["home.xml"])),
+        "Follow interrupted an active Home goal",
+    )
+
+
+def test_shutdown_catches_acceptance_already_queued_on_the_panel() -> None:
+    """Process acceptance while the panel closes."""
+    commands, endpoint, _, events, _ = _session(deferred=True)
+    commands.toggle("home")
+    goal = _acknowledge(endpoint)
+    _finish(goal)
+    shutdown(commands, events.dispatch)
+    assert_that(
+        (len(goal.cancellations), commands.released()),
+        equal_to((1, True)),
+        "closing the panel did not cancel its pending goal",
+    )
+
+
+def _server(node: Node, frames: list[str]) -> ActionServer:
+    def execute(goal: ServerGoalHandle) -> NavigateToPose.Result:
+        frames.append(goal.request.pose.header.frame_id)
+        goal.succeed()
+        return NavigateToPose.Result()
+
+    return ActionServer(node, NavigateToPose, "/navigate_to_pose", execute)
+
+
+def _home(node: Node, outcomes: list[int]) -> Navigation:
+    action = client(node)
+    action.wait_for_server(timeout_sec=2.0)
+    commands = navigation(
+        node,
+        action,
+        Controls(
+            View([]),
+            lambda: None,
+            lambda callback: callback,
+            Trace(completed=outcomes.append),
+        ),
+        mapping=(_map(node), View([])),
+    )
+    commands.toggle("home")
+    return commands
+
+
+def _spin(node: Node, outcomes: list[int]) -> None:
+    executor = SingleThreadedExecutor(context=node.context)
+    executor.add_node(node)
+    deadline = time.monotonic() + 3.0
+    while not outcomes and time.monotonic() < deadline:
+        executor.spin_once(timeout_sec=0.05)
+
+
+def test_home_reaches_a_ros_action_server_without_the_panel() -> None:
+    """Exercise a complete action over ROS with a bounded wait."""
+    node = _node()
+    outcomes: list[int] = []
+    frames: list[str] = []
+    server = _server(node, frames)
+    commands = _home(node, outcomes)
+    _spin(node, outcomes)
+    server.destroy()
+    assert_that(
+        (frames, outcomes, commands.released()),
+        equal_to((["map"], [GoalStatus.STATUS_SUCCEEDED], True)),
+        "Home did not finish through the ROS action endpoint",
+    )
+
+
+def test_invalid_recovery_status_cannot_impersonate_an_action_result() -> None:
+    """Treat an unknown localization state as failed recovery."""
+    commands, endpoint, callbacks, _, _ = _session(deferred=False)
+    commands.toggle("home")
+    goal = _acknowledge(endpoint)
+    callbacks["/localization/recovery"](String(data="finished"))
+    assert_that(
+        (commands.released(), len(goal.cancellations)),
+        equal_to((False, 1)),
+        "an invalid recovery status released an active Home goal",
+    )
+
+
+def test_a_late_cancel_response_cannot_interrupt_the_resumed_goal() -> None:
+    """Ignore a rejected cancellation for an old goal."""
+    run = _session(deferred=False)
+    commands, endpoint, _, _, _ = run
+    first = _interrupt(run)
+    _finish(first)
+    _resume(run, "ready")
+    second = _acknowledge(endpoint)
+    first.cancellations[0].set_result(CancelGoal.Response())
+    commands.update()
+    assert_that(
+        (len(second.cancellations), commands.released()),
+        equal_to((0, False)),
+        "the old cancellation response affected the resumed Home goal",
+    )
+
+
+def test_stopping_home_keeps_manual_zero_until_nav2_releases_the_goal() -> None:
+    """Hold zero until the robot acknowledges the stop."""
+    stops: list[float] = []
+    commands, endpoint, _, _, _ = _session(
+        deferred=False, stop=lambda: stops.append(time.monotonic())
+    )
+    commands.toggle("home")
+    _acknowledge(endpoint)
+    commands.stop()
+    stops.clear()
+    commands.update()
+    assert_that(
+        len(stops),
+        equal_to(1),
+        "the robot did not hold zero during cancellation",
+    )
