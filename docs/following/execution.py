@@ -324,7 +324,6 @@ def launch(
         *(["depth_cloud:=true"] if depth_cloud else []),
         f"visual_fusion:={str(visual_fusion).lower()}",
         *(["detect_slip:=false"] if scenario.name == "collision_home" else []),
-        "scan_source:=depth",
         *(["grid_range:=2.0"] if scenario.name == "map_expansion" else []),
         f"target_spawn:={list(target)}",
         "target_height:=0.05" if scenario.route else "target_height:=0.2",
@@ -790,7 +789,7 @@ def execute(
             node.destroy_node()
             try_shutdown()
             if process.poll() is None:
-                os.killpg(process.pid, signal.SIGINT)
+                process.send_signal(signal.SIGINT)
             try:
                 process.wait(timeout=20)
             except subprocess.TimeoutExpired:

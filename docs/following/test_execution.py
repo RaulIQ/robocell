@@ -3,6 +3,7 @@
 from geometry_msgs.msg import TransformStamped, Twist  # type: ignore[import-untyped]
 from hamcrest import assert_that, close_to, equal_to
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]
+from robocell_sim.ros.messages import Buffer
 
 from docs.following.execution import (
     align,
@@ -15,7 +16,6 @@ from docs.following.execution import (
 )
 from docs.following.metrics import Pose, Sample, State
 from docs.following.scenarios import collision_return, corridor, expansion
-from robocell_sim.ros.messages import Buffer
 
 
 def test_world_restores_the_simulated_target_to_mujoco_coordinates() -> None:
@@ -70,15 +70,12 @@ def test_align_removes_startup_and_rebases_evidence_time() -> None:
 
 
 def test_slam_launch_uses_only_the_depth_camera() -> None:
-    """Map expansion never re-enables the RPLIDAR scan path."""
+    """The launch no longer has a sensor selection switch."""
     commandline = launch(expansion(), 174, False, slam=True)
     assert_that(
-        (
-            "scan_source:=depth" in commandline,
-            any("scan_source:=lidar" in argument for argument in commandline),
-        ),
-        equal_to((True, False)),
-        "the SLAM scenario did not preserve depth-only sensing",
+        any(argument.startswith("scan_source:=") for argument in commandline),
+        equal_to(obj=False),
+        "the scenario still requested a separate scan source",
     )
 
 

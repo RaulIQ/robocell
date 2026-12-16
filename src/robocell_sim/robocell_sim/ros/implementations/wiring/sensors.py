@@ -64,7 +64,6 @@ def camera(
     harness: Harness,
     color: tuple[int, int],
     *,
-    reliable: bool,
     interactive: bool,
 ) -> Streamed:
     """Calibrate both streams at their actual publication resolutions."""
@@ -86,7 +85,7 @@ def camera(
         color,
         depth,
         harness.picture(),
-        harness.picture(stream="depth", reliable=reliable),
+        harness.picture(stream="depth", reliable=True),
         (
             (lens, harness.calibration(), "camera_rgb_optical_frame"),
             (

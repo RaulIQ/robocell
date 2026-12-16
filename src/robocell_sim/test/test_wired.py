@@ -63,19 +63,6 @@ def test_wired_opens_the_joint_states_topic() -> None:
     )
 
 
-def test_wired_opens_the_scan_topic() -> None:
-    """The harness advertises the lidar as sensor_msgs/LaserScan on /scan."""
-    context = Context()
-    context.init(domain_id=secrets.SystemRandom().randint(0, 101))
-    node = Node(f"wired{secrets.token_hex(4)}", context=context)
-    Wired(node).scan()
-    assert_that(
-        Settled(node, "/scan", 2.0).publishers(),
-        has_entry("/scan", ["sensor_msgs/msg/LaserScan"]),
-        "harness did not advertise the scan topic",
-    )
-
-
 def test_wired_opens_the_picture_topic() -> None:
     """The harness advertises the camera as sensor_msgs/Image."""
     context = Context()

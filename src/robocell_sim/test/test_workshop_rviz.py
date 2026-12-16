@@ -21,7 +21,7 @@ def test_workshop_rviz_shows_the_true_pose() -> None:
     )
 
 
-def test_workshop_rviz_does_not_subscribe_to_the_optional_lidar() -> None:
+def test_workshop_rviz_skips_raw_scan_displays() -> None:
     """The camera workshop has no driver publishing on the raw scan topic."""
     assert_that(
         [
@@ -31,7 +31,7 @@ def test_workshop_rviz_does_not_subscribe_to_the_optional_lidar() -> None:
             )["Visualization Manager"]["Displays"]
             if display["Class"] == "rviz_default_plugins/LaserScan"
         ],
-        equal_to([("/scan", False)]),
+        equal_to([]),
         "RViz enabled the optional laser display by default",
     )
 

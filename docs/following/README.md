@@ -22,7 +22,7 @@ to interrupt the return.
 To try RViz goals without SLAM or a static map, start follow mode.
 
 ```console
-ROBOCELL_MODE=follow ROBOCELL_SCAN_SOURCE=depth docker compose up
+ROBOCELL_MODE=follow docker compose up
 ```
 
 In RViz, choose **Nav2 Goal** to start, then use **2D Goal Pose** to move
@@ -46,7 +46,7 @@ U-shaped corridor. Set `following_distance:=0.8` to change the default
 1 m stand-off distance.
 
 ```console
-ros2 launch robocell_sim follow.launch.xml slam:=true scan_source:=depth
+ros2 launch robocell_sim follow.launch.xml slam:=true
 ros2 launch robocell_sim follow.launch.xml corridor:=true slam:=true fake_target:=true
 ```
 
@@ -240,18 +240,20 @@ recovery or a stale transform cancels the request.
 The `home_return` scenario follows the cube for 12 seconds, requests Home at
 14 seconds and gives the robot the rest of a 45-second run to return. It passes
 only when the final position is within 0.25 m of the initial pose, the map
-keeps growing and no contact occurs. Seed 174 returned within 0.131 m with
-zero contacts and 1207 new known free cells.
+keeps growing and no contact occurs.
 
 ```bash
 python -m docs.following.validate \
   --scenario home_return --seed 174 --output log/home-return
 ```
 
-The Home button uses the independent `HomePath` MPPI controller with target
-scoring disabled. A dedicated behavior tree without `GoalUpdater` prevents
-ArUco observations from replacing the home goal. A preliminary spin reveals
-surrounding space before planning. See the [summary](results/home-return-summary.json),
+Home replans once a second on `/home/map` and follows the path with Nav2's
+regulated pure pursuit controller. The map fills unknown cells along the
+robot's recorded trail and preserves known obstacles. The behavior tree
+keeps the home goal fixed even when the camera sees the cube. It can back
+up once by 0.15 m to recover from a planning failure.
+
+For an earlier run, see the [summary](results/home-return-summary.json),
 [report](results/home-return-report.md),
 [trajectory](results/home-return-trajectories.png) and
 [final map](results/home-return-map.png).

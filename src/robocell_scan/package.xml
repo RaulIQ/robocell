@@ -2,14 +2,13 @@
 <package format="3">
   <name>robocell_scan</name>
   <version>0.0.0</version>
-  <description>Motion-compensated laser scans for Robocell mapping</description>
+  <description>Time-aligned depth camera scans for Robocell mapping</description>
   <maintainer email="raulalimbekov@gmail.com">RaulIQ</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>depthimage_to_laserscan</depend>
   <depend>message_filters</depend>
   <depend>rclcpp_components</depend>
-  <depend>laser_geometry</depend>
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>
   <depend>tf2</depend>

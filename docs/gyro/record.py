@@ -103,7 +103,6 @@ commands = [
         "teleop:=false",
         "rviz:=false",
         f"seed:={args.seed}",
-        f"lidar_port:={args.output / 'lidar'}",
     ],
     [
         "/opt/ros/jazzy/lib/robot_localization/ekf_node",

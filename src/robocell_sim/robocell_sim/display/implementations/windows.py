@@ -7,8 +7,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypeVar, final
 
 from robocell_sim.display.implementations.camera.screen import Screen
-from robocell_sim.display.implementations.lidar.polar import Polar
-from robocell_sim.display.implementations.maps.survey import Survey
 from robocell_sim.display.implementations.route.window import Window
 
 if TYPE_CHECKING:
@@ -20,8 +18,6 @@ if TYPE_CHECKING:
 
     import mujoco
 
-    from robocell_sim.display.interfaces.atlas import Atlas
-    from robocell_sim.display.interfaces.radar import Radar
     from robocell_sim.display.interfaces.route import Route
     from robocell_sim.display.interfaces.video import Video
 
@@ -36,8 +32,6 @@ class Windows:
 
     route: Route | None
     camera: Video | None
-    radar: Radar | None
-    atlas: Atlas | None
 
 
 def _close(process: BaseProcess) -> None:
@@ -58,7 +52,6 @@ def windows(
     context: BaseContext,
 ) -> Generator[Windows]:
     """Start selected windows before ROS and retire their queues on exit."""
-    lidar = options.scan_source == "lidar"
     with ExitStack() as resources:
 
         def channel(size: int = 0) -> Queue[_T]:
@@ -72,17 +65,13 @@ def windows(
             Screen(channel(2), model, "camera_rgb", color)
             if options.camera == "true"
             else None,
-            Polar(channel(2), options.lidar_range_max)
-            if lidar and options.radar == "true"
-            else None,
-            Survey(channel()) if lidar and options.survey == "true" else None,
         )
         _start(views, resources, context)
         yield views
 
 
 def _start(views: Windows, resources: ExitStack, context: BaseContext) -> None:
-    for view in (views.route, views.camera, views.radar, views.atlas):
+    for view in (views.route, views.camera):
         if view is not None:
             process = context.Process(target=view.show, daemon=True)
             process.start()

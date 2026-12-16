@@ -7,7 +7,7 @@ from typing import Literal, final, override
 from geometry_msgs.msg import Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import CameraInfo, Image, JointState, LaserScan  # type: ignore[import-untyped]  # ROS generates message modules without types
+from sensor_msgs.msg import CameraInfo, Image, JointState  # type: ignore[import-untyped]  # ROS generates message modules without types
 
 from robocell_sim.ros.interfaces.harness import Harness
 from robocell_sim.ros.interfaces.topic import Topic
@@ -28,10 +28,6 @@ class Wired(Harness):
     @override
     def joints(self) -> Topic:
         return self._node.create_publisher(JointState, "/joint_states", 10)
-
-    @override
-    def scan(self) -> Topic:
-        return self._node.create_publisher(LaserScan, "/scan", 10)
 
     @override
     def picture(

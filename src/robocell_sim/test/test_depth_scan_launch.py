@@ -6,7 +6,6 @@ import pytest
 from defusedxml import ElementTree
 from hamcrest import assert_that, equal_to
 from launch import LaunchContext
-from launch.conditions import IfCondition
 from launch.frontend.parse_substitution import parse_substitution
 from launch.utilities import perform_substitutions
 
@@ -15,15 +14,14 @@ from launch.utilities import perform_substitutions
     ("mode", "interactive", "period"),
     [("mapping", "false", 0.034), ("follow", "false", 0.034), ("follow", "true", 0.068)],
 )
-@pytest.mark.parametrize("source", ["depth", "lidar"])
 @pytest.mark.parametrize("relay", ["true", "false"])
 def test_only_depth_launches_load_one_scanner_at_the_camera_period(
-    mode: str, interactive: str, period: float, source: str, relay: str
+    mode: str, interactive: str, period: float, relay: str
 ) -> None:
     launch = ElementTree.parse(Path(__file__).parents[1] / f"launch/{mode}.launch.xml")
     context = LaunchContext()
     context.launch_configurations.update(
-        scan_source=source, interactive_rgbd=interactive, camera_relay=relay
+        interactive_rgbd=interactive, camera_relay=relay
     )
     assert_that(
         [
@@ -36,9 +34,8 @@ def test_only_depth_launches_load_one_scanner_at_the_camera_period(
             )
             for include in launch.iter("include")
             if include.attrib["file"].endswith("/depth_scan.launch.xml")
-            and IfCondition(parse_substitution(include.attrib["if"])).evaluate(context)
         ],
-        equal_to([("/rgbd_container", period)] if source == "depth" else []),
+        equal_to([("/rgbd_container", period)]),
         "the scanner was missing, duplicated or configured for the wrong mode",
     )
 

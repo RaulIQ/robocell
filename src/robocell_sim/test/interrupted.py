@@ -17,7 +17,7 @@ from robocell_sim.ros.interfaces.follow_request import String
 def _run() -> None:
     logging.disable(logging.CRITICAL)
     os.environ["ROS_DOMAIN_ID"] = str(secrets.SystemRandom().randint(0, 101))
-    sys.argv = ["main.py", "--headless", "--duration=2", "--scan-source=depth"]
+    sys.argv = ["main.py", "--headless", "--duration=2"]
     runpy.run_module("robocell_sim.main", run_name="__main__")
 
 

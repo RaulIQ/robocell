@@ -27,7 +27,7 @@ def test_a_route_window_cannot_outlive_the_workshop(
         Window, "show", partial(_show, started, context.Event())
     )
     before = set(multiprocessing.active_children())
-    options = Namespace(route="true", camera="false", scan_source="depth")
+    options = Namespace(route="true", camera="false")
     with windows(
         options, mujoco.MjModel.from_xml_string("<mujoco/>"), (31, 23), context
     ):

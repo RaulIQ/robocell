@@ -117,10 +117,7 @@ def _visit(mode: str, options: dict[str, str]) -> None:
         ("follow", {"localize": "true", "slam": "false"}, "slam"),
         ("follow", {"recover": "true", "slam": "false"}, "slam"),
         ("follow", {"localize": "true", "recover": "true"}, "recover"),
-        ("mapping", {"localize": "true", "scan_source": "lidar"}, "depth"),
-        ("follow", {"recover": "true", "scan_source": "lidar"}, "depth"),
-        ("workshop", {"recover": "true", "scan_source": "depth"}, "workshop"),
-        ("follow", {"scan_source": "missing"}, "scan_source"),
+        ("workshop", {"recover": "true"}, "workshop"),
     ],
 )
 def test_invalid_profiles_cannot_start_nodes(
@@ -140,30 +137,26 @@ def test_invalid_profiles_cannot_start_nodes(
 @pytest.mark.parametrize(
     ("profile", "expected"),
     [
-        (("workshop", "lidar", ""), (0, 0, 0, 0, 0, 1)),
-        (("workshop", "depth", ""), (0, 0, 0, 0, 0, 0)),
-        (("mapping", "lidar", ""), (0, 0, 0, 0, 0, 1)),
-        (("mapping", "depth", "localize"), (1, 1, 1, 1, 0, 0)),
-        (("mapping", "depth", "recover"), (1, 1, 1, 1, 1, 0)),
-        (("cube", "depth", "localize"), (1, 1, 1, 1, 0, 0)),
-        (("mapping", "depth", ""), (1, 1, 1, 1, 0, 0)),
-        (("follow", "lidar", ""), (0, 0, 0, 0, 0, 1)),
-        (("follow", "depth", ""), (1, 1, 0, 0, 0, 0)),
-        (("follow", "depth", "localize"), (1, 1, 1, 1, 0, 0)),
-        (("follow", "depth", "recover"), (1, 1, 1, 1, 1, 0)),
-        (("cube", "lidar", ""), (1, 1, 1, 0, 0, 1)),
-        (("cube", "depth", ""), (1, 1, 1, 1, 0, 0)),
-        (("cube", "depth", "recover"), (1, 1, 1, 1, 1, 0)),
+        (("workshop", ""), (0, 0, 0, 0, 0)),
+        (("mapping", "localize"), (1, 1, 1, 1, 0)),
+        (("mapping", "recover"), (1, 1, 1, 1, 1)),
+        (("cube", "localize"), (1, 1, 1, 1, 0)),
+        (("mapping", ""), (1, 1, 1, 1, 0)),
+        (("follow", ""), (1, 1, 0, 0, 0)),
+        (("follow", "localize"), (1, 1, 1, 1, 0)),
+        (("follow", "recover"), (1, 1, 1, 1, 1)),
+        (("cube", ""), (1, 1, 1, 1, 0)),
+        (("cube", "recover"), (1, 1, 1, 1, 1)),
     ],
 )
 def test_workshop_profiles_start_each_required_node_once(
-    profile: tuple[str, str, str],
+    profile: tuple[str, str],
     tmp_path: Path,
     expected: tuple[int, ...],
     graph: Graph,
 ) -> None:
     """Feed the actual shell arguments into ROS to inspect the effective graph."""
-    mode, source, _ = profile
+    mode, _ = profile
     launch, options = arguments(tmp_path, *profile)
     _visit(launch, options)
     counts = Counter(graph.nodes)
@@ -179,11 +172,10 @@ def test_workshop_profiles_start_each_required_node_once(
                     "register_node",
                     "rtabmap",
                     "recover.py",
-                    "lidar.py",
                 )
             ),
         ),
-        equal_to((1, int(mode != "workshop" and source == "depth"), expected)),
+        equal_to((1, int(mode != "workshop"), expected)),
         f"the {mode} profile did not start the expected nodes in {graph.nodes}",
     )
 
@@ -225,29 +217,11 @@ def test_follow_selects_the_requested_database_mode(
 
 @pytest.mark.parametrize("mode", ["workshop", "mapping", "follow"])
 def test_ros_defaults_to_the_depth_camera(mode: str, graph: Graph) -> None:
-    """The simulator starts without the A1 driver on every entry point."""
+    """The simulator starts without a separate range driver on every entry point."""
     _visit(mode, {})
     counts = Counter(graph.nodes)
     assert_that(
         (counts["lidar.py"], counts["depth_scan"], counts["rtabmap"]),
         equal_to((0, int(mode != "workshop"), int(mode == "mapping"))),
         f"the default {mode} graph did not use the camera alone for ranging",
-    )
-
-
-def test_docker_mapping_uses_depth_without_a_scan_override(
-    tmp_path: Path,
-    graph: Graph,
-) -> None:
-    """Run the shell wrapper without a source override from Compose."""
-    launch, settings = arguments(tmp_path, "mapping", "", "")
-    _visit(launch, settings)
-    assert_that(
-        (
-            settings["scan_source"],
-            graph.nodes.count("lidar.py"),
-            graph.nodes.count("rtabmap"),
-        ),
-        equal_to(("depth", 0, 1)),
-        "the workshop script did not select RGB-D mapping by default",
     )

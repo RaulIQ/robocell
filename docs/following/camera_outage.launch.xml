@@ -3,7 +3,6 @@
   <arg name="database"/>
   <include file="$(find-pkg-share robocell_sim)/launch/workshop.launch.xml">
     <arg name="relay" value="$(env ROBOCELL_CAMERA_RELAY true)"/>
-    <arg name="scan_source" value="depth"/>
     <arg name="fixed_odom" value="false"/>
     <arg name="visual_fusion" value="true"/>
     <arg name="robot_yaw" value="0.0"/>

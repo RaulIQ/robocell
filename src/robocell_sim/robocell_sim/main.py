@@ -20,14 +20,10 @@ from rclpy.utilities import remove_ros_args
 from std_msgs.msg import Header, String  # type: ignore[import-untyped]  # ROS generates message modules without types
 from tf2_ros import Buffer, TransformListener  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 
-from robocell_sim.display.implementations.viewport import scans, viewport
+from robocell_sim.display.implementations.viewport import viewport
 from robocell_sim.display.implementations.windows import windows
 from robocell_sim.hardware.implementations.imu.accumulated import Accumulated
 from robocell_sim.hardware.implementations.imu.integrated import Integrated
-from robocell_sim.hardware.implementations.lidar.raycast import Raycast
-from robocell_sim.hardware.implementations.lidar.serial import (
-    serial as connection,
-)
 from robocell_sim.hardware.implementations.motor.actuated import Actuated
 from robocell_sim.hardware.implementations.physics.joined import Joined
 from robocell_sim.hardware.implementations.physics.periodic import Periodic
@@ -41,7 +37,6 @@ from robocell_sim.hardware.implementations.physics.timeline import (
     frames,
     timeline,
 )
-from robocell_sim.hardware.interfaces.report import Report
 from robocell_sim.robot.implementations.drive.differential import Differential
 from robocell_sim.robot.implementations.drive.limited import Limited
 from robocell_sim.robot.implementations.odometry.compared import Compared
@@ -67,9 +62,6 @@ from robocell_sim.ros.implementations.wiring.targets import (
 )
 from robocell_sim.ros.implementations.wiring.wired import Wired
 
-_MIN_RANGE = 0.15
-_MAX_RANGE = 12.0
-
 
 def parse() -> Namespace:
     """Validate simulator options after removing ROS arguments."""
@@ -79,8 +71,6 @@ def parse() -> Namespace:
         ("headless", "Run without a MuJoCo viewer"),
         ("route", "Show the robot route"),
         ("camera", "Show the robot camera in a separate window"),
-        ("radar", "Show the lidar scan"),
-        ("survey", "Show the maps by true pose and odometry"),
         ("corridor", "Extend the workshop with a U-shaped corridor"),
         ("corner", "Add the fixed corridor corner fixture"),
         ("landmarks", "Add visual and geometric localization landmarks"),
@@ -99,10 +89,6 @@ def parse() -> Namespace:
         default=0.0,
         help="Wall duration in seconds, zero runs until interrupted",
     )
-    arguments.add_argument("--lidar-range-max", type=float, default=_MAX_RANGE)
-    arguments.add_argument(
-        "--scan-source", choices=("depth", "lidar"), default="depth"
-    )
     arguments.add_argument("--robot-yaw", type=float, default=math.pi / 2)
     arguments.add_argument(
         "--rgb-decimation", type=int, choices=(1, 2), default=1
@@ -112,13 +98,6 @@ def parse() -> Namespace:
         arguments.error("Duration must be finite and nonnegative")
     if not math.isfinite(options.robot_yaw):
         arguments.error("Robot yaw must be finite")
-    if (
-        options.scan_source == "lidar"
-        and not _MIN_RANGE < options.lidar_range_max <= _MAX_RANGE
-    ):
-        arguments.error(
-            "Maximum lidar range must be above 0.15 m and at most 12 m"
-        )
     return options
 
 
@@ -133,7 +112,6 @@ def main() -> None:
         landmarks=options.landmarks == "true",
     )
     pause = threading.Event()
-    beams = threading.Event()
     drive = Limited(Differential(0.033, 0.288), 7.88)
     encoders = (0, 0)
     gyro = Accumulated(data, 0)
@@ -181,22 +159,7 @@ def main() -> None:
         Geared(node, names, 4096, "odom").count(counts)
         node.create_service(SetBool, "~/pause", Frozen(pause))
         imu = inertial(data, settings, Plugged(node).imu())
-        serial = None
-        draw = None
-        laser: tuple[Report, ...] = ()
-        if options.scan_source == "lidar":
-            reach = (_MIN_RANGE, options.lidar_range_max)
-            port = settings.text(
-                "lidar_port", str(Path.home() / ".ros" / "robocell-lidar")
-            )
-            serial = resources.enter_context(
-                connection(Path(port), data, reach)
-            )
-            laser = (Periodic(data, model.opt.timestep, serial),)
-            draw = scans(
-                data, views, beams, Raycast(model, data, "base_scan", reach)
-            )
-        viewer = resources.enter_context(viewport(data, options, pause, beams))
+        viewer = resources.enter_context(viewport(data, options, pause))
         shafts = (
             Actuated(data, "wheel_left", names[0], pause),
             Actuated(data, "wheel_right", names[1], pause),
@@ -209,7 +172,6 @@ def main() -> None:
                 data,
                 harness,
                 color,
-                reliable=fake or options.scan_source == "depth",
                 interactive=interactive,
             ).streaming()
         )
@@ -218,7 +180,6 @@ def main() -> None:
                 Integrated(Physical(model, data), data, "imu_gyro", 0),
                 Joined(
                     (
-                        *laser,
                         Periodic(data, 0.01, Clocked(data, bridge.clock())),
                         Periodic(data, 0.01, imu),
                         Periodic(data, 0.02, joints),
@@ -256,8 +217,6 @@ def main() -> None:
             ):
                 break
             rclpy.spin_once(node, timeout_sec=0)
-            if serial is not None:
-                serial.publish()
             while not counts.empty():
                 left, right, _, _ = counts.get()
                 encoders = (left, right)
@@ -286,8 +245,6 @@ def main() -> None:
                             ),
                             slipping=slip.slipping(),
                         )
-                if draw is not None:
-                    draw(viewer, odometry)
                 if views.camera is not None and shot(data.time):
                     views.camera.record(data.qpos)
                 if moment(data.time):

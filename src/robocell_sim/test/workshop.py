@@ -22,7 +22,7 @@ def commands(tmp_path: Path) -> Path:
 
 
 def arguments(
-    directory: Path, mode: str, source: str, feature: str
+    directory: Path, mode: str, feature: str
 ) -> tuple[str, dict[str, str]]:
     """Collect arguments including cube defaults and database selection."""
     capture = directory / "launch"
@@ -34,7 +34,6 @@ def arguments(
         "PATH": f"{commands(directory)}:{os.environ['PATH']}",
         "CAPTURE": str(capture),
         "ROBOCELL_MODE": mode,
-        "ROBOCELL_SCAN_SOURCE": source,
         "ROBOCELL_LOCALIZE": str(feature == "localize").lower(),
         "ROBOCELL_RECOVER": str(feature == "recover").lower(),
         "ROBOCELL_RTABMAP_DATABASE": str(database),

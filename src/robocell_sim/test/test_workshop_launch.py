@@ -73,14 +73,12 @@ def test_workshop_launch_disables_extra_windows_by_default() -> None:
             for argument in ElementTree.parse(
                 Path(__file__).parents[1] / "launch/workshop.launch.xml"
             ).iter("arg")
-            if argument.get("name") in {"route", "camera", "radar", "survey"}
+            if argument.get("name") in {"route", "camera"}
         },
         equal_to(
             {
                 "route": "false",
                 "camera": "false",
-                "radar": "false",
-                "survey": "false",
             }
         ),
         "launch did not disable extra windows by default",
@@ -104,9 +102,6 @@ def test_workshop_launch_passes_window_flags_to_the_simulator() -> None:
                     "--route=$(var route) --camera=$(var camera) "
                     "--rgb-decimation=$(var rgb_decimation) "
                     "--interactive-rgbd=$(var interactive_rgbd) "
-                    "--radar=$(var radar) --survey=$(var survey) "
-                    "--lidar-range-max=$(var lidar_range_max) "
-                    "--scan-source=$(var scan_source) "
                     "--robot-yaw=$(var robot_yaw) "
                     "--landmarks=$(var landmarks) --corner=$(var corner) "
                     "--corridor=$(var corridor)"
@@ -229,7 +224,6 @@ def test_workshop_launch_passes_the_noise_to_the_simulator() -> None:
                     "target_spawn": "$(var target_spawn)",
                     "target_height": "$(var target_height)",
                     "obstacle_spawn": "$(var obstacle_spawn)",
-                    "lidar_port": "$(var lidar_port)",
                     "gyro_bias": "$(var gyro_bias)",
                     "gyro_noise": "$(var gyro_noise)",
                     "accelerometer_noise": "$(var accelerometer_noise)",
@@ -296,32 +290,6 @@ def test_workshop_launch_runs_the_filter_with_its_configuration() -> None:
     )
 
 
-def test_workshop_launch_shares_the_named_lidar_endpoint() -> None:
-    """Simulator and driver receive one explicit endpoint on simulated time."""
-    assert_that(
-        [
-            {
-                param.get("name"): param.get("value")
-                for param in node.iter("param")
-            }
-            for node in ElementTree.parse(
-                Path(__file__).parents[1] / "launch/workshop.launch.xml"
-            ).iter("node")
-            if node.get("exec") == "lidar.py"
-        ],
-        equal_to(
-            [
-                {
-                    "use_sim_time": "true",
-                    "port": "$(var lidar_port)",
-                    "range_max": "$(var lidar_range_max)",
-                }
-            ]
-        ),
-        "launch did not share the named UART endpoint with the lidar driver",
-    )
-
-
 def test_workshop_launch_starts_gyro_calibration_on_simulated_time() -> None:
     """The filter receives gyro measurements after stationary calibration."""
     assert_that(
@@ -372,7 +340,7 @@ def test_depth_launches_choose_one_publisher_for_each_camera_topic(
     workshop = ElementTree.parse(root / "workshop.launch.xml")
     context = LaunchContext()
     context.launch_configurations.update(
-        scan_source="depth", camera_relay=value, fake_target="false", slam="false"
+        camera_relay=value, fake_target="false", slam="false"
     )
 
     def resolve(expression: str) -> str:
@@ -399,4 +367,16 @@ def test_depth_launches_choose_one_publisher_for_each_camera_topic(
             [("/sim" if expected else "") + topic.attrib["from"] for topic in topics],
         )),
         "the camera relay and simulator did not agree on the public publisher",
+    )
+
+
+@pytest.mark.parametrize("mode", ["workshop", "mapping", "follow"])
+def test_launch_has_no_legacy_scan_options(mode: str) -> None:
+    """The camera is the only source of range data."""
+    launch = ElementTree.parse(Path(__file__).parents[1] / f"launch/{mode}.launch.xml")
+    assert_that(
+        {a.get("name") for a in launch.iter("arg")}
+        & {"scan_source", "lidar_port", "lidar_range_max", "radar", "survey", "slam_params_file"},
+        equal_to(set()),
+        "the launch file still exposes controls for a removed sensor",
     )

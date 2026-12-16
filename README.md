@@ -29,7 +29,7 @@ MuJoCo replay of a ROS 2 run. [Corridor test and results](docs/following/README.
 ## Documentation
 
 - [Simulation setup and controls](docs/simulation.md)
-- [Mapping and localization with lidar or RGB-D](docs/mapping/README.md)
+- [RGB-D mapping and localization](docs/mapping/README.md)
 - [Target following and ArUco experiments](docs/following/README.md)
 - [ROS 2 topics, frames and sensors](docs/ros-2.md)
 - [Development setup and tests](docs/development.md)

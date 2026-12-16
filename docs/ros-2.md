@@ -41,7 +41,6 @@ file; the same tree is in [tf_tree.pdf](tf_tree.pdf).
 | `base_link`                | The body of the robot, 0.01 m above the footprint, centered between the wheels.                                              |
 | `wheel_left_link`, `wheel_right_link` | The wheels, turned by the angles in `/joint_states`.                                                              |
 | `caster_back_left_link`, `caster_back_right_link` | The rear casters, fixed to the body.                                                                  |
-| `base_scan`                | The lidar; positive ROS angles are counterclockwise from x, while the scan array follows clockwise acquisition.                                                          |
 | `imu_link`                 | The IMU on the control board, where the IMU driver publishes `/imu`.                                                         |
 | `camera_link`, `camera_rgb_frame` | The camera body and its lens, x forward as on the robot.                                                              |
 | `camera_rgb_optical_frame` | The lens in optical axes, z forward, x right and y down, where pictures and their calibration live.                          |
@@ -61,7 +60,7 @@ starts, and from there it drifts from the true pose as the wheels slip.
 ```console
 ros2 topic echo --once /joint_states
 ros2 topic echo --once /wheel/odometry
-ros2 run tf2_ros tf2_echo odom base_scan
+ros2 run tf2_ros tf2_echo odom camera_depth_frame
 ```
 
 Its parameters are `resolution` (4096 ticks per wheel turn), `wheel_radius`
@@ -174,24 +173,8 @@ or `/scan/navigation` for Nav2. These topics use `sensor_msgs/LaserScan`
 to represent distances measured by the camera. The plain workshop publishes
 camera images without starting the conversion.
 
-## RPLIDAR A1
-
-The optional lidar driver publishes standard-SCAN rotations on `/scan` in
-`base_scan`. See the [UART protocol](protocols/rplidar-a1.md) for the
-emulator, driver behavior and a sample serial client.
-
-The default workshop uses the depth camera. With `scan_source:=lidar`,
-the workshop shares the `lidar_port` endpoint between simulator and driver.
-Override it for concurrent instances. For separate processes,
-start the simulator and then the driver with the same endpoint.
-
-```console
-ros2 run robocell_sim main.py --scan-source=lidar
-ros2 run robocell_sim lidar.py --ros-args -p use_sim_time:=true
-```
-
-The driver accepts `port`, `frame_id` (`base_scan`), `range_min` (0.15 m),
-`range_max` (12.0 m) and `connection_timeout` (10.0 s).
+The fixed `base_scan` frame in the robot description locates the passive
+housing. The simulator retains its mass and inertia without running a driver.
 
 ## RealSense D415
 

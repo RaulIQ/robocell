@@ -17,10 +17,6 @@ class Harness(Protocol):
         """Topic of the wheel angles, which robot_state_publisher reads."""
         ...
 
-    def scan(self) -> Topic:
-        """Topic of the ranges the lidar reads around the robot."""
-        ...
-
     def picture(
         self, *, stream: Literal["rgb", "depth"] = "rgb", reliable: bool = False
     ) -> Topic:

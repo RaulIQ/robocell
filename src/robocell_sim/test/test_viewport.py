@@ -13,13 +13,12 @@ from hamcrest import assert_that, equal_to
 from robocell_sim.display.implementations.viewport import viewport
 
 
-def test_the_viewer_routes_space_and_nine_to_independent_controls(
+def test_the_viewer_pauses_and_resumes_with_space(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Press both keys before the first frame and resume with space."""
+    """Space toggles the pause flag on every press."""
     pause = threading.Event()
-    beams = threading.Event()
-    states: list[tuple[bool, bool]] = []
+    states: list[bool] = []
 
     def launch(
         _model: mujoco.MjModel,
@@ -27,21 +26,17 @@ def test_the_viewer_routes_space_and_nine_to_independent_controls(
         *,
         key_callback: Callable[[int], None],
     ) -> contextlib.nullcontext[SimpleNamespace]:
-        for key in " 9 ":
+        for key in "  ":
             key_callback(ord(key))
-            states.append((pause.is_set(), beams.is_set()))
-        return contextlib.nullcontext(
-            SimpleNamespace(set_texts=lambda *_args: None)
-        )
+            states.append(pause.is_set())
+        return contextlib.nullcontext(SimpleNamespace())
 
     monkeypatch.setattr(mujoco.viewer, "launch_passive", launch)
-    options = Namespace(
-        scan_source="lidar", headless="false", interactive_rgbd="false"
-    )
+    options = Namespace(headless="false", interactive_rgbd="false")
     data = mujoco.MjData(mujoco.MjModel.from_xml_string("<mujoco/>"))
-    with viewport(data, options, pause, beams):
+    with viewport(data, options, pause):
         assert_that(
             states,
-            equal_to([(True, False), (True, True), (False, True)]),
-            "the viewer did not route the pause and beam keys independently",
+            equal_to([True, False]),
+            "the viewer did not pause and resume",
         )

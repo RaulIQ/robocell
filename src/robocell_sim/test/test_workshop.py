@@ -80,30 +80,6 @@ def test_workshop_starts_the_robot_facing_north() -> None:
     )
 
 
-def test_workshop_hides_the_pallet_under_the_lidar() -> None:
-    """The lidar scan plane passes over the low pallet in front of the start."""
-    model = mujoco.MjModel.from_xml_path(
-        str(Path(__file__).parents[1] / "models" / "waffle_pi" / "workshop.xml")
-    )
-    data = mujoco.MjData(model)
-    mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
-    mujoco.mj_forward(model, data)
-    assert_that(
-        mujoco.mj_ray(
-            model,
-            data,
-            data.body("base_scan").xpos,
-            data.body("base_link").xmat.reshape(3, 3)[:, 0].copy(),
-            np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8),
-            flg_static=True,
-            bodyexclude=-1,
-            geomid=np.zeros(1, dtype=np.int32),
-        ),
-        greater_than(1.0),
-        "lidar scan plane did not pass over the low pallet",
-    )
-
-
 def test_landmarks_provide_four_low_distinct_fixtures() -> None:
     """The optional scene adds four fixtures within the depth grid height."""
     model = mujoco.MjModel.from_xml_path(
@@ -192,7 +168,6 @@ def databases(
             "CAPTURE": str(capture),
             "CAPTURE_DIR": str(tmp_path),
             "ROBOCELL_MODE": "mapping",
-            "ROBOCELL_SCAN_SOURCE": "depth",
             "ROBOCELL_RTABMAP_DATABASE": database,
             "ROBOCELL_DEPTH_CLOUD": cloud,
         }
@@ -283,10 +258,10 @@ def test_workshop_can_select_planar_registration_for_a_fresh_map(
     )
 
 
-def test_lidar_workshop_cannot_allocate_a_depth_database(
+def test_plain_workshop_cannot_allocate_a_depth_database(
     tmp_path: Path,
 ) -> None:
-    """Lidar runs must work even when database storage is unavailable."""
+    """Workshop runs must work even when database storage is unavailable."""
     executables = commands(tmp_path)
     (executables / "mktemp").write_text("#!/bin/bash\nexit 33\n")
     capture = tmp_path / "arguments"
@@ -296,12 +271,11 @@ def test_lidar_workshop_cannot_allocate_a_depth_database(
             "PATH": f"{executables}:{os.environ['PATH']}",
             "CAPTURE": str(capture),
             "ROBOCELL_MODE": "workshop",
-            "ROBOCELL_SCAN_SOURCE": "lidar",
             "ROBOCELL_RTABMAP_DATABASE": "",
         }
     )
     assert_that(
         capture.read_text().splitlines(),
         has_item("workshop.launch.xml"),
-        "the lidar workshop did not start without database storage",
+        "the plain workshop did not start without database storage",
     )

@@ -7,9 +7,6 @@ from launch.actions import OpaqueFunction
 def _validate(context: LaunchContext) -> None:
     options = context.launch_configurations
     mode = options["workshop_mode"]
-    if options["scan_source"] not in {"lidar", "depth"}:
-        message = "scan_source must be lidar or depth"
-        raise RuntimeError(message)
     for name in ("localize", "recover", "slam"):
         if options.get(name, "false") not in {"true", "false"}:
             message = f"{name} must be true or false"
@@ -20,9 +17,7 @@ def _validate(context: LaunchContext) -> None:
 
 def _mapping(mode: str, options: dict[str, str]) -> None:
     if mode == "workshop":
-        message = "The workshop requires mapping or follow mode for localization or recovery"
-    elif options["scan_source"] != "depth":
-        message = "Localization and recovery require depth scans"
+        message = "Use mapping or follow for localization outside the workshop"
     elif options.get("localize") == options.get("recover") == "true":
         message = "Cannot enable localize and recover together"
     elif mode == "follow" and options["slam"] != "true":

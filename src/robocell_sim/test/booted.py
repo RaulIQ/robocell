@@ -91,7 +91,6 @@ class Booted(Boot):
             lambda model, _data, **_keywords: contextlib.nullcontext(
                 SimpleNamespace(
                     user_scn=mujoco.MjvScene(model, 1000),
-                    set_texts=lambda *_texts: None,
                     is_running=lambda: next(steps),
                     lock=contextlib.nullcontext,
                     sync=lambda state_only=False: None,
@@ -119,8 +118,5 @@ class Booted(Boot):
             [
                 "main.py",
                 *self._flags,
-                "--ros-args",
-                "-p",
-                f"lidar_port:={self._directory / 'lidar'}",
             ],
         )

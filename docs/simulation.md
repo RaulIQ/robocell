@@ -58,15 +58,16 @@ restart. Rebuild after changing the C++ scan adapter or package metadata.
 
 The robot drives in a closed 6 by 6 m workshop centered at the origin, with
 four cabinets, three columns, a charging dock on the west wall and a low
-pallet that stays under the lidar scan plane. It starts beside the dock,
-facing north.
+pallet. It starts beside the dock, facing north.
 
 Hold Up or Down to drive and Left or Right to turn. You can combine them.
 Release a key to stop that input. Escape, Space, `k` and **STOP** clear
 manual movement. Leaving or closing the panel sends zero immediately.
 After losing focus, release the movement keys and press them again to
 resume. The panel sends commands at 20 Hz while a key is held. The drive
-stops 250 ms after the last fresh command.
+sets both targets to zero 250 ms after the last fresh command. The simulated
+wheel servos smooth speed changes over a 0.1 s time constant. At full speed
+on the workshop floor, the robot travels about 2.7 cm after a zero target.
 
 The panel displays linear and angular speed settings. With an English layout,
 `w`/`x` or the +/- buttons adjust linear speed by 0.01 m/s; `e`/`c` adjust
@@ -93,7 +94,6 @@ or focus loss. The MuJoCo viewer has its own display and simulation shortcuts.
 | Key            | Action                              |
 | -------------- | ----------------------------------- |
 | Space          | pause or resume the simulation      |
-| 9              | toggle beams in lidar mode          |
 
 Every half second of simulated time the console logs both wheel encoders
 in ticks, at 4096 ticks per wheel revolution, as the Dynamixel XM430 counts them.
@@ -106,7 +106,6 @@ and the camera overlay. Drive from the control panel.
 
 The optional `route` plot compares encoder and gyro odometry with MuJoCo
 ground truth. It marks detected wheel slip. The `camera` plot shows the color
-image. The `radar` and `survey` windows and the **9** shortcut apply only
-when explicitly selecting `scan_source:=lidar`.
+image.
 
 See the [ROS 2 reference](ros-2.md) for topics, frames and sensor settings.

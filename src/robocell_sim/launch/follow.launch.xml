@@ -8,10 +8,7 @@
   <arg name="localize" default="false" description="Localize against an existing RTAB-Map database"/>
   <arg name="grid_range" default="3.0" description="Maximum occupancy-grid depth range in meters"/>
   <arg name="rtabmap_database" default="$(env HOME)/.ros/robocell-rtabmap.db" description="RTAB-Map session database"/>
-  <arg name="scan_source" default="depth" description="Source of Nav2 obstacle scans: lidar or depth"/>
-  <arg name="slam" default="$(if $(and $(equals $(var scan_source) depth) $(or $(var localize) $(var recover))) true false)" description="Enable mapping or localization while following"/>
-  <arg name="slam_params_file" default="$(find-pkg-share robocell_sim)/config/slam.yaml" description="SLAM Toolbox configuration for lidar follow mode"/>
-  <let name="nav_scan" value="$(eval &quot;'/scan/navigation' if '$(var scan_source)' == 'depth' else '/scan'&quot;)"/>
+  <arg name="slam" default="$(if $(or $(var localize) $(var recover)) true false)" description="Enable mapping or localization while following"/>
   <arg name="fake_target" default="false" description="Enable the movable follow cube"/>
   <arg name="profile" default="false" description="Trace camera observations and MPPI scoring during validation"/>
   <arg name="fake_obstacle" default="false" description="Enable the movable validation obstacle"/>
@@ -29,21 +26,18 @@
   <arg name="rviz" default="true" description="Open the follow view"/>
   <arg name="headless" default="false" description="Run without the MuJoCo viewer"/>
   <arg name="teleop" default="true" description="Open the manual control panel"/>
-  <arg name="lidar_port" default="$(env HOME)/.ros/robocell-lidar" description="Shared UART endpoint"/>
   <arg name="follow_tree" default="$(find-pkg-share robocell_sim)/config/follow.xml" description="Behavior tree for following a changing goal"/>
   <arg name="nav_params" default="$(find-pkg-share robocell_sim)/config/follow.yaml" description="Nav2 and velocity routing parameters"/>
-  <arg name="interactive_rgbd" default="$(eval &quot;'true' if '$(var headless)' == 'false' and '$(var slam)' == 'true' and '$(var fake_target)' == 'true' and '$(var scan_source)' == 'depth' else 'false'&quot;)"/>
-  <let name="use_relay" value="$(and $(var camera_relay) $(or $(equals $(var scan_source) depth) $(var fake_target)))"/>
+  <arg name="interactive_rgbd" default="$(eval &quot;'true' if '$(var headless)' == 'false' and '$(var slam)' == 'true' and '$(var fake_target)' == 'true' else 'false'&quot;)"/>
   <include file="$(find-pkg-share robocell_sim)/launch/workshop.launch.xml">
     <arg name="workshop_mode" value="follow"/>
-    <arg name="relay" value="$(var use_relay)"/>
-    <arg name="visual_fusion" value="$(eval &quot;'$(var slam)' == 'true' and '$(var scan_source)' == 'depth' and '$(var visual_fusion)' == 'true'&quot;)"/>
+    <arg name="relay" value="$(var camera_relay)"/>
+    <arg name="visual_fusion" value="$(and $(var slam) $(var visual_fusion))"/>
     <arg name="fixed_odom" value="false"/>
     <arg name="interactive_rgbd" value="$(var interactive_rgbd)"/>
     <arg name="rgb_decimation" value="$(eval &quot;1 if '$(var fake_target)' == 'true' else 2&quot;)"/>
     <arg name="target_topic" value="/target/ground_truth"/>
     <arg name="target_frame" value="odom"/>
-    <arg name="scan_source" value="$(var scan_source)"/>
     <arg name="slam" value="$(var slam)"/>
     <arg name="fake_target" value="$(var fake_target)"/>
     <arg name="fake_obstacle" value="$(var fake_obstacle)"/>
@@ -59,25 +53,19 @@
     <arg name="rviz" value="$(var rviz)"/>
     <arg name="headless" value="$(var headless)"/>
     <arg name="teleop" value="$(var teleop)"/>
-    <arg name="lidar_port" value="$(var lidar_port)"/>
     <arg name="rviz_config" value="$(find-pkg-share robocell_sim)/rviz/follow.rviz"/>
     <arg name="panel_topic" value="/cmd_vel_manual"/>
   </include>
   <node pkg="robocell_scan" exec="slam_scan" output="screen">
     <param name="use_sim_time" value="true"/>
     <param name="output" value="/scan/navigation"/>
-    <param name="input" value="$(eval &quot;'/scan/depth' if '$(var scan_source)' == 'depth' else '/scan'&quot;)"/>
-    <param name="preserve_sector" value="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)"/>
-    <param name="capacity" value="$(eval &quot;32 if '$(var scan_source)' == 'depth' else 8&quot;)"/>
-    <param name="transform_timeout" value="$(eval &quot;1.5 if '$(var scan_source)' == 'depth' else 0.5&quot;)"/>
+    <param name="input" value="/scan/depth"/>
   </node>
   <group if="$(var slam)">
     <set_remap from="/scan/slam" to="/scan/navigation"/>
-    <include file="$(find-pkg-share robocell_sim)/launch/follow_slam.launch.xml">
-      <arg name="camera_relay" value="$(var use_relay)"/>
+    <include file="$(find-pkg-share robocell_sim)/launch/rtabmap.launch.xml">
+      <arg name="camera_relay" value="$(var camera_relay)"/>
       <arg name="profile" value="$(var profile)"/>
-      <arg name="slam_params_file" value="$(var slam_params_file)"/>
-      <arg name="scan_source" value="$(var scan_source)"/>
       <arg name="recover" value="$(var recover)"/>
       <arg name="depth_cloud" value="$(var depth_cloud)"/>
       <arg name="detect_slip" value="$(var detect_slip)"/>
@@ -91,18 +79,18 @@
       <param name="use_sim_time" value="true"/>
     </node>
   </group>
-  <node_container if="$(or $(and $(equals $(var scan_source) depth) $(not $(var slam))) $(and $(equals $(var scan_source) lidar) $(var fake_target)))" pkg="rclcpp_components" exec="component_container_mt" name="rgbd_container" namespace="" output="screen">
-    <composable_node if="$(var use_relay)" pkg="robocell_camera" plugin="robocell_camera::Relay" name="camera_relay">
+  <node_container if="$(not $(var slam))" pkg="rclcpp_components" exec="component_container_mt" name="rgbd_container" namespace="" output="screen">
+    <composable_node if="$(var camera_relay)" pkg="robocell_camera" plugin="robocell_camera::Relay" name="camera_relay">
       <extra_arg name="use_intra_process_comms" value="true"/>
       <param name="profile" value="$(var profile)"/>
     </composable_node>
   </node_container>
-  <include if="$(equals $(var scan_source) depth)" file="$(find-pkg-share robocell_sim)/launch/depth_scan.launch.xml">
+  <include file="$(find-pkg-share robocell_sim)/launch/depth_scan.launch.xml">
     <arg name="container" value="/rgbd_container"/>
     <arg name="period" value="$(if $(var interactive_rgbd) 0.068 0.034)"/>
   </include>
   <load_composable_node target="/rgbd_container">
-    <composable_node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="image_proc" plugin="image_proc::CropDecimateNode" name="depth_preview">
+    <composable_node pkg="image_proc" plugin="image_proc::CropDecimateNode" name="depth_preview">
       <extra_arg name="use_intra_process_comms" value="true"/>
       <param name="use_sim_time" value="true"/>
       <param name="decimation_x" value="4"/>
@@ -127,7 +115,7 @@
       <param name="marker_id" value="$(var marker_id)"/>
       <param name="target_frame" value="odom"/>
     </composable_node>
-    <composable_node if="$(eval &quot;'$(var scan_source)' == 'depth'&quot;)" pkg="depth_image_proc" plugin="depth_image_proc::PointCloudXyzNode" name="point_cloud_xyz_node">
+    <composable_node pkg="depth_image_proc" plugin="depth_image_proc::PointCloudXyzNode" name="point_cloud_xyz_node">
       <extra_arg name="use_intra_process_comms" value="true"/>
       <param name="use_sim_time" value="true"/>
       <param name="queue_size" value="1"/>
@@ -145,7 +133,7 @@
   <node pkg="nav2_planner" exec="planner_server" name="planner_server" output="screen">
     <param from="$(var nav_params)"/>
     <param from="$(var nav_params)"/>
-    <remap from="/scan" to="$(var nav_scan)"/>
+    <remap from="/scan" to="/scan/navigation"/>
   </node>
   <group if="$(var slam)">
     <push_ros_namespace namespace="home"/>
@@ -166,7 +154,7 @@
     <param name="HomePath.CostCritic.consider_footprint" value="$(var fake_target)"/>
     <param name="FollowPath.TargetCritic.enabled" value="$(var fake_target)"/>
     <param name="FollowPath.TargetCritic.profile" value="$(var profile)"/>
-    <remap from="/scan" to="$(var nav_scan)"/>
+    <remap from="/scan" to="/scan/navigation"/>
     <remap from="cmd_vel" to="/cmd_vel_nav"/>
   </node>
   <node pkg="nav2_behaviors" exec="behavior_server" name="behavior_server" output="screen">

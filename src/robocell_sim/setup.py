@@ -47,7 +47,6 @@ setup(
         "robocell_sim/charted.py",
         "robocell_sim/aruco.py",
         "robocell_sim/gyro.py",
-        "robocell_sim/lidar.py",
         "robocell_sim/odometry.py",
         "robocell_sim/recover.py",
         "robocell_sim/visual_fusion.py",
