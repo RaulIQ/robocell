@@ -145,3 +145,26 @@ def test_a_finished_viewpoint_cannot_restart_or_repeat_a_report(
         equal_to((report, False, "wait", "start")),
         "Search repeated a result or failed to distinguish another viewpoint",
     )
+
+
+@pytest.mark.parametrize(
+    ("event", "report"),
+    [("succeeded", True), ("aborted", True), ("canceled", False)],
+)
+def test_a_late_viewpoint_report_cannot_cross_a_restart(
+    event: Event, *, report: bool
+) -> None:
+    pursuit = Pursuit(_intent="follow", _stage="viewpoint", _visible=False)
+    search = pursuit.sight(visible=True).seek()
+    leaving = search.sight(visible=False).event("cancel").pursuit
+    restart = leaving.toggle().toggle().sight(visible=True).seek()
+    previous = restart.event(event)
+    assert_that(
+        (
+            leaving.seek(changed=True).event(event).report,
+            previous.report,
+            previous.pursuit.decision(),
+        ),
+        equal_to((report, False, "start")),
+        "a late result was lost or blocked the new Search session",
+    )

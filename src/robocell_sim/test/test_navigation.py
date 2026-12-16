@@ -670,3 +670,26 @@ def test_expiry_before_the_first_map_cannot_leave_follow_requested(
         equal_to((True, 1)),
         "Follow ignored Search expiry before its next clock update",
     )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize(
+    ("status", "event"),
+    [(GoalStatus.STATUS_SUCCEEDED, "inspected"), (GoalStatus.STATUS_ABORTED, "blocked")],
+)
+def test_a_viewpoint_completed_during_cancellation_cannot_restart(
+    status: int, event: str, *, deferred: bool
+) -> None:
+    run = _session(deferred=deferred)
+    commands, endpoint, callbacks, _, _ = run
+    search = _search(run)
+    callbacks["/target/status"](String(data="detected"))
+    callbacks["/follow/search_goal"](_pose(7))
+    _tick(run)
+    _finish(search, status)
+    _tick(run)
+    assert_that(
+        (len(search.cancellations), commands.status().target, endpoint.goals),
+        equal_to((1, event, ["", "search.xml"])),
+        "Search ignored the result and restarted the completed viewpoint",
+    )

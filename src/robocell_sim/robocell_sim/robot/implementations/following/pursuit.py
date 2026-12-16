@@ -97,9 +97,14 @@ class Pursuit(Pursuing):
     def _finish(self, event: Event, *, changed: bool) -> Outcome:
         if self._stage not in {"active", "viewpoint", "canceling", "leaving"}:
             return Outcome(self, "ended")
-        search = self._stage == "viewpoint" and self.searching()
+        completed = event in {"aborted", "succeeded"}
+        search = (
+            self._intent == "follow"
+            and self.searching()
+            and (self._stage == "viewpoint" or (self._stage == "leaving" and completed))
+        )
         pursuit = self.goal("blocked" if search and not changed else "idle")
-        if search and event in {"aborted", "succeeded"}:
+        if search and completed:
             return Outcome(
                 pursuit,
                 "inspected" if event == "succeeded" else "blocked",
