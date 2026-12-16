@@ -382,10 +382,77 @@ replay, all 190 pairs had matching timestamps, available TF and a tracking
 report. Twenty reports indicated lost tracking. Neither replay produced
 velocity for any of the 22 images inside the original gap.
 
-Registration reported too few inliers even with synchronized inputs.
-Replaying the images preserves the original viewpoint changes between
-captures. The effect of frame rate and feature coverage remains open in
-[#225](https://github.com/RaulIQ/robocell/issues/225).
+### Tracking the pallet retreat
+
+For [#225](https://github.com/RaulIQ/robocell/issues/225), the median
+fraction of pixels with valid depth fell from 40.5% in the five frames
+immediately before the gap to 18.5% in the 22 frames inside it. The pallet
+hid most of the textured floor. Waiting for three registration failures
+before resetting left the longest replay gap at 2.5 s.
+
+The odometry node now detects ORB corners at eight scales spaced by a
+factor of 1.2. A FAST threshold of 7 admits low-contrast corners. The node
+follows corners between frames with optical flow and fits
+the motion using depth in both frames. A 3D match must agree within
+1.5 cm. The relay still requires at least 20 inliers and applies the same
+speed, variance and age limits. The mapping node keeps its own settings.
+
+The replay below used the same 190 pairs and poses at 100 ms intervals.
+All pairs produced tracking reports. A valid estimate passed the velocity
+checks in `trusted`. The last column counts only the 22 original gap frames.
+
+| Odometry | Lost reports | Valid estimates | Longest valid velocity gap | Median inliers in gap | Valid in gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Frame to map | 20 | 149 | 2.5 s | 0 | 0 |
+| Frame to frame | 2 | 185 | 0.3 s | 92 | 22 |
+
+Another paired replay supplied the same poses and used reliable delivery
+to preserve all 190 reports at the original capture intervals (68 to
+374 ms). The new settings gave 189 valid velocities after the first
+frame initialized tracking.
+All 22 frames in the gap passed the velocity checks. The longest interval
+between velocities fell from 3.264 s to 0.374 s in this paired replay.
+
+Replay preserves the original displacement between images. To check
+fresh views, two short seed 175 drives requested a new render every
+100 ms of simulation time. The simulation ran at 0.36 times wall speed
+for this comparison only. Some reports were 200 ms apart. Both drives
+ended at 21 s, before Home.
+
+| Odometry | Accepted / reports | Longest gap | Median inliers | Peak EKF drift at impact |
+| --- | ---: | ---: | ---: | ---: |
+| Frame to map | 125 / 169 | 2.9 s | 64 | 7.8 cm |
+| Frame to frame | 166 / 166 | 0.2 s | 345 | 9.5 cm |
+
+Run the `collision_home` command above at normal speed to measure the
+production profile. With visual fusion enabled, `outcome.json` scores the
+first 17.736 s through the turn after retreat. `visual_reports` counts
+distinct `/odom_info` stamps. `visual_lost` counts explicit tracking
+failures. `visual_coverage` is the fraction of reports with successful
+tracking and a matching `/fusion/visual` stamp. `visual_gap_s` includes
+gaps at both ends of the interval. `visual_median_inliers` includes failed
+registrations. The same metrics prefixed with `retreat_` cover just the
+reverse command from 12.118 to 15.118 s. Use `impact_error_m` to compare
+the EKF with MuJoCo truth.
+
+In the original seed 175 drive, 3 of 22 retreat reports had matching
+velocities. Both full drives with the new settings accepted all 30 retreat
+reports and had a maximum retreat gap of 136 ms. The table covers the
+whole initial maneuver through the turn. Home distance was measured
+at the end of each run.
+
+| Drive | Longest gap | Peak EKF drift at impact | Home distance |
+| --- | ---: | ---: | ---: |
+| Original recording | 2.856 s | 25.2 cm | 11.2 cm |
+| New settings, default Cyclone DDS | 2.278 s | 38.9 cm | 11.0 cm |
+| New settings, Cyclone DDS from Compose | 0.374 s | 12.8 cm | 10.8 cm |
+
+The 2.278 s gap occurred before the pallet approach. Three estimates
+arrived over 0.9 s late and exceeded the relay's 0.65 s age limit.
+These runs show variation in drift at impact even with continuous
+tracking on retreat. A separate gap of 1.258 s occurred on the way
+Home in the Compose run. Seven consecutive reports contained no
+features. The robot still reached Home within the 0.25 m tolerance.
 
 ### Camera outage regression
 
@@ -408,6 +475,13 @@ during the turn, wheel weight must stay nominal after reacquisition.
 
 The validator exits with a failure if any check fails. The output directory
 contains the launch command, ROS logs, timestamped samples and `summary.json`.
+
+Two seed 175 runs with the Cyclone DDS configuration from `compose.yaml`
+resumed visual velocity within 0.364 s. The longest EKF gap was 0.030 s.
+In two runs without `CYCLONEDDS_URI`, one passed and one took 1.424 s to
+resume during the turn. That run logged fewer odometry reports than
+forwarded frames. Check delivery as well as registration when reproducing
+this failure.
 
 ## Collision recovery and Home
 

@@ -53,7 +53,15 @@
       <param name="max_update_rate" value="15.0"/>
       <param name="frame_policy" value="1"/>
       <param name="output_queue_size" value="5"/>
+      <param name="Odom/Strategy" value="'1'"/>
       <param name="Odom/ResetCountdown" value="'1'"/>
+      <param name="Vis/FeatureType" value="'2'"/>
+      <param name="FAST/Threshold" value="'7'"/>
+      <param name="ORB/ScaleFactor" value="'1.2'"/>
+      <param name="ORB/NLevels" value="'8'"/>
+      <param name="Vis/CorType" value="'1'"/>
+      <param name="Vis/EstimationType" value="'0'"/>
+      <param name="Vis/InlierDistance" value="'0.015'"/>
       <remap from="rgbd_image" to="/camera/rgbd_image"/>
       <remap from="odom" to="/visual/odometry"/>
     </composable_node>

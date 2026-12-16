@@ -11,9 +11,11 @@ from docs.following.metrics import (
     gates,
     hidden,
     measure,
+    odometry,
     passage,
     reaction,
     stopping,
+    tracking,
 )
 from docs.following.scenarios import (
     LIMITS,
@@ -22,6 +24,70 @@ from docs.following.scenarios import (
     collision_return,
     corridor,
 )
+
+
+def test_earlier_delays_cannot_hide_a_gap_in_the_pallet_retreat() -> None:
+    assert_that(
+        odometry(
+            {14.5: (False, 32), 16.4: (False, 61), 16.8: (False, 47)},
+            {14.5, 16.4, 16.8},
+            2.0,
+        )["retreat_visual_gap_s"],
+        close_to(1.9, 1e-9),
+        "the retreat gap included delays before the robot reversed",
+    )
+
+
+def test_velocity_coverage_requires_a_matching_tracking_report() -> None:
+    assert_that(
+        tracking(
+            {3.15: (False, 67), 3.27: (True, 0), 3.43: (False, 29)},
+            {3.15, 3.27, 3.44},
+            3.1,
+            3.5,
+        )["visual_coverage"],
+        close_to(1 / 3, 1e-9),
+        "lost or unmatched velocity counted toward visual coverage",
+    )
+
+
+def test_visual_gaps_include_the_untracked_end_of_the_drive() -> None:
+    assert_that(
+        tracking(
+            {2.7: (False, 35), 2.9: (False, 54), 4.7: (False, 75)},
+            {4.7, 2.9, 2.7},
+            2.5,
+            4.1,
+        )["visual_gap_s"],
+        close_to(1.2, 1e-9),
+        "the gap after the last accepted velocity was truncated",
+    )
+
+
+def test_missing_reports_leave_the_whole_drive_untracked() -> None:
+    assert_that(
+        tracking({}, set(), 4.13, 6.58)["visual_gap_s"],
+        close_to(2.45, 1e-9),
+        "a drive without reports did not expose a continuous gap",
+    )
+
+
+def test_inlier_statistics_include_failed_registrations_during_the_drive() -> None:
+    assert_that(
+        tracking(
+            {
+                1.8: (False, 134),
+                2.3: (True, 0),
+                2.4: (False, 48),
+                3.0: (False, 56),
+            },
+            {2.4},
+            2.0,
+            3.0,
+        )["visual_median_inliers"],
+        equal_to(24.0),
+        "the inlier median excluded lost frames or crossed a phase boundary",
+    )
 
 
 def sample(moment: float, speed: float, separation: float = 1.0) -> Sample:

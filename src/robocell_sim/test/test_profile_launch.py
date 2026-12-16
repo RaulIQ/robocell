@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import final
 
 import pytest
-from hamcrest import assert_that, equal_to
+from hamcrest import assert_that, equal_to, has_entries
 from launch import LaunchContext
 from launch.launch_description_sources import AnyLaunchDescriptionSource
 from launch.utilities import (
@@ -43,6 +43,7 @@ class Graph:
 
     nodes: list[str]
     parameters: dict[str, str]
+    odometry: dict[str, str]
 
 
 def _components(
@@ -53,8 +54,11 @@ def _components(
         if request is None:
             continue
         graph.nodes.append(request.node_name)
-        if request.node_name == "rtabmap":
-            graph.parameters.update(
+        if request.node_name in {"rtabmap", "rgbd_odometry"}:
+            target = (
+                graph.parameters if request.node_name == "rtabmap" else graph.odometry
+            )
+            target.update(
                 (param.name, param.value.string_value)
                 for param in request.parameters
             )
@@ -64,7 +68,7 @@ def _components(
 def graph(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Graph:
     """Observe resolved launch actions without creating ROS processes."""
     _index(tmp_path, monkeypatch)
-    result = Graph([], {})
+    result = Graph([], {}, {})
     initialize = LoadComposableNodes.__init__
 
     def process(node: Node, context: LaunchContext) -> None:
@@ -216,6 +220,29 @@ def test_follow_selects_the_requested_database_mode(
         graph.parameters["Mem/IncrementalMemory"],
         equal_to(incremental),
         "RTAB-Map did not receive the selected database mode",
+    )
+
+
+def test_rgbd_odometry_tracks_multiscale_corners_between_depth_frames(
+    graph: Graph,
+) -> None:
+    """Keep enough matches when the pallet hides the floor during retreat."""
+    _visit("follow", {"slam": "true", "visual_fusion": "true"})
+    assert_that(
+        graph.odometry,
+        has_entries(
+            {
+                "Odom/Strategy": "1",
+                "Vis/CorType": "1",
+                "Vis/FeatureType": "2",
+                "FAST/Threshold": "7",
+                "ORB/ScaleFactor": "1.2",
+                "ORB/NLevels": "8",
+                "Vis/EstimationType": "0",
+                "Vis/InlierDistance": "0.015",
+            }
+        ),
+        "RGB-D odometry did not use frame-to-frame optical flow with depth",
     )
 
 
