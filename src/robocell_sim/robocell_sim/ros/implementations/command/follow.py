@@ -153,6 +153,8 @@ def follow(
                 state = state.lose("expired")
                 stop()
                 state = replace(state, event="expired")
+        elif message.data == "stale":
+            update()
         elif not state.pursuit.searching():
             state = state.lose(message.data)
             transition()

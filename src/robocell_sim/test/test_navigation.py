@@ -522,3 +522,46 @@ def test_expired_search_cannot_restart_from_a_delayed_viewpoint(*, deferred: boo
         equal_to((True, 1, ["", "search.xml"])),
         "a delayed viewpoint relaunched an expired search",
     )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_delayed_stale_status_cannot_cancel_a_fresh_goal(*, deferred: bool) -> None:
+    run = _session(deferred=deferred)
+    commands, endpoint, callbacks, _, _ = run
+    callbacks["/clock"](SimpleNamespace(clock=_pose(17).header.stamp))
+    commands.toggle("follow")
+    callbacks["/goal_update"](_pose(17))
+    _tick(run)
+    goal = _accept(run)
+    callbacks["/clock"](SimpleNamespace(clock=Time(seconds=13).to_msg()))
+    callbacks["/target/status"](String(data="stale"))
+    callbacks["/target/status"](String(data="stale"))
+    _tick(run)
+    paused = len(goal.cancellations)
+    callbacks["/clock"](SimpleNamespace(clock=Time(seconds=14).to_msg()))
+    _tick(run)
+    _tick(run)
+    _finish(goal)
+    callbacks["/goal_update"](_pose(17))
+    _tick(run)
+    assert_that(
+        (paused, len(goal.cancellations), endpoint.goals),
+        equal_to((0, 1, [""])),
+        "Follow canceled a fresh observation or resumed after expiry",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_stale_status_cancels_an_expired_goal_without_polling(*, deferred: bool) -> None:
+    run = _session(deferred=deferred)
+    _, _, callbacks, events, _ = run
+    _follow(run)
+    goal = _accept(run)
+    callbacks["/clock"](SimpleNamespace(clock=Time(seconds=14).to_msg()))
+    callbacks["/target/status"](String(data="stale"))
+    events.dispatch()
+    assert_that(
+        len(goal.cancellations),
+        equal_to(1),
+        "a stale diagnostic did not cancel an expired observation",
+    )
