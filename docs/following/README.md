@@ -301,7 +301,9 @@ restores normal weight when either frame expires or tracking is lost.
 The EKF keeps 0.7 seconds of history to process visual measurements at
 their original capture times.
 
-Compare on fresh maps with the same seed and continuous mapping profile:
+Both `collision_home` commands use the operator's 14.7 Hz RGB-D profile
+at native resolution, including in headless mode. Compare on fresh maps
+with the same seed and continuous mapping profile:
 
 ```bash
 python -m docs.following.validate --scenario collision_home --no-recovery \
@@ -476,9 +478,10 @@ forward displacement error relative to MuJoCo from contact until the
 reverse command fell from 19.0 cm to 11.8–12.3 cm. The replay omitted
 the IMU and measured displacement along the approach direction.
 
-Full `collision_home` drives used the command above with fresh output
-directories, ROS Jazzy, OSMesa and seed 175. The default profile left
-`CYCLONEDDS_URI` unset. The other used the value in `compose.yaml`.
+The first full `collision_home` comparison used the original headless
+camera settings with fresh output directories, ROS Jazzy, OSMesa and
+seed 175. The default profile left `CYCLONEDDS_URI` unset.
+The other used the value in `compose.yaml`.
 Each cell lists three peak EKF position errors against MuJoCo in centimetres.
 
 | Cyclone DDS | Before (e4a48c2) | Revised relay |
@@ -503,6 +506,41 @@ still allow drift to accumulate.
 In the separate camera outage test below, the relay restored normal
 wheel weight 0.50 s into the 1.5 s interruption at the pallet. It
 reduced wheel weight again 0.60 s after the interruption ended.
+
+### Camera delay before slip detection
+
+The original headless drive requested a new image every 34 ms with
+shadows and reflections enabled. In a separate 18 s diagnostic drive
+on `3a61d4e`, all 16 logical CPUs reported about 544 MHz for two seconds
+around contact. The simulator publishes calibration after rendering
+each pair. For the frame captured at 8.726 s, the probe received that
+message 844 ms after capture. The odometry report arrived
+20 ms later. The relay correctly rejected the stale estimate. The first
+contact was at 8.34 s, wheel weight fell at 10.28 s and peak EKF error
+reached 55.4 cm.
+
+The pallet scenario now uses the same camera settings as the interactive
+cube workshop and the corridor scenario. The simulator requests a pair
+every 68 ms and skips shadows and reflections. In three short seed 175
+drives per profile, the median age of accepted visual velocities over
+the initial maneuver fell from 154–168 ms to 72–79 ms. One drive still
+had a 2.04 s gap before contact. These short drives ended before Home.
+
+Six full seed 175 drives alternated the two Cyclone DDS profiles on
+fresh maps. The table gives peak EKF error against MuJoCo through the
+retreat and the final distance to Home, in centimetres.
+
+| Cyclone DDS | Peak EKF error | Home distance |
+| --- | --- | --- |
+| Default | 7.41, 7.08, 10.35 | 11.22, 11.28, 11.18 |
+| Compose | 8.95, 7.08, 8.35 | 9.93, 11.30, 11.17 |
+
+Wheel weight fell 220–300 ms after contact and stayed low until retreat
+in all six drives. Median peak error was 7.88 cm, compared with 13.87 cm
+for the revised relay with the original camera settings. All six drives
+passed the 0.25 m Home check. The third default drive still had a 1.62 s
+gap in accepted visual velocities during retreat. The lighter rendering
+profile cannot guarantee timely estimates during CPU slowdowns.
 
 ### Camera outage regression
 
