@@ -9,7 +9,7 @@
   <arg name="grid_range" default="3.0" description="Maximum occupancy-grid depth range in meters"/>
   <arg name="rtabmap_database" default="$(env HOME)/.ros/robocell-rtabmap.db" description="RTAB-Map session database"/>
   <arg name="scan_source" default="depth" description="Source of Nav2 obstacle scans: lidar or depth"/>
-  <arg name="slam" default="$(eval &quot;'true' if '$(var scan_source)' == 'depth' and 'true' in ('$(var localize)', '$(var recover)') else 'false'&quot;)" description="Enable mapping or localization while following"/>
+  <arg name="slam" default="$(if $(and $(equals $(var scan_source) depth) $(or $(var localize) $(var recover))) true false)" description="Enable mapping or localization while following"/>
   <arg name="slam_params_file" default="$(find-pkg-share robocell_sim)/config/slam.yaml" description="SLAM Toolbox configuration for lidar follow mode"/>
   <let name="nav_scan" value="$(eval &quot;'/scan/navigation' if '$(var scan_source)' == 'depth' else '/scan'&quot;)"/>
   <arg name="fake_target" default="false" description="Enable the movable follow cube"/>
@@ -35,6 +35,7 @@
   <arg name="interactive_rgbd" default="$(eval &quot;'true' if '$(var headless)' == 'false' and '$(var slam)' == 'true' and '$(var fake_target)' == 'true' and '$(var scan_source)' == 'depth' else 'false'&quot;)"/>
   <let name="use_relay" value="$(and $(var camera_relay) $(or $(equals $(var scan_source) depth) $(var fake_target)))"/>
   <include file="$(find-pkg-share robocell_sim)/launch/workshop.launch.xml">
+    <arg name="workshop_mode" value="follow"/>
     <arg name="relay" value="$(var use_relay)"/>
     <arg name="visual_fusion" value="$(eval &quot;'$(var slam)' == 'true' and '$(var scan_source)' == 'depth' and '$(var visual_fusion)' == 'true'&quot;)"/>
     <arg name="fixed_odom" value="false"/>

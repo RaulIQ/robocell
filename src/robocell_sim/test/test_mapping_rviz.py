@@ -38,3 +38,18 @@ def test_mapping_rviz_receives_the_latched_occupancy_map() -> None:
         ),
         "mapping view did not receive the latched occupancy map",
     )
+
+
+def test_mapping_rviz_names_the_scan_after_its_role() -> None:
+    """The same display accepts planar scans derived from the depth camera."""
+    assert_that(
+        [
+            display["Name"]
+            for display in yaml.safe_load(
+                (Path(__file__).parents[1] / "rviz/mapping.rviz").read_text()
+            )["Visualization Manager"]["Displays"]
+            if display.get("Topic", {}).get("Value") == "/scan/slam"
+        ],
+        equal_to(["Mapping Scan"]),
+        "the mapping view did not identify the SLAM scan by its role",
+    )

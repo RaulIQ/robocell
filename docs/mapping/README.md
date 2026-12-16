@@ -1,18 +1,16 @@
 # Workshop mapping
 
-Issue #136 builds an occupancy map from the UART A1 driver, wheel encoders
-and calibrated IMU. Issue #148 supplies `/scan/slam`: a fixed angular grid
-with endpoints deskewed through odometry TF. The raw clockwise `/scan`
-remains available for diagnostics and Nav2. Neither mapping
-nor the recorded route consumes ground truth.
+The workshop uses the D415 depth camera for range measurements by default.
+RTAB-Map combines RGB-D frames with a planar scan derived from the same
+camera. Wheel encoders and the calibrated IMU provide odometry. Mapping
+and route control run independently of ground truth.
 
 ## Interactive mapping
 
-From the repository root, select the scan source for Docker Compose.
+From the repository root, start RGB-D mapping with Docker Compose.
 
 ```console
-ROBOCELL_MODE=mapping ROBOCELL_SCAN_SOURCE=lidar docker compose up
-ROBOCELL_MODE=mapping ROBOCELL_SCAN_SOURCE=depth docker compose up
+ROBOCELL_MODE=mapping docker compose up
 ```
 
 In a ROS 2 development environment, launch mapping directly.
@@ -26,15 +24,15 @@ ros2 launch robocell_sim mapping.launch.xml
 
 Drive with the control panel. RViz uses `map` as its fixed frame and receives
 the occupancy map on `/map`. Mapping starts the simulator, drivers, EKF and
-robot description on simulated time. The default lidar profile starts
-asynchronous SLAM Toolbox; `scan_source:=depth` starts RTAB-Map instead. AMCL
-is not started. There is one transform owner for each link:
+robot description on simulated time. Both commands use RTAB-Map without a lidar.
+The optional `scan_source:=lidar` profile uses asynchronous SLAM Toolbox.
+Each transform has one owner.
 
 | Transform | Owner |
 | --- | --- |
-| `map -> odom` | SLAM Toolbox with lidar, RTAB-Map with D415 |
+| `map -> odom` | RTAB-Map with D415, SLAM Toolbox with optional lidar |
 | `odom -> base_footprint` | EKF |
-| `base_footprint -> base_link -> base_scan` | robot_state_publisher |
+| `base_footprint -> base_link` and camera frames | robot_state_publisher |
 
 The workshop's static `world -> odom` publisher is disabled. MuJoCo `world`
 and `/ground_truth/odom` remain diagnostic references; they are not parents
@@ -72,7 +70,7 @@ Each fresh depth-mapping session in Compose prints its RTAB-Map database path un
 `ROBOCELL_RTABMAP_DATABASE=/ws/log/<database>.db` to continue or localize
 against that map. Fresh databases use cloud registration. Set
 `ROBOCELL_DEPTH_CLOUD=true` when reusing a database built with cloud
-registration. For a direct ROS launch, set `scan_source:=depth` and choose
+registration. For a direct ROS launch, choose
 `depth_cloud:=true` for clouds or `depth_cloud:=false` for planar scans.
 Start a fresh database to rebuild the stored occupancy grid with new
 projection settings.
@@ -140,8 +138,8 @@ python docs/mapping/record.py log/mapping-136/verification --domain 91
 python docs/mapping/analyze.py log/mapping-136/verification
 ```
 
-Append `--scan-source depth` to both commands to record and evaluate the D415
-pipeline. The analyzer measures scan age on `/scan/slam` and compares
+Both commands use the D415 by default. For older lidar recordings, pass
+`--scan-source lidar` to the analyzer. The analyzer measures scan age on `/scan/slam` and compares
 occupancy with the workshop geometry between 2 and 40 cm above the floor,
 including the low pallet.
 RTAB-Map registers RGB-D frames with the planar scan and builds occupancy
@@ -163,14 +161,14 @@ route starts beside the dock, moves east around the low pallet, passes north
 along the west side of the central column, crosses east, turns south, and
 returns west to rejoin its earlier path before going back to the dock. It
 covers about 12 m in this scene. The script then pauses and resumes the
-simulation, saves the occupancy map and the separate pose graph, and loads
+simulation, saves the occupancy map and loads
 the occupancy map through the installed Nav2 map server.
 
-The recording contains `/scan`, `/scan/slam`, `/clock`, `/map`, `/tf`,
-`/tf_static`, wheel odometry, filtered odometry, `/pose`, ground truth,
-commands, readiness states, SLAM graph markers and the reloaded map. It
+The RGB-D recording contains `/scan/depth`, `/scan/slam`, `/clock`, `/map`, `/tf`,
+`/tf_static`, wheel odometry, filtered odometry, visual odometry, ground truth,
+commands, readiness states and the reloaded map. It
 retains launch logs, exact route/configuration, checks and a bag digest.
-`export.cpp` reads the saved graph through the installed Karto API, retaining
+Only the optional lidar profile builds `export.cpp`. It reads the saved graph through the installed Karto API, retaining
 node IDs, acquisition times, corrected poses and constraints in `graph.json`.
 The recorder compiles it locally using the ROS development headers, Eigen,
 Boost serialization and TBB already supplied by the development image.

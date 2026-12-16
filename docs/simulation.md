@@ -16,8 +16,8 @@ The entrypoint detects GPU render-device groups and grants them to the
 `ubuntu` process before starting ROS. MuJoCo renders camera images through
 EGL while its interactive viewer keeps using GLFW.
 
-See the [mapping guide](mapping/README.md#interactive-mapping) for lidar and
-depth SLAM, or the [following guide](following/README.md#interactive-following)
+See the [mapping guide](mapping/README.md#interactive-mapping) for RGB-D
+mapping, or the [following guide](following/README.md#interactive-following)
 for RViz goals and the ArUco cube.
 
 ## Launch directly
@@ -33,16 +33,16 @@ ros2 launch robocell_sim workshop.launch.xml
 ```
 
 The normal launch starts the MuJoCo viewer, RViz, the graphical control
-panel, the emulated drives and the motor, IMU and lidar drivers, wheel
+panel, the emulated drives, the RGB-D camera, the IMU, wheel
 odometry and EKF. Request extra windows independently or together.
 
 ```console
-ros2 launch robocell_sim workshop.launch.xml route:=true survey:=true
-ros2 launch robocell_sim workshop.launch.xml route:=true camera:=true radar:=true survey:=true
+ros2 launch robocell_sim workshop.launch.xml route:=true
+ros2 launch robocell_sim workshop.launch.xml route:=true camera:=true
 ```
 
 Disabled windows create no processes or queues and receive no data. The
-ROS camera image, lidar scan and other topics still work without the extra
+ROS camera images and other topics still work without the extra
 windows. Use `ros2 launch robocell_sim workshop.launch.xml --show-args`
 to list the launch settings. `headless:=true rviz:=false teleop:=false`
 disables all three default windows; `duration:=30` bounds the simulator to
@@ -93,7 +93,7 @@ or focus loss. The MuJoCo viewer has its own display and simulation shortcuts.
 | Key            | Action                              |
 | -------------- | ----------------------------------- |
 | Space          | pause or resume the simulation      |
-| 9              | show or hide the lidar lines        |
+| 9              | toggle beams in lidar mode          |
 
 Every half second of simulated time the console logs both wheel encoders
 in ticks, at 4096 ticks per wheel revolution, as the Dynamixel XM430 counts them.
@@ -101,14 +101,12 @@ in ticks, at 4096 ticks per wheel revolution, as the Dynamixel XM430 counts them
 ## RViz and optional plots
 
 In the default workshop launch, RViz shows the robot and its frames in
-`world`, the MuJoCo ground-truth pose, lidar returns, RGB and depth images,
+`world`, the MuJoCo ground-truth pose, RGB and depth images,
 and the camera overlay. Drive from the control panel.
 
 The optional `route` plot compares encoder and gyro odometry with MuJoCo
-ground truth. It marks detected wheel slip. The `survey` plot shows the
-effect of drift by accumulating lidar scans separately with both poses.
-The `camera` and `radar` plots show the camera image and lidar scan. In the
-MuJoCo viewer, the **9** shortcut adds rays to the displayed lidar echoes.
-The low pallet sits below the lidar scan plane.
+ground truth. It marks detected wheel slip. The `camera` plot shows the color
+image. The `radar` and `survey` windows and the **9** shortcut apply only
+when explicitly selecting `scan_source:=lidar`.
 
 See the [ROS 2 reference](ros-2.md) for topics, frames and sensor settings.

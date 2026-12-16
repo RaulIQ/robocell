@@ -41,7 +41,10 @@ class Booted(Boot):
         self.processes(starts)
         self.viewer()
         self.environment()
-        runpy.run_path(str(Path(__file__).parents[1] / "robocell_sim/main.py"))
+        runpy.run_path(
+            str(Path(__file__).parents[1] / "robocell_sim/main.py"),
+            run_name="__main__",
+        )
         return (len(queues), starts, [queue.qsize() for queue in queues])
 
     @override

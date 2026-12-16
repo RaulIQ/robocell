@@ -28,7 +28,6 @@ from rclpy.serialization import serialize_message
 from rclpy.time import Time
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import JointState, LaserScan
-from slam_toolbox.srv import SerializePoseGraph
 from std_msgs.msg import String
 from std_srvs.srv import SetBool
 from tf2_msgs.msg import TFMessage
@@ -37,7 +36,9 @@ from visualization_msgs.msg import MarkerArray
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
 parser.add_argument("--domain", type=int, default=91)
-parser.add_argument("--scan-source", choices=("lidar", "depth"), default="lidar")
+parser.add_argument(
+    "--scan-source", choices=("depth", "lidar"), default="depth"
+)
 parser.add_argument(
     "--route", type=Path, default=Path(__file__).with_name("route.json")
 )
@@ -47,11 +48,12 @@ args.output.mkdir(parents=True, exist_ok=False)
 route = json.loads(args.route.read_text())
 (args.output / "route.json").write_text(json.dumps(route, indent=2))
 root = Path(__file__).resolve().parents[2]
-config = yaml.safe_load(
-    (root / "src/robocell_sim/config/slam.yaml").read_text()
-)
-config["slam_toolbox"]["ros__parameters"]["debug_logging"] = True
-(args.output / "slam.yaml").write_text(yaml.safe_dump(config))
+if args.scan_source == "lidar":
+    config = yaml.safe_load(
+        (root / "src/robocell_sim/config/slam.yaml").read_text()
+    )
+    config["slam_toolbox"]["ros__parameters"]["debug_logging"] = True
+    (args.output / "slam.yaml").write_text(yaml.safe_dump(config))
 rclpy.init(domain_id=args.domain)
 node = rclpy.create_node("mapping_verification")
 writer = rosbag2_py.SequentialWriter()
@@ -62,7 +64,9 @@ writer.open(
     rosbag2_py.ConverterOptions("", ""),
 )
 types = {
-    "/scan": ("sensor_msgs/msg/LaserScan", LaserScan),
+    ("/scan/depth" if args.scan_source == "depth" else "/scan"): (
+        "sensor_msgs/msg/LaserScan", LaserScan
+    ),
     "/scan/slam": ("sensor_msgs/msg/LaserScan", LaserScan),
     "/map": ("nav_msgs/msg/OccupancyGrid", OccupancyGrid),
     "/tf": ("tf2_msgs/msg/TFMessage", TFMessage),
@@ -253,29 +257,37 @@ def drive(goal, heading=False):
     )
 
 
-subprocess.run(
-    [
-        "g++",
-        "-std=c++17",
-        "-I/opt/ros/jazzy/include",
-        "-I/usr/include/eigen3",
-        *[
-            "-I" + str(path)
-            for path in Path("/opt/ros/jazzy/include").iterdir()
-            if path.is_dir()
+if args.scan_source == "lidar":
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++17",
+            "-I/opt/ros/jazzy/include",
+            "-I/usr/include/eigen3",
+            *[
+                "-I" + str(path)
+                for path in Path("/opt/ros/jazzy/include").iterdir()
+                if path.is_dir()
+            ],
+            str(Path(__file__).with_name("export.cpp")),
+            "-L/opt/ros/jazzy/lib",
+            "-Wl,-rpath,/opt/ros/jazzy/lib",
+            "-lkartoSlamToolbox",
+            "-lboost_serialization",
+            "-ltbb",
+            "-o",
+            str(args.output / "export"),
         ],
-        str(Path(__file__).with_name("export.cpp")),
-        "-L/opt/ros/jazzy/lib",
-        "-Wl,-rpath,/opt/ros/jazzy/lib",
-        "-lkartoSlamToolbox",
-        "-lboost_serialization",
-        "-ltbb",
-        "-o",
-        str(args.output / "export"),
-    ],
-    check=True,
-    timeout=30,
-)
+        check=True,
+        timeout=30,
+    )
+
+    settings = [
+        f"lidar_port:={args.output / 'lidar'}",
+        f"slam_params_file:={args.output / 'slam.yaml'}",
+    ]
+else:
+    settings = [f"rtabmap_database:={args.output / 'rtabmap.db'}"]
 
 launch(
     "launch",
@@ -289,9 +301,7 @@ launch(
         "teleop:=false",
         f"scan_source:={args.scan_source}",
         f"seed:={route['seed']}",
-        f"lidar_port:={args.output / 'lidar'}",
-        f"slam_params_file:={args.output / 'slam.yaml'}",
-        f"rtabmap_database:={args.output / 'rtabmap.db'}",
+        *settings,
     ],
 )
 try:
@@ -367,6 +377,8 @@ try:
     if args.scan_source == "depth":
         (args.output / "graph.json").write_text('{"nodes":[],"edges":[]}')
     else:
+        from slam_toolbox.srv import SerializePoseGraph
+
         graph = node.create_client(
             SerializePoseGraph, "/slam_toolbox/serialize_map"
         )

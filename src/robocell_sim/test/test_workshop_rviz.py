@@ -21,18 +21,18 @@ def test_workshop_rviz_shows_the_true_pose() -> None:
     )
 
 
-def test_workshop_rviz_shows_the_lidar_scan() -> None:
-    """A laser scan display draws the echoes the lidar publishes."""
+def test_workshop_rviz_does_not_subscribe_to_the_optional_lidar() -> None:
+    """The camera workshop has no driver publishing on the raw scan topic."""
     assert_that(
         [
-            display["Topic"]["Value"]
+            (display["Topic"]["Value"], display["Enabled"])
             for display in yaml.safe_load(
                 (Path(__file__).parents[1] / "rviz/workshop.rviz").read_text()
             )["Visualization Manager"]["Displays"]
             if display["Class"] == "rviz_default_plugins/LaserScan"
         ],
-        equal_to(["/scan"]),
-        "RViz did not show the lidar scan",
+        equal_to([("/scan", False)]),
+        "RViz enabled the optional laser display by default",
     )
 
 
@@ -81,10 +81,8 @@ def test_workshop_rviz_overlays_the_scene_on_the_camera_picture() -> None:
     )
 
 
-def test_workshop_rviz_overlays_the_lidar_frames_and_robot_on_the_camera() -> (
-    None
-):
-    """The camera overlay shows the lidar, the TF axes and the robot alone."""
+def test_workshop_rviz_overlays_the_frames_and_robot_on_the_camera() -> None:
+    """The camera overlay shows the TF axes and the robot alone."""
     assert_that(
         [
             sorted(
@@ -97,6 +95,6 @@ def test_workshop_rviz_overlays_the_lidar_frames_and_robot_on_the_camera() -> (
             )["Visualization Manager"]["Displays"]
             if display["Class"] == "rviz_default_plugins/Camera"
         ],
-        equal_to([["Lidar", "RobotModel", "TF"]]),
-        "camera overlay did not show the lidar, the frames and the robot",
+        equal_to([["RobotModel", "TF"]]),
+        "camera overlay did not limit itself to the frames and the robot",
     )

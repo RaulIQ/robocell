@@ -21,7 +21,9 @@ from rosidl_runtime_py.utilities import get_message
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("recording", type=Path)
-parser.add_argument("--scan-source", choices=("lidar", "depth"), default="lidar")
+parser.add_argument(
+    "--scan-source", choices=("depth", "lidar"), default="depth"
+)
 args = parser.parse_args()
 scan_topic = "/scan" if args.scan_source == "lidar" else "/scan/slam"
 heights = (0.132, 0.132) if args.scan_source == "lidar" else (0.02, 0.4)

@@ -1,6 +1,6 @@
 # ROS 2 reference
 
-This reference describes the default workshop launch. See the [mapping
+This reference describes the default RGB-D workshop launch. See the [mapping
 guide](mapping/README.md) for the SLAM frame tree.
 
 ## Topics
@@ -20,7 +20,7 @@ the publisher, or for the subscription on `/cmd_vel`.
 | `/tf_static`          | `tf2_msgs/TFMessage`     | once          | reliable, transient local        | Fixed frames go out once, so a node that starts late must still get them.                                     |
 | `/robot_description`  | `std_msgs/String`        | once          | reliable, transient local        | RViz may start after `robot_state_publisher` and still needs the URDF.                                        |
 | `/joint_states`       | `sensor_msgs/JointState` | 50 Hz         | reliable, keep last 10           | A small message; reliable publishing also serves `robot_state_publisher`, which subscribes best effort.        |
-| `/scan`               | `sensor_msgs/LaserScan`  | 5.5 Hz          | reliable, keep last 10           | A full turn at 5.5 Hz is small, and reliable publishing serves both RViz and best effort readers like Nav2.   |
+| `/camera/depth/image_raw` | `sensor_msgs/Image` | 29.4 Hz target | reliable, keep last 5 | The depth stream supplies range measurements for the RGB-D pipeline. |
 | `/camera/image_raw`   | `sensor_msgs/Image`      | 29.4 Hz       | best effort, keep last 5         | A frame is 6.2 MB and only the newest one matters, so a lost frame is skipped rather than resent late.         |
 | `/camera/camera_info` | `sensor_msgs/CameraInfo` | 29.4 Hz       | reliable, keep last 10           | Readers pair it with each picture; it is small, and reliable serves readers of either kind.                    |
 | `/cmd_vel`            | `geometry_msgs/Twist`    | as sent       | reliable, keep last 10           | Reliable delivery carries fresh commands, and the watchdog stops stale input.                              |
@@ -166,18 +166,27 @@ Write every value with a decimal point, such as `gyro_bias:=0.0` rather than
 `gyro_bias:=0`, since ROS 2 reads a bare `0` as an integer and refuses it for
 a parameter declared as a float.
 
+## Camera-derived range scans
+
+Mapping, follow and cube modes use the D415 depth image to produce
+`/scan/depth`. The adapter publishes the result on `/scan/slam` for RTAB-Map
+or `/scan/navigation` for Nav2. These topics use `sensor_msgs/LaserScan`
+to represent distances measured by the camera. The plain workshop publishes
+camera images without starting the conversion.
+
 ## RPLIDAR A1
 
-The lidar driver publishes complete standard-SCAN rotations on `/scan` in
+The optional lidar driver publishes standard-SCAN rotations on `/scan` in
 `base_scan`. See the [UART protocol](protocols/rplidar-a1.md) for the
 emulator, driver behavior and a sample serial client.
 
-The workshop launch shares the `lidar_port` endpoint between simulator
-and driver. Override it for concurrent instances. For separate processes,
+The default workshop uses the depth camera. With `scan_source:=lidar`,
+the workshop shares the `lidar_port` endpoint between simulator and driver.
+Override it for concurrent instances. For separate processes,
 start the simulator and then the driver with the same endpoint.
 
 ```console
-ros2 run robocell_sim main.py
+ros2 run robocell_sim main.py --scan-source=lidar
 ros2 run robocell_sim lidar.py --ros-args -p use_sim_time:=true
 ```
 

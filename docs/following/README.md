@@ -35,7 +35,10 @@ With depth scans, requesting localization or recovery enables SLAM by
 default. Plain follow mode still starts without SLAM. Set
 `ROBOCELL_LOCALIZE=true` to use an existing map or `ROBOCELL_RECOVER=true`
 to enable recovery while mapping. See the [mapping guide](../mapping/README.md)
-for database selection.
+for database selection. Localization and recovery are mutually exclusive.
+Both require depth scans in mapping, follow or cube mode. In follow mode,
+ROS rejects an explicit `slam:=false` with either option before starting
+the simulator.
 
 To launch with depth SLAM in a built ROS workspace, run the command below.
 Add `fake_target:=true` for the cube and `corridor:=true` for the

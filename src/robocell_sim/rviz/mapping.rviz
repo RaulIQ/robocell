@@ -28,7 +28,7 @@ Visualization Manager:
       Show Names: false
       Marker Scale: 0.3
     - Class: rviz_default_plugins/LaserScan
-      Name: Lidar
+      Name: Mapping Scan
       Enabled: true
       Topic:
         Value: /scan/slam

@@ -36,7 +36,7 @@ Visualization Manager:
         Color: 255; 25; 0
     - Class: rviz_default_plugins/LaserScan
       Name: Lidar
-      Enabled: true
+      Enabled: false
       Topic:
         Value: /scan
       Style: Flat Squares
@@ -70,7 +70,7 @@ Visualization Manager:
         RobotModel: true
         TF: true
         Ground Truth: false
-        Lidar: true
+        Lidar: false
         Camera: false
         Depth: false
   Tools:
