@@ -225,3 +225,43 @@ def test_ros_defaults_to_the_depth_camera(mode: str, graph: Graph) -> None:
         equal_to((0, int(mode != "workshop"), int(mode == "mapping"))),
         f"the default {mode} graph did not use the camera alone for ranging",
     )
+
+
+@pytest.mark.parametrize(
+    ("mode", "distance", "planes"),
+    [
+        ("mapping", "0.05", "true"),
+        ("planar", "0.1", "true"),
+        ("localize", "0.2", "false"),
+        ("recover", "0.2", "false"),
+    ],
+)
+def test_depth_cloud_mapping_limits_correspondences_during_in_place_turns(
+    mode: str, distance: str, planes: str, graph: Graph
+) -> None:
+    """Keep the wider point matching used to recover from large wheel drift."""
+    options = {"depth_cloud": "false" if mode == "planar" else "true"}
+    if mode in {"recover", "localize"}:
+        options[mode] = "true"
+    _visit("mapping", options)
+    assert_that(
+        (
+            graph.parameters["Icp/MaxCorrespondenceDistance"],
+            graph.parameters["Icp/PointToPlane"],
+        ),
+        equal_to((distance, planes)),
+        f"the {mode} profile did not select the expected cloud registration",
+    )
+
+
+def test_cube_mapping_rejects_an_inconsistent_loop_after_home(
+    tmp_path: Path, graph: Graph
+) -> None:
+    """A false closure after Home had a normalized error of 2.89."""
+    launch, settings = arguments(tmp_path, "cube", "")
+    _visit(launch, settings)
+    assert_that(
+        graph.parameters.get("RGBD/OptimizeMaxError"),
+        equal_to("2.0"),
+        "the cube profile did not bound the graph error after loop closure",
+    )

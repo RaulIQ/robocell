@@ -20,6 +20,7 @@ from rclpy.utilities import remove_ros_args
 from std_msgs.msg import Header, String  # type: ignore[import-untyped]  # ROS generates message modules without types
 from tf2_ros import Buffer, TransformListener  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 
+from robocell_sim.display.implementations.diagnostics import diagnostics
 from robocell_sim.display.implementations.viewport import viewport
 from robocell_sim.display.implementations.windows import windows
 from robocell_sim.hardware.implementations.imu.accumulated import Accumulated
@@ -31,7 +32,6 @@ from robocell_sim.hardware.implementations.physics.physical import Physical
 from robocell_sim.hardware.implementations.physics.reported import Reported
 from robocell_sim.hardware.implementations.physics.running import Running
 from robocell_sim.hardware.implementations.physics.scene import scene
-from robocell_sim.hardware.implementations.physics.scheduled import scheduled
 from robocell_sim.hardware.implementations.physics.serviced import Serviced
 from robocell_sim.hardware.implementations.physics.timeline import (
     frames,
@@ -42,7 +42,6 @@ from robocell_sim.robot.implementations.drive.limited import Limited
 from robocell_sim.robot.implementations.odometry.compared import Compared
 from robocell_sim.robot.implementations.odometry.gyroscopic import Gyroscopic
 from robocell_sim.robot.interfaces.odometry import Odometry
-from robocell_sim.robot.interfaces.slip import Slip
 from robocell_sim.ros.implementations.clock.clocked import Clocked
 from robocell_sim.ros.implementations.clock.frozen import Frozen, SetBool
 from robocell_sim.ros.implementations.clock.session import session
@@ -116,14 +115,13 @@ def main() -> None:
     encoders = (0, 0)
     gyro = Accumulated(data, 0)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    log = logging.getLogger("robocell")
     odometry: Odometry = Gyroscopic(
         drive,
         4096,
         pose(data),
         (0, 0, 0.0),
     )
-    slip: Slip = Compared(
+    slip = Compared(
         drive, 4096, 0.3, ((0, 0, 0.0, 0.0), (0, 0, 0.0, 0.0))
     )
     width, height = model.cam_resolution[model.camera("camera_rgb").id]
@@ -132,9 +130,6 @@ def main() -> None:
         int(width) // options.rgb_decimation,
         int(height) // options.rgb_decimation,
     )
-    sample = scheduled(0.1)
-    shot = scheduled(1 / 30)
-    moment = scheduled(0.5)
     with (
         suppress(KeyboardInterrupt, ExternalShutdownException),
         windows(
@@ -159,7 +154,9 @@ def main() -> None:
         Geared(node, names, 4096, "odom").count(counts)
         node.create_service(SetBool, "~/pause", Frozen(pause))
         imu = inertial(data, settings, Plugged(node).imu())
-        viewer = resources.enter_context(viewport(data, options, pause))
+        opened, refresh = resources.enter_context(
+            viewport(data, options, pause)
+        )
         shafts = (
             Actuated(data, "wheel_left", names[0], pause),
             Actuated(data, "wheel_right", names[1], pause),
@@ -206,15 +203,11 @@ def main() -> None:
             pause,
         )
         advance = timeline(data, pause, Running(step, data, pause, direct))
-        refresh = 0.0
+        report = diagnostics(data, views, gyro, slip)
         for now, elapsed in frames(
             model.opt.timestep, options.duration, time.monotonic, time.sleep
         ):
-            if (
-                not running()
-                or not node.context.ok()
-                or (viewer is not None and not viewer.is_running())
-            ):
+            if not running() or not node.context.ok() or not opened():
                 break
             rclpy.spin_once(node, timeout_sec=0)
             while not counts.empty():
@@ -223,39 +216,8 @@ def main() -> None:
                 odometry = odometry.read(left, right, gyro.angle())
             move(advance(elapsed))
             if not pause.is_set():
-                if sample(data.time):
-                    slipped = slip.slipping()
-                    slip = slip.read(
-                        encoders[0], encoders[1], gyro.angle(), data.time
-                    )
-                    if slip.slipping() and not slipped:
-                        log.warning(
-                            "Wheels slip at %.1f s as the encoders and the gyro "
-                            "disagree on the turn",
-                            data.time,
-                        )
-                    if slipped and not slip.slipping():
-                        log.info("Wheels grip again at %.1f s", data.time)
-                    if views.route is not None:
-                        views.route.mark(
-                            odometry.position(),
-                            (
-                                data.body("base_link").xpos[0],
-                                data.body("base_link").xpos[1],
-                            ),
-                            slipping=slip.slipping(),
-                        )
-                if views.camera is not None and shot(data.time):
-                    views.camera.record(data.qpos)
-                if moment(data.time):
-                    log.info(
-                        "Encoders read %d ticks on the left and %d on the right",
-                        encoders[0],
-                        encoders[1],
-                    )
-            if viewer is not None and (not interactive or now >= refresh):
-                viewer.sync(state_only=interactive)
-                refresh = now + 1 / 30
+                report(encoders, odometry)
+            refresh(now)
 
 
 if __name__ == "__main__":

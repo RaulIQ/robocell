@@ -240,12 +240,31 @@ recovery or a stale transform cancels the request.
 The `home_return` scenario follows the cube for 12 seconds, requests Home at
 14 seconds and gives the robot the rest of a 45-second run to return. It passes
 only when the final position is within 0.25 m of the initial pose, the map
-keeps growing and no contact occurs.
+keeps growing and no contact occurs. Nav2 must also report success. The
+report records the largest measured localization error during the run as
+`peak_map_error_m`. This captures drift that a later map correction can
+hide in the final position.
 
 ```bash
 python -m docs.following.validate \
   --scenario home_return --seed 174 --output log/home-return
 ```
+
+To exercise the cube profile's camera cadence and visual velocity fusion
+without opening the panel, add `--interactive-rgbd --visual-fusion` and
+choose a fresh output directory.
+
+Two sequential runs with software rendering and visual fusion completed
+without contact. Both used fresh databases and the same 45 s deadline.
+
+| Seed | Camera cadence | Peak localization error | Final distance to Home |
+| --- | --- | ---: | ---: |
+| 174 | Interactive | 3.8 cm | 11.6 cm |
+| 175 | Headless default | 6.1 cm | 14.4 cm |
+
+In the second run, a delayed depth scan caused one local costmap timeout.
+Nav2 retried and completed the goal. The runs use different seeds and do
+not isolate the effect of camera cadence.
 
 Home replans once a second on `/home/map` and follows the path with Nav2's
 regulated pure pursuit controller. The map fills unknown cells along the
@@ -422,11 +441,22 @@ python -m docs.following.validate \
 
 Fresh SLAM databases select depth clouds automatically. The mapping profile
 combines visual matching with ICP (`Reg/Strategy=2`), processes observations at
-4 Hz, requires 17 visual inliers and uses point-to-point cloud registration.
-Its correspondence distance is 0.2 m, maximum ICP translation correction is
-1.0 m and maximum rotation correction is 0.15 rad. The limits apply to ICP
-registration, not to the total displacement of the robot. The explicit recovery
-and existing planar-map profiles retain their previous settings.
+4 Hz, requires 17 visual inliers and uses point-to-plane cloud registration.
+During registration, ICP pairs points at most 0.05 m apart to reduce false
+translation during turns in place. The maximum correction is 1.0 m in
+translation and 0.15 rad in rotation. Localization and explicit recovery
+keep point-to-point registration with a 0.2 m correspondence distance.
+Planar mapping uses a 0.1 m correspondence distance.
+
+Cloud mapping rejects a loop closure if the largest normalized graph error
+exceeds 2.0. In a recorded `home_return` run, RTAB-Map matched two places
+after Nav2 had reported success. The error ratio was 2.89. Replaying all
+175 frames with the tighter limit rejected that match and reduced the final
+`map` to `odom` translation from 0.778 m to 0.009 m. On a separate
+`collision_home` recording, the same limit preserved the 0.96 m correction
+needed after wheel slip. These translations measure corrections to odometry.
+Use `peak_map_error_m` to compare the live estimate with the simulator pose.
+
 The [RTAB-Map parameter definitions](https://github.com/introlab/rtabmap/blob/master/corelib/include/rtabmap/core/Parameters.h)
 describe these settings; the [Kinect mapping example](https://github.com/introlab/rtabmap/wiki/Kinect-mapping)
 demonstrates loop closures while constructing a map.
@@ -439,7 +469,13 @@ only for scoring; the trajectory and Home request are scripted.
 Home is requested at 36 seconds, so this test proves correction and subsequent
 navigation, not an automatic decision about when localization is trustworthy.
 
-Fresh-map runs with seeds 174, 175 and 176 passed without recovery activations.
+With point-to-plane registration and seed 174, wheel drift reached 96.5 cm.
+The map pose had a peak error of 27.6 cm during the run and an error of
+2.5 mm before Home. The robot finished 11.2 cm from its start. The map
+gained 556 free cells after the corrected pose.
+
+Earlier point-to-point runs with seeds 174, 175 and 176 passed without
+recovery activations.
 Wheel drift reached 98.1, 98.1 and 98.4 cm; map-pose errors before Home were
 0.36, 0.37 and 0.28 cm. Final physical Home errors were 8.15, 9.18 and 8.35 cm.
 The maps gained another 452, 505 and 477 free cells after the corrected Home

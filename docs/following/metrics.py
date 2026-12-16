@@ -215,6 +215,9 @@ def measure(
         result["frontier_goals"] = float(len(events.get("frontier_goal", [])))
         result["direct_goals"] = float(len(events.get("direct_goal", [])))
     if scenario.name in {"home_return", "collision_home"} and samples:
+        errors = [s.map_error for s in samples if math.isfinite(s.map_error)]
+        if errors:
+            result["peak_map_error_m"] = max(errors)
         result["home_error_m"] = math.hypot(
             samples[-1].state.robot.x + 2.1,
             samples[-1].state.robot.y + 2.5,

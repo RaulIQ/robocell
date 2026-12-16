@@ -299,9 +299,7 @@ def test_mapping_launch_uses_planar_icp_for_rgbd_scan_registration() -> None:
             parameters.get("RGBD/ProximityPathMaxNeighbors"),
             parameters.get("RGBD/ProximityMaxPaths"),
             parameters.get("RGBD/ProximityGlobalScanMap"),
-            parameters.get("Icp/MaxCorrespondenceDistance"),
             parameters.get("Icp/MaxRotation"),
-            parameters.get("Icp/PointToPlane"),
         ),
         equal_to(
             (
@@ -312,9 +310,7 @@ def test_mapping_launch_uses_planar_icp_for_rgbd_scan_registration() -> None:
                 "'10'",
                 "'$(eval \"'1' if '$(var localize)' == 'true' or '$(var cloud_mapping)' == 'true' else '3'\")'",
                 "'false'",
-                "'$(eval \"'0.2' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '0.1'\")'",
                 "'$(eval \"'0.15' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '0.78'\")'",
-                "'$(eval \"'false' if '$(var localize)' == 'true' or '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else 'true'\")'",
             )
         ),
         "mapping and localization did not use the configured planar ICP limits",
