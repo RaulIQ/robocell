@@ -225,8 +225,15 @@ after the failed viewpoint notification. Both runs reacquired marker 0.
 
 The `map_expansion` scenario runs for 40 seconds with depth-only sensing.
 The scenario limits occupancy mapping to 2 m so the camera can
-observe the cube before its approach point enters the map. The cube then
-moves toward the robot. While the stand-off approach point is unknown, the approach node
+observe the cube before its approach point enters the map. At 3.6 m the
+marker spans about 32 pixels inside a 40-pixel cube face. The C++ detector
+uses `minMarkerDistanceRate = 0.015` to keep these outlines separate in OpenCV 4.6.
+
+The cube then moves toward the robot. With SLAM enabled, direct following
+adds the distance the cube moved toward the robot over the last 1.5 seconds
+to the stand-off. Both observations use the current robot position so the
+robot's own motion does not increase this margin. While the stand-off
+approach point is unknown, the approach node
 offers a reachable frontier toward it. When a known free route connects
 the robot to the stand-off point, ordinary following resumes. The scenario
 requires map growth and evidence of both goal modes. The planner publishes

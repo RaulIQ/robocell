@@ -25,6 +25,19 @@ TEST(Detection, ProjectsOnlyTheConfiguredMarkerLikeThePythonCamera)
     << "the camera did not reproduce the Python marker position";
 }
 
+TEST(Detection, ReadsTheDistantMarkerInsideTheCubeOutline)
+{
+  cv::Mat image(150, 190, CV_8UC3, cv::Scalar(172, 172, 165));
+  image(cv::Rect(46, 36, 40, 40)).setTo(cv::Scalar(173, 60, 8));
+  cv::Mat marker;
+  cv::aruco::drawMarker(cv::aruco::getPredefinedDictionary(cv::aruco::DICT_4X4_50), 0, 32, marker);
+  cv::cvtColor(marker, image(cv::Rect(50, 40, 32, 32)), cv::COLOR_GRAY2RGB);
+  const auto result = Detection{0}(
+    image, cv::Mat(image.size(), CV_16U, cv::Scalar(3474)), {1390, 0, 95, 0, 1390, 75, 0, 0, 1});
+  EXPECT_TRUE(std::holds_alternative<Observation>(result))
+    << "the camera did not distinguish the distant marker from the cube outline";
+}
+
 TEST(Detection, IgnoresBorderPixelsAndHolesWhenAveragingTheMiddleSamples)
 {
   cv::Mat depth = cv::Mat::zeros(240, 280, CV_16U);

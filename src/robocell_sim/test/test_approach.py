@@ -24,6 +24,33 @@ def test_approach_doesnt_reverse_when_the_target_is_close() -> None:
     )
 
 
+def test_approach_leaves_room_for_an_oncoming_target() -> None:
+    history = ((1_300_000_000, (0.27, 1.94)), (2_700_000_000, (0.27, 1.76)))
+    assert_that(
+        Approached(1.0, history)((0.27, 1.76), (0.27, 0.62)),
+        equal_to((0.27, 0.62)),
+        "the robot advanced into the space covered by the approaching target",
+    )
+
+
+def test_approach_keeps_the_requested_distance_from_a_receding_target() -> None:
+    history = ((1_400_000_000, (1.13, 0.38)), (2_600_000_000, (1.41, 0.38)))
+    assert_that(
+        Approached(0.82, history)((1.41, 0.38), (-0.19, 0.38))[0],
+        close_to(0.59, 1e-10),
+        "the receding target changed the requested distance",
+    )
+
+
+def test_approach_drops_the_margin_when_the_target_stops() -> None:
+    history = ((1_700_000_000, (2.31, -0.47)), (3_100_000_000, (2.31, -0.47)))
+    assert_that(
+        Approached(0.91, history)((2.31, -0.47), (0.32, -0.47))[0],
+        close_to(1.40, 1e-10),
+        "the stationary target retained an extra margin",
+    )
+
+
 def test_approach_handles_a_target_at_the_robot_position() -> None:
     """Coincident coordinates require no division or motion."""
     assert_that(
