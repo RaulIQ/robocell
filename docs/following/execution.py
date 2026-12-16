@@ -40,17 +40,18 @@ from robocell_sim.ros.messages import (
     TransformException,
     TransformListener,
 )
-from rtabmap_msgs.msg import Info  # type: ignore[import-untyped]
+from rtabmap_msgs.msg import Info, OdomInfo  # type: ignore[import-untyped]
 from sensor_msgs.msg import JointState, LaserScan  # type: ignore[import-untyped]  # ROS generates message modules without types
 from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
 from std_srvs.srv import Empty
 
-from docs.following.metrics import Pose, Sample, State, gates, measure
+from docs.following.metrics import Pose, Sample, State, gates, measure, odometry
 from docs.following.pacing import Pacing
 from docs.following.profile import Profile
 from docs.following.report import Record
 from docs.following.scenarios import (
     LIMITS,
+    RETREAT_END,
     Scenario,
     command,
     corridor_command,
@@ -197,7 +198,7 @@ class Collector:
         self._events["free_cells"].append(float(message.data.count(0)))
 
 
-def stamp(message: Odometry | PoseStamped) -> float:
+def stamp(message: Odometry | OdomInfo | PoseStamped) -> float:
     """Read a ROS header timestamp as simulation seconds."""
     header = message.header
     return header.stamp.sec + header.stamp.nanosec * 1e-9
@@ -525,6 +526,11 @@ def execute(
     current_error: float | None = None
 
     wheel_errors: list[tuple[float, float]] = []
+    reports: dict[float, tuple[bool, int]] = {}
+    visuals: set[float] = set()
+
+    def registration(message: OdomInfo) -> None:
+        reports[stamp(message)] = (message.lost, message.inliers)
 
     def wheel_drift(message: Odometry) -> None:
         """Measure encoder drift during the impact before any sensor fusion."""
@@ -632,6 +638,20 @@ def execute(
                 Odometry, "/wheel/odometry", wheel_drift, qos_profile_sensor_data
             )
         )
+        if visual_fusion:
+            subscriptions.append(
+                node.create_subscription(
+                    OdomInfo, "/odom_info", registration, qos_profile_sensor_data
+                )
+            )
+            subscriptions.append(
+                node.create_subscription(
+                    Odometry,
+                    "/fusion/visual",
+                    lambda message: visuals.add(stamp(message)),
+                    qos_profile_sensor_data,
+                )
+            )
     wheels = [False]
     subscriptions.append(
         node.create_subscription(
@@ -806,13 +826,15 @@ def execute(
         save_map(output, maps[-1])
     save(output, samples, events)
     metrics = measure(scenario, samples, events)
+    if scenario.name == "collision_home" and visual_fusion and beginning is not None:
+        metrics.update(odometry(reports, visuals, beginning))
     contacts = events.get("pallet", [])
     if beginning is not None and contacts:
         metrics["wheel_impact_error_m"] = max(
             (
                 error
                 for moment, error in wheel_errors
-                if contacts[0] <= moment - beginning < 15.118
+                if contacts[0] <= moment - beginning < RETREAT_END
             ),
             default=0.0,
         )

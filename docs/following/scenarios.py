@@ -43,6 +43,9 @@ class Limits:
 
 
 LIMITS = Limits((0.7, 1.3), 1.0, 1.5, 3.0)
+RETREAT_START = 12.118
+RETREAT_END = 15.118
+PALLET_TURN_END = 17.736
 
 
 def scenarios() -> tuple[Scenario, ...]:
@@ -188,11 +191,11 @@ def manual(scenario: Scenario, moment: float) -> Velocity:
         return (-0.16, 0.0)
     if 4.0 <= moment < 6.618:
         return (0.0, 0.6)
-    if 6.618 <= moment < 12.118:
+    if 6.618 <= moment < RETREAT_START:
         return (0.26, 0.0)
-    if 12.118 <= moment < 15.118:
+    if RETREAT_START <= moment < RETREAT_END:
         return (-0.18, 0.0)
-    if 15.118 <= moment < 17.736:
+    if RETREAT_END <= moment < PALLET_TURN_END:
         return (0.0, -0.6)
     if 21.0 <= moment < 26.0:
         return (0.0, 0.22)

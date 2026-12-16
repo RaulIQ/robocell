@@ -3,9 +3,16 @@
 import math
 import statistics
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import final
 
-from docs.following.scenarios import Limits, Scenario
+from docs.following.scenarios import (
+    PALLET_TURN_END,
+    RETREAT_END,
+    RETREAT_START,
+    Limits,
+    Scenario,
+)
 
 
 @final
@@ -111,6 +118,41 @@ def stopping(
     if not previous or not stopped:
         return math.inf
     return stopped[0] - previous[-1]
+
+
+def tracking(
+    reports: dict[float, tuple[bool, int]],
+    velocities: set[float],
+    start: float,
+    finish: float,
+) -> dict[str, float]:
+    """Score visual velocities by capture time over the full maneuver."""
+    frames = {t: report for t, report in reports.items() if start <= t < finish}
+    valid = sorted(t for t in velocities.intersection(frames) if not frames[t][0])
+    return {
+        "visual_reports": len(frames),
+        "visual_lost": sum(lost for lost, _ in frames.values()),
+        "visual_coverage": len(valid) / len(frames) if frames else 0.0,
+        "visual_gap_s": max(b - a for a, b in pairwise([start, *valid, finish])),
+        "visual_median_inliers": (
+            statistics.median(count for _, count in frames.values()) if frames else 0.0
+        ),
+    }
+
+
+def odometry(
+    reports: dict[float, tuple[bool, int]],
+    velocities: set[float],
+    beginning: float,
+) -> dict[str, float]:
+    """Separate the pallet retreat from delays earlier in the drive."""
+    retreat = tracking(
+        reports, velocities, beginning + RETREAT_START, beginning + RETREAT_END
+    )
+    return {
+        **tracking(reports, velocities, beginning, beginning + PALLET_TURN_END),
+        **{f"retreat_{name}": value for name, value in retreat.items()},
+    }
 
 
 def measure(
@@ -236,7 +278,7 @@ def measure(
             sample.odom_error
             for sample in samples
             if hits
-            and hits[0] <= sample.moment < 15.118
+            and hits[0] <= sample.moment < RETREAT_END
             and math.isfinite(sample.odom_error)
         ]
         goals = events.get("home_goal", [])
@@ -274,7 +316,7 @@ def measure(
             (
                 sample.map_error
                 for sample in reversed(samples)
-                if goals and 15.118 <= sample.moment <= goals[0]
+                if goals and RETREAT_END <= sample.moment <= goals[0]
             ),
             math.inf,
         )
