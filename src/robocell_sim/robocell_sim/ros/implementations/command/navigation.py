@@ -2,8 +2,8 @@
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
-from typing import Literal, final, override
+from dataclasses import dataclass
+from typing import final, override
 
 from action_msgs.msg import GoalStatus
 from nav2_msgs.action import NavigateToPose
@@ -14,6 +14,8 @@ from rclpy.task import Future
 
 from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.robot.implementations.following.returning import Return
+from robocell_sim.robot.implementations.following.trip import Trip
+from robocell_sim.robot.interfaces.coordinating import Change
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.command import homed
 from robocell_sim.ros.implementations.command.follow import follow
@@ -29,8 +31,6 @@ from robocell_sim.ros.interfaces.navigation import (
     Status,
 )
 from robocell_sim.ros.messages import Buffer, PoseStamped
-
-Change = Literal["request", "stop", "refresh"]
 
 
 @final
@@ -55,16 +55,6 @@ class Controls:
 
 @final
 @dataclass(frozen=True)
-class Trip:
-    """Keep the Home decision and its ROS feedback together."""
-
-    state: Return = field(default_factory=Return)
-    event: str = "ready"
-    goals: tuple[ClientGoalHandle, ...] = ()
-
-
-@final
-@dataclass(frozen=True)
 class Commands(Navigation):
     """Serialize operator requests with asynchronous navigation results."""
 
@@ -75,18 +65,10 @@ class Commands(Navigation):
 
     @override
     def toggle(self, mode: Mode) -> None:
-        busy = self._trip().state.busy()
-        if mode == "follow":
-            if not busy:
-                self._follow.toggle()
-        elif busy:
-            self.stop()
-        elif self.available():
-            self._change("request")
+        self._change(mode)
 
     @override
     def stop(self) -> None:
-        self._follow.stop()
         self._change("stop")
 
     @override
@@ -130,18 +112,20 @@ def navigation(
 ) -> Navigation:
     """Keep the Home trip local to the same event loop as the pursuit."""
     pursuit = follow(node, action, controls.stop, controls.dispatch)
-    trip = Trip()
-    if mapping is None:
-        return Commands(pursuit, lambda: trip, lambda: False, lambda _: None)
+    trip = Trip(Return())
+    pending: tuple[Future, ...] = ()
+    goals: tuple[ClientGoalHandle, ...] = ()
 
     def finish(future: Future) -> None:
-        nonlocal trip
+        nonlocal trip, pending, goals
+        if not pending or pending[0] is not future:
+            return
+        pending = ()
+        goals = ()
         response = future.result()
         status = response.status if response is not None else GoalStatus.STATUS_UNKNOWN
-        trip = Trip(
-            trip.state.event(
-                "succeeded" if status == GoalStatus.STATUS_SUCCEEDED else "finished"
-            ),
+        trip = trip.goal(
+            "succeeded" if status == GoalStatus.STATUS_SUCCEEDED else "finished",
             {
                 GoalStatus.STATUS_SUCCEEDED: "reached",
                 GoalStatus.STATUS_CANCELED: "canceled",
@@ -151,81 +135,92 @@ def navigation(
         change("refresh")
 
     def accept(future: Future) -> None:
-        nonlocal trip
+        nonlocal trip, pending, goals
+        if not pending or pending[0] is not future:
+            return
+        pending = ()
         goal = future.result()
         if goal is None or not goal.accepted:
-            trip = Trip(trip.state.event("rejected"), "rejected")
+            trip = trip.goal("rejected", "rejected")
             controls.trace.rejected()
         else:
-            trip = Trip(trip.state.event("accepted"), "returning", (goal,))
-            goal.get_result_async().add_done_callback(controls.dispatch(finish))
+            trip = trip.goal("accepted", "returning")
+            goals = (goal,)
+            pending = (goal.get_result_async(),)
+            pending[0].add_done_callback(controls.dispatch(finish))
         change("refresh")
 
     def send(pose: PoseStamped) -> None:
-        nonlocal trip
-        trip = Trip(trip.state.event("sent"), "returning")
+        nonlocal trip, pending
+        trip = trip.goal("sent", "returning")
         controls.trace.sent(pose)
-        action.send_goal_async(homed.goal(pose)).add_done_callback(
-            controls.dispatch(accept)
-        )
+        pending = (action.send_goal_async(homed.goal(pose)),)
+        pending[0].add_done_callback(controls.dispatch(accept))
 
     def canceled(future: Future, goal: ClientGoalHandle) -> None:
         nonlocal trip
         response = future.result()
         if (
-            trip.goals
-            and trip.goals[0] is goal
+            goals
+            and goals[0] is goal
             and (response is None or not response.goals_canceling)
         ):
-            trip = replace(trip, state=trip.state.event("refused"), event="refused")
+            trip = trip.goal("refused", "refused")
+
+    def available() -> bool:
+        return origin is not None and origin.available()
 
     def change(event: Change) -> None:
         nonlocal trip
-        if event == "request":
-            trip = Trip(trip.state.event("request"), "waiting")
+        if origin is not None:
+            origin.observe()
+        trip = trip.change(
+            event, fresh=available(), released=pursuit.status().pursuit.released()
+        )
+        if trip.action == "follow":
+            pursuit.toggle()
+        elif trip.action == "stop":
             controls.stop()
             pursuit.stop()
-        origin.observe()
-        if trip.state.busy() and (event == "stop" or not origin.available()):
-            trip = replace(trip, state=trip.state.event("stop"), event="canceled")
-        decision = trip.state.decision(released=pursuit.status().pursuit.released())
-        if decision in {"cancel", "hold"}:
+            change("refresh")
+        elif trip.action == "hold":
             controls.stop()
-        if decision == "cancel":
-            trip = replace(trip, state=trip.state.event("cancel"), event="canceling")
-            goal = trip.goals[0]
+        elif trip.action == "cancel":
+            controls.stop()
+            goal = goals[0]
             goal.cancel_goal_async().add_done_callback(
                 controls.dispatch(lambda future: canceled(future, goal))
             )
-        elif decision == "start":
+        elif trip.action == "start" and origin is not None:
             if action.server_is_ready():
                 origin.home()
             else:
-                trip = Trip(trip.state.event("stop"), "unavailable")
+                trip = trip.goal("stop", "unavailable")
 
     def recover(status: String) -> None:
-        nonlocal trip
-        state = trip.state
         if status.data == "ready":
-            state = state.event("ready")
+            change("ready")
         elif status.data == "recovering":
-            state = state.event("recovering")
+            change("recovering")
         else:
-            state = state.event("failed")
-        trip = replace(trip, state=state)
-        change("refresh")
+            change("failed")
 
-    origin = homed.Homed(
-        mapping,
-        send,
-        [],
-        Recent(Timed(node), homed.HOME_MAP_TIMEOUT, homed.HOME_MAP_SKEW),
+    origin = (
+        homed.Homed(
+            mapping,
+            send,
+            [],
+            Recent(Timed(node), homed.HOME_MAP_TIMEOUT, homed.HOME_MAP_SKEW),
+        )
+        if mapping is not None
+        else None
     )
-    node.create_subscription(
-        String,
-        "/localization/recovery",
-        controls.dispatch(recover),
-        QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
-    )
-    change("refresh")
-    return Commands(pursuit, lambda: trip, origin.available, change)
+    if origin is not None:
+        node.create_subscription(
+            String,
+            "/localization/recovery",
+            controls.dispatch(recover),
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
+        change("refresh")
+    return Commands(pursuit, lambda: trip, available, change)
