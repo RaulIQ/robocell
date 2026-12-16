@@ -22,7 +22,7 @@
       </default>
       <default class="wheel">
         <joint axis="0 1 0" damping="0.001" armature="0.005"/>
-        <velocity kv="1" forcerange="-3 3" ctrlrange="-7.88 7.88"/>
+        <general dyntype="filterexact" dynprm="0.1" gainprm="1" biastype="affine" biasprm="0 0 -1" forcerange="-3 3" ctrlrange="-7.88 7.88"/>
       </default>
     </default>
   </default>
@@ -70,8 +70,8 @@
   </worldbody>
 
   <actuator>
-    <velocity name="wheel_left" joint="wheel_left_joint" class="wheel"/>
-    <velocity name="wheel_right" joint="wheel_right_joint" class="wheel"/>
+    <general name="wheel_left" joint="wheel_left_joint" class="wheel"/>
+    <general name="wheel_right" joint="wheel_right_joint" class="wheel"/>
   </actuator>
 
   <sensor>

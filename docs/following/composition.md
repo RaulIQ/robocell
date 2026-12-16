@@ -22,8 +22,7 @@ the same registered image. The preview branch downsamples raw depth by four
 on each axis before producing the display cloud. Navigation still reads the
 original depth scan. MuJoCo and Nav2 run separately.
 
-Without depth SLAM, follow starts the container for depth previews or for a
-lidar run with the cube. Lidar without a cube needs no image components.
+Without SLAM, follow starts the RGB-D container for the camera pipeline.
 
 ## Original delivery and detection checks
 

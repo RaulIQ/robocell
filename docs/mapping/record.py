@@ -16,7 +16,7 @@ import numpy as np
 import rclpy
 import rosbag2_py
 import yaml
-from geometry_msgs.msg import PoseWithCovarianceStamped, Twist, Vector3
+from geometry_msgs.msg import Twist, Vector3
 from lifecycle_msgs.msg import Transition
 from lifecycle_msgs.srv import ChangeState
 from nav_msgs.msg import OccupancyGrid, Odometry
@@ -28,16 +28,13 @@ from rclpy.serialization import serialize_message
 from rclpy.time import Time
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import JointState, LaserScan
-from slam_toolbox.srv import SerializePoseGraph
 from std_msgs.msg import String
 from std_srvs.srv import SetBool
 from tf2_msgs.msg import TFMessage
-from visualization_msgs.msg import MarkerArray
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
 parser.add_argument("--domain", type=int, default=91)
-parser.add_argument("--scan-source", choices=("lidar", "depth"), default="lidar")
 parser.add_argument(
     "--route", type=Path, default=Path(__file__).with_name("route.json")
 )
@@ -46,12 +43,6 @@ args.output = args.output.resolve()
 args.output.mkdir(parents=True, exist_ok=False)
 route = json.loads(args.route.read_text())
 (args.output / "route.json").write_text(json.dumps(route, indent=2))
-root = Path(__file__).resolve().parents[2]
-config = yaml.safe_load(
-    (root / "src/robocell_sim/config/slam.yaml").read_text()
-)
-config["slam_toolbox"]["ros__parameters"]["debug_logging"] = True
-(args.output / "slam.yaml").write_text(yaml.safe_dump(config))
 rclpy.init(domain_id=args.domain)
 node = rclpy.create_node("mapping_verification")
 writer = rosbag2_py.SequentialWriter()
@@ -62,7 +53,9 @@ writer.open(
     rosbag2_py.ConverterOptions("", ""),
 )
 types = {
-    "/scan": ("sensor_msgs/msg/LaserScan", LaserScan),
+    "/scan/depth": (
+        "sensor_msgs/msg/LaserScan", LaserScan
+    ),
     "/scan/slam": ("sensor_msgs/msg/LaserScan", LaserScan),
     "/map": ("nav_msgs/msg/OccupancyGrid", OccupancyGrid),
     "/tf": ("tf2_msgs/msg/TFMessage", TFMessage),
@@ -72,14 +65,6 @@ types = {
     "/wheel/odometry": ("nav_msgs/msg/Odometry", Odometry),
     "/odometry/filtered": ("nav_msgs/msg/Odometry", Odometry),
     "/visual/odometry": ("nav_msgs/msg/Odometry", Odometry),
-    "/pose": (
-        "geometry_msgs/msg/PoseWithCovarianceStamped",
-        PoseWithCovarianceStamped,
-    ),
-    "/slam_toolbox/graph_visualization": (
-        "visualization_msgs/msg/MarkerArray",
-        MarkerArray,
-    ),
     "/rosout": ("rcl_interfaces/msg/Log", Log),
     "/cmd_vel": ("geometry_msgs/msg/Twist", Twist),
     "/joint_states": ("sensor_msgs/msg/JointState", JointState),
@@ -253,30 +238,6 @@ def drive(goal, heading=False):
     )
 
 
-subprocess.run(
-    [
-        "g++",
-        "-std=c++17",
-        "-I/opt/ros/jazzy/include",
-        "-I/usr/include/eigen3",
-        *[
-            "-I" + str(path)
-            for path in Path("/opt/ros/jazzy/include").iterdir()
-            if path.is_dir()
-        ],
-        str(Path(__file__).with_name("export.cpp")),
-        "-L/opt/ros/jazzy/lib",
-        "-Wl,-rpath,/opt/ros/jazzy/lib",
-        "-lkartoSlamToolbox",
-        "-lboost_serialization",
-        "-ltbb",
-        "-o",
-        str(args.output / "export"),
-    ],
-    check=True,
-    timeout=30,
-)
-
 launch(
     "launch",
     [
@@ -287,10 +248,7 @@ launch(
         "headless:=true",
         "rviz:=false",
         "teleop:=false",
-        f"scan_source:={args.scan_source}",
         f"seed:={route['seed']}",
-        f"lidar_port:={args.output / 'lidar'}",
-        f"slam_params_file:={args.output / 'slam.yaml'}",
         f"rtabmap_database:={args.output / 'rtabmap.db'}",
     ],
 )
@@ -311,12 +269,11 @@ try:
         drive(tuple(goal))
     drive(route["heading"], heading=True)
     advance(3)
-    if args.scan_source == "depth":
-        check(
-            "visual_odometry_started",
-            counts["/visual/odometry"] > 0,
-            messages=counts["/visual/odometry"],
-        )
+    check(
+        "visual_odometry_started",
+        counts["/visual/odometry"] > 0,
+        messages=counts["/visual/odometry"],
+    )
     check(
         "route_completed",
         len(segments) == len(route["waypoints"]) + 1,
@@ -363,41 +320,6 @@ try:
         saver.returncode == 0
         and (args.output / "workshop.pgm").is_file()
         and (args.output / "workshop.yaml").is_file(),
-    )
-    if args.scan_source == "depth":
-        (args.output / "graph.json").write_text('{"nodes":[],"edges":[]}')
-    else:
-        graph = node.create_client(
-            SerializePoseGraph, "/slam_toolbox/serialize_map"
-        )
-        check(
-            "graph_saved_separately",
-            call(
-                graph,
-                SerializePoseGraph.Request(filename=str(args.output / "graph")),
-            ).result
-            == 0,
-        )
-        exported = subprocess.run(
-            [
-                str(args.output / "export"),
-                str(args.output / "graph.posegraph"),
-                str(args.output / "graph.json"),
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=10,
-        )
-        (args.output / "graph-export.log").write_text(exported.stdout)
-    graph = json.loads((args.output / "graph.json").read_text())
-    links = [edge for edge in graph["edges"] if abs(edge[0] - edge[1]) >= 40]
-    check(
-        "nonlocal_loop_constraints",
-        args.scan_source == "depth" or bool(links),
-        nodes=len(graph["nodes"]),
-        edges=len(graph["edges"]),
-        links=links,
     )
     launch(
         "reload",
@@ -482,7 +404,7 @@ try:
         authorities.get("odom") == {"map"}
         and authorities.get("base_footprint") == {"odom"}
         and authorities.get("base_link") == {"base_footprint"}
-        and authorities.get("base_scan") == {"base_link"},
+        and authorities.get("camera_link") == {"base_link"},
         parents={
             child: sorted(parents) for child, parents in authorities.items()
         },
@@ -492,10 +414,10 @@ try:
         {
             endpoint.node_name
             for endpoint in node.get_publishers_info_by_topic("/tf")
-            if args.scan_source != "depth" or endpoint.node_name != "rgbd_odometry"
+            if endpoint.node_name != "rgbd_odometry"
         }
         == {
-            "rtabmap" if args.scan_source == "depth" else "slam_toolbox",
+            "rtabmap",
             "ekf_filter_node",
             "robot_state_publisher",
         },

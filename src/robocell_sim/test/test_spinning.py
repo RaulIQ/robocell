@@ -102,10 +102,10 @@ def test_background_spinning_distinguishes_live_and_stopped_slam() -> None:
     panel, source = nodes(97)
     stopped = threading.Event()
     slam = threading.Event()
-    thread = feed(source, stopped, slam)
     home_, _listener = home(panel)
-    try:
-        with Spinning(panel):
+    with Spinning(panel):
+        thread = feed(source, stopped, slam)
+        try:
             deadline = time.monotonic() + 2
             while not home_.available() and time.monotonic() < deadline:
                 home_.observe()
@@ -127,7 +127,6 @@ def test_background_spinning_distinguishes_live_and_stopped_slam() -> None:
                 "background ROS processing did not distinguish "
                 "live and stopped TF",
             )
-    finally:
-        stopped.set()
-        thread.join(timeout=1)
-        try_shutdown()
+        finally:
+            stopped.set()
+            thread.join(timeout=1)

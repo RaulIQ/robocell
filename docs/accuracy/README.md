@@ -26,7 +26,10 @@ from the ground truth.
 
 ![Encoders and gyro](02-gyroscope.png)
 
-## 3. Map by odometry
+## 3. Map by odometry (archived experiment)
+
+This section describes the historical sensor setup at commit `8e70b41`.
+The current simulator uses the depth camera for mapping.
 
 The lidar scans pile up once a second into two maps of the workshop, on the
 left by the true pose from MuJoCo, on the right by the pose the odometry

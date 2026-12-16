@@ -48,9 +48,10 @@ class Pursuit(Pursuing):
     def decision(self) -> Decision:
         wanted = self.requested() and self._visible
         result: Decision = "wait"
-        if self._stage == "idle" and wanted:
-            result = "start"
-        elif self._stage in {"arrived", "blocked"} and wanted and not self.searching():
+        if wanted and (
+            self._stage == "idle"
+            or (self._stage in {"arrived", "blocked"} and not self.searching())
+        ):
             result = "start"
         elif self._stage in {"active", "viewpoint"} and (
             not wanted or (self._stage == "viewpoint") != self.searching()
@@ -61,3 +62,11 @@ class Pursuit(Pursuing):
     @override
     def requested(self) -> bool:
         return self._intent == "follow"
+
+    @override
+    def stopping(self) -> bool:
+        return not self.requested() and not self.released()
+
+    @override
+    def released(self) -> bool:
+        return not self.requested() and self._stage in {"idle", "arrived", "blocked"}

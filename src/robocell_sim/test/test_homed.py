@@ -1,27 +1,15 @@
 """Tests for returning to the initial pose through the current SLAM map."""
 
+import pytest
 from geometry_msgs.msg import TransformStamped  # type: ignore[import-untyped]
 from hamcrest import assert_that, equal_to
 from rclpy.time import Time
 from robocell_sim.robot.implementations.detection.recent import Recent
-from robocell_sim.ros.implementations.command.homed import (
-    HOME_CONTROLLER,
-    HOME_TREE,
-    Homed,
-)
+from robocell_sim.ros.implementations.command.homed import Homed, goal
 from robocell_sim.ros.messages import Buffer, Header, PoseStamped
 
 from test.instant import Instant
-
-
-def mapped(stamp: int) -> TransformStamped:
-    """Create a map correction at an explicit ROS timestamp."""
-    transform = TransformStamped(
-        header=Header(stamp=Time(nanoseconds=stamp).to_msg(), frame_id="map"),
-        child_frame_id="odom",
-    )
-    transform.transform.rotation.w = 1.0
-    return transform
+from test.mapped import mapped
 
 
 def test_homed_keeps_the_goal_anchored_in_the_slam_map() -> None:
@@ -53,12 +41,16 @@ def test_homed_keeps_the_goal_anchored_in_the_slam_map() -> None:
     )
 
 
-def test_home_uses_its_own_controller_without_target_scoring() -> None:
-    """Home cannot let ArUco override its navigation goal."""
+def test_home_sends_the_map_pose_with_its_own_navigation_tree(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ROS_PYTHON_CHECK_FIELDS", "1")
+    pose = PoseStamped(header=Header(frame_id="map"))
+    message = goal(pose)
     assert_that(
-        (HOME_CONTROLLER, HOME_TREE.endswith("/config/home.xml")),
-        equal_to(("HomePath", True)),
-        "the home action did not select the independent controller",
+        (message.pose, message.behavior_tree.endswith("/config/home.xml")),
+        equal_to((pose, True)),
+        "the Home action did not retain the map pose and independent navigation tree",
     )
 
 

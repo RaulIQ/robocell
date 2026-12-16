@@ -1,12 +1,21 @@
 """Operator requests and target observations used to decide when to follow."""
 
+from collections.abc import Callable
 from typing import Protocol
 
 from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
 
 from robocell_sim.ros.messages import PoseStamped
 
-__all__ = ["FollowRequest", "String"]
+__all__ = ["Dispatch", "FollowRequest", "String"]
+
+
+class Dispatch(Protocol):
+    """Deliver ROS events on the client's event loop."""
+
+    def __call__[T](self, callback: Callable[[T], None], /) -> Callable[[T], None]:
+        """Adapt a callback to the client's execution context."""
+        ...
 
 
 class FollowRequest(Protocol):
@@ -36,6 +45,10 @@ class FollowRequest(Protocol):
         """Cancel following and require a new operator request to resume."""
         ...
 
-    def expire(self) -> None:
-        """Discard a target if no fresh goal has arrived."""
+    def released(self) -> bool:
+        """Tell whether Follow has relinquished navigation."""
+        ...
+
+    def update(self) -> None:
+        """Check target freshness and hold Stop until the action finishes."""
         ...

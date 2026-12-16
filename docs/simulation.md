@@ -16,8 +16,8 @@ The entrypoint detects GPU render-device groups and grants them to the
 `ubuntu` process before starting ROS. MuJoCo renders camera images through
 EGL while its interactive viewer keeps using GLFW.
 
-See the [mapping guide](mapping/README.md#interactive-mapping) for lidar and
-depth SLAM, or the [following guide](following/README.md#interactive-following)
+See the [mapping guide](mapping/README.md#interactive-mapping) for RGB-D
+mapping, or the [following guide](following/README.md#interactive-following)
 for RViz goals and the ArUco cube.
 
 ## Launch directly
@@ -33,16 +33,16 @@ ros2 launch robocell_sim workshop.launch.xml
 ```
 
 The normal launch starts the MuJoCo viewer, RViz, the graphical control
-panel, the emulated drives and the motor, IMU and lidar drivers, wheel
+panel, the emulated drives, the RGB-D camera, the IMU, wheel
 odometry and EKF. Request extra windows independently or together.
 
 ```console
-ros2 launch robocell_sim workshop.launch.xml route:=true survey:=true
-ros2 launch robocell_sim workshop.launch.xml route:=true camera:=true radar:=true survey:=true
+ros2 launch robocell_sim workshop.launch.xml route:=true
+ros2 launch robocell_sim workshop.launch.xml route:=true camera:=true
 ```
 
 Disabled windows create no processes or queues and receive no data. The
-ROS camera image, lidar scan and other topics still work without the extra
+ROS camera images and other topics still work without the extra
 windows. Use `ros2 launch robocell_sim workshop.launch.xml --show-args`
 to list the launch settings. `headless:=true rviz:=false teleop:=false`
 disables all three default windows; `duration:=30` bounds the simulator to
@@ -58,15 +58,16 @@ restart. Rebuild after changing the C++ scan adapter or package metadata.
 
 The robot drives in a closed 6 by 6 m workshop centered at the origin, with
 four cabinets, three columns, a charging dock on the west wall and a low
-pallet that stays under the lidar scan plane. It starts beside the dock,
-facing north.
+pallet. It starts beside the dock, facing north.
 
 Hold Up or Down to drive and Left or Right to turn. You can combine them.
 Release a key to stop that input. Escape, Space, `k` and **STOP** clear
 manual movement. Leaving or closing the panel sends zero immediately.
 After losing focus, release the movement keys and press them again to
 resume. The panel sends commands at 20 Hz while a key is held. The drive
-stops 250 ms after the last fresh command.
+sets both targets to zero 250 ms after the last fresh command. The simulated
+wheel servos smooth speed changes over a 0.1 s time constant. At full speed
+on the workshop floor, the robot travels about 2.7 cm after a zero target.
 
 The panel displays linear and angular speed settings. With an English layout,
 `w`/`x` or the +/- buttons adjust linear speed by 0.01 m/s; `e`/`c` adjust
@@ -93,7 +94,6 @@ or focus loss. The MuJoCo viewer has its own display and simulation shortcuts.
 | Key            | Action                              |
 | -------------- | ----------------------------------- |
 | Space          | pause or resume the simulation      |
-| 9              | show or hide the lidar lines        |
 
 Every half second of simulated time the console logs both wheel encoders
 in ticks, at 4096 ticks per wheel revolution, as the Dynamixel XM430 counts them.
@@ -101,14 +101,11 @@ in ticks, at 4096 ticks per wheel revolution, as the Dynamixel XM430 counts them
 ## RViz and optional plots
 
 In the default workshop launch, RViz shows the robot and its frames in
-`world`, the MuJoCo ground-truth pose, lidar returns, RGB and depth images,
+`world`, the MuJoCo ground-truth pose, RGB and depth images,
 and the camera overlay. Drive from the control panel.
 
 The optional `route` plot compares encoder and gyro odometry with MuJoCo
-ground truth. It marks detected wheel slip. The `survey` plot shows the
-effect of drift by accumulating lidar scans separately with both poses.
-The `camera` and `radar` plots show the camera image and lidar scan. In the
-MuJoCo viewer, the **9** shortcut adds rays to the displayed lidar echoes.
-The low pallet sits below the lidar scan plane.
+ground truth. It marks detected wheel slip. The `camera` plot shows the color
+image.
 
 See the [ROS 2 reference](ros-2.md) for topics, frames and sensor settings.

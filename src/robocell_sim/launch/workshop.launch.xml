@@ -1,10 +1,10 @@
 <launch>
+  <arg name="workshop_mode" default="workshop" description="Launch entry point that supplies mapping or navigation"/>
   <arg name="relay" default="false" description="Send both camera streams and calibrations to the C++ camera component"/>
   <let name="camera_prefix" value="$(if $(var relay) /sim/camera /camera)"/>
   <arg name="visual_fusion" default="false" description="Fuse validated RGB-D forward velocity in the EKF"/>
   <arg name="target_topic" default="/goal_update" description="Topic for the simulated target position"/>
   <arg name="target_frame" default="map" description="Frame used by the simulated target"/>
-  <arg name="scan_source" default="lidar" description="Source of range scans: lidar or depth"/>
   <arg name="slam" default="false" description="Build a global map in the background"/>
   <arg name="fake_target" default="false" description="Enable the movable follow cube"/>
   <arg name="fake_obstacle" default="false" description="Enable the movable validation obstacle"/>
@@ -25,13 +25,9 @@
   <arg name="interactive_rgbd" default="false" description="Pace RGB-D rendering for interactive cube SLAM"/>
   <arg name="rgb_decimation" default="1" description="RGB resolution divisor"/>
   <arg name="camera" default="false" description="Show the robot camera in a separate window"/>
-  <arg name="radar" default="false" description="Show the lidar scan window"/>
-  <arg name="survey" default="false" description="Show the maps by true pose and odometry"/>
   <arg name="corridor" default="false" description="Extend the workshop with a U-shaped corridor"/>
   <arg name="corner" default="false" description="Add the fixed corridor corner fixture"/>
   <arg name="landmarks" default="false" description="Add visual and geometric localization landmarks"/>
-  <arg name="lidar_range_max" default="4.25" description="Maximum lidar range in meters"/>
-  <arg name="lidar_port" default="$(env HOME)/.ros/robocell-lidar" description="Shared named UART endpoint of the simulator and lidar driver"/>
   <arg name="gyro_calibration_duration" default="2.0" description="Continuous stationary time in seconds required to calibrate the gyro"/>
   <arg name="gyro_bias" default="0.0075" description="Standard deviation in rad/s that the gyro bias of each axis is drawn from"/>
   <arg name="gyro_noise" default="0.001" description="Standard deviation in rad/s of the gyro noise on each measurement"/>
@@ -39,7 +35,8 @@
   <arg name="seed" default="-1" description="Seed of the noise generator of the IMU board, a fresh random one when negative"/>
   <arg name="gyro_variance" default="$(eval '$(var gyro_noise) ** 2')" description="Gyro variance the simulator reports, the square of the gyro noise unless set"/>
   <arg name="accelerometer_variance" default="$(eval '$(var accelerometer_noise) ** 2')" description="Accelerometer variance the simulator reports, the square of the accelerometer noise unless set"/>
-  <node pkg="robocell_sim" exec="main.py" args="--headless=$(var headless) --duration=$(var duration) --route=$(var route) --camera=$(var camera) --rgb-decimation=$(var rgb_decimation) --interactive-rgbd=$(var interactive_rgbd) --radar=$(var radar) --survey=$(var survey) --lidar-range-max=$(var lidar_range_max) --scan-source=$(var scan_source) --robot-yaw=$(var robot_yaw) --landmarks=$(var landmarks) --corner=$(var corner) --corridor=$(var corridor)" output="screen">
+  <include file="$(find-pkg-share robocell_sim)/launch/profile.launch.py"/>
+  <node pkg="robocell_sim" exec="main.py" args="--headless=$(var headless) --duration=$(var duration) --route=$(var route) --camera=$(var camera) --rgb-decimation=$(var rgb_decimation) --interactive-rgbd=$(var interactive_rgbd) --robot-yaw=$(var robot_yaw) --landmarks=$(var landmarks) --corner=$(var corner) --corridor=$(var corridor)" output="screen">
     <remap from="/camera/image_raw" to="$(var camera_prefix)/image_raw"/>
     <remap from="/camera/depth/image_raw" to="$(var camera_prefix)/depth/image_raw"/>
     <remap from="/camera/camera_info" to="$(var camera_prefix)/camera_info"/>
@@ -53,7 +50,6 @@
     <param name="target_spawn" value="$(var target_spawn)"/>
     <param name="target_height" value="$(var target_height)"/>
     <param name="obstacle_spawn" value="$(var obstacle_spawn)"/>
-    <param name="lidar_port" value="$(var lidar_port)"/>
     <param name="gyro_bias" value="$(var gyro_bias)"/>
     <param name="gyro_noise" value="$(var gyro_noise)"/>
     <param name="accelerometer_noise" value="$(var accelerometer_noise)"/>
@@ -62,15 +58,10 @@
   <node if="$(var teleop)" pkg="robocell_sim" exec="panel.py">
     <remap from="/cmd_vel" to="$(var panel_topic)"/>
     <param name="fake_target" value="$(var fake_target)"/>
-    <param name="slam" value="$(var slam)"/>
+    <param name="slam" value="$(and $(equals $(var workshop_mode) follow) $(var slam))"/>
     <param name="speed" value="$(var speed)"/>
     <param name="turn" value="$(var turn)"/>
     <param name="use_sim_time" value="true"/>
-  </node>
-  <node if="$(eval &quot;'$(var scan_source)' == 'lidar'&quot;)" pkg="robocell_sim" exec="lidar.py" output="screen">
-    <param name="use_sim_time" value="true"/>
-    <param name="port" value="$(var lidar_port)"/>
-    <param name="range_max" value="$(var lidar_range_max)"/>
   </node>
   <node pkg="robocell_sim" exec="gyro.py" output="screen">
     <param name="use_sim_time" value="true"/>

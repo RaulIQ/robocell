@@ -17,6 +17,8 @@ from hamcrest import (
     less_than,
 )
 
+from test.workshop import commands, run
+
 
 def test_workshop_walls_close_the_room() -> None:
     """A level ray from the middle of the room meets the furniture or a wall."""
@@ -75,30 +77,6 @@ def test_workshop_starts_the_robot_facing_north() -> None:
         ),
         close_to(math.pi / 2, 1e-6),
         "robot did not start facing north",
-    )
-
-
-def test_workshop_hides_the_pallet_under_the_lidar() -> None:
-    """The lidar scan plane passes over the low pallet in front of the start."""
-    model = mujoco.MjModel.from_xml_path(
-        str(Path(__file__).parents[1] / "models" / "waffle_pi" / "workshop.xml")
-    )
-    data = mujoco.MjData(model)
-    mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
-    mujoco.mj_forward(model, data)
-    assert_that(
-        mujoco.mj_ray(
-            model,
-            data,
-            data.body("base_scan").xpos,
-            data.body("base_link").xmat.reshape(3, 3)[:, 0].copy(),
-            np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8),
-            flg_static=True,
-            bodyexclude=-1,
-            geomid=np.zeros(1, dtype=np.int32),
-        ),
-        greater_than(1.0),
-        "lidar scan plane did not pass over the low pallet",
     )
 
 
@@ -176,24 +154,9 @@ def test_landmarks_leave_the_initial_robot_clear() -> None:
     )
 
 
-def commands(tmp_path: Path) -> Path:
-    """Create commands that capture launch arguments without starting ROS."""
-    executables = tmp_path / "bin"
-    executables.mkdir()
-    (executables / "python").write_text("#!/bin/bash\nexit 0\n")
-    (executables / "ros2").write_text(
-        '#!/bin/bash\nprintf \'%s\\n\' "$@" > "$CAPTURE"\n'
-    )
-    (executables / "mktemp").write_text(
-        "#!/bin/bash\nexec /usr/bin/mktemp "
-        '--tmpdir="$CAPTURE_DIR" database.XXXXXX\n'
-    )
-    for executable in executables.iterdir():
-        executable.chmod(0o755)
-    return executables
-
-
-def databases(tmp_path: Path, count: int, database: str, cloud: str) -> list[str]:
+def databases(
+    tmp_path: Path, count: int, database: str, cloud: str
+) -> list[str]:
     """Capture database arguments without building or launching ROS."""
     executables = commands(tmp_path)
     paths: list[str] = []
@@ -205,23 +168,10 @@ def databases(tmp_path: Path, count: int, database: str, cloud: str) -> list[str
             "CAPTURE": str(capture),
             "CAPTURE_DIR": str(tmp_path),
             "ROBOCELL_MODE": "mapping",
-            "ROBOCELL_SCAN_SOURCE": "depth",
             "ROBOCELL_RTABMAP_DATABASE": database,
             "ROBOCELL_DEPTH_CLOUD": cloud,
         }
-        status = os.spawnve(
-            os.P_WAIT,
-            "/usr/bin/timeout",
-            [
-                "timeout",
-                "30",
-                "/bin/bash",
-                str(Path(__file__).parents[3] / "docker/workshop.sh"),
-            ],
-            environment,
-        )
-        if status:
-            raise RuntimeError(f"Workshop launcher exited with {status}")
+        run(environment)
         paths.extend(
             line.removeprefix("rtabmap_database:=")
             for line in capture.read_text().splitlines()
@@ -258,7 +208,9 @@ def test_workshop_reuses_only_an_explicitly_selected_database(
     )
 
 
-def test_workshop_uses_depth_clouds_for_a_new_mapping_database(tmp_path: Path) -> None:
+def test_workshop_uses_depth_clouds_for_a_new_mapping_database(
+    tmp_path: Path,
+) -> None:
     """New depth maps use the profile that corrects drift while mapping."""
     databases(tmp_path, 1, "", "")
     assert_that(
@@ -268,7 +220,9 @@ def test_workshop_uses_depth_clouds_for_a_new_mapping_database(tmp_path: Path) -
     )
 
 
-def test_workshop_preserves_planar_registration_for_existing_maps(tmp_path: Path) -> None:
+def test_workshop_preserves_planar_registration_for_existing_maps(
+    tmp_path: Path,
+) -> None:
     """Existing planar databases retain their compatible scan input."""
     database = tmp_path / "existing.db"
     database.write_bytes(b"existing planar database")
@@ -292,11 +246,36 @@ def test_workshop_can_continue_an_existing_cloud_map(tmp_path: Path) -> None:
     )
 
 
-def test_workshop_can_select_planar_registration_for_a_fresh_map(tmp_path: Path) -> None:
+def test_workshop_can_select_planar_registration_for_a_fresh_map(
+    tmp_path: Path,
+) -> None:
     """An explicit input selection takes precedence over the fresh-map default."""
     databases(tmp_path, 1, "", "false")
     assert_that(
         (tmp_path / "arguments-0").read_text().splitlines(),
         has_item("depth_cloud:=false"),
         "fresh mapping ignored the explicit planar registration selection",
+    )
+
+
+def test_plain_workshop_cannot_allocate_a_depth_database(
+    tmp_path: Path,
+) -> None:
+    """Workshop runs must work even when database storage is unavailable."""
+    executables = commands(tmp_path)
+    (executables / "mktemp").write_text("#!/bin/bash\nexit 33\n")
+    capture = tmp_path / "arguments"
+    run(
+        {
+            **os.environ,
+            "PATH": f"{executables}:{os.environ['PATH']}",
+            "CAPTURE": str(capture),
+            "ROBOCELL_MODE": "workshop",
+            "ROBOCELL_RTABMAP_DATABASE": "",
+        }
+    )
+    assert_that(
+        capture.read_text().splitlines(),
+        has_item("workshop.launch.xml"),
+        "the plain workshop did not start without database storage",
     )

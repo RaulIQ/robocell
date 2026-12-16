@@ -3,7 +3,6 @@ project(robocell_scan)
 
 find_package(ament_cmake REQUIRED)
 find_package(depthimage_to_laserscan REQUIRED)
-find_package(laser_geometry REQUIRED)
 find_package(message_filters REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
@@ -20,7 +19,7 @@ install(TARGETS robocell_depth DESTINATION lib)
 
 add_executable(slam_scan scan.cpp)
 target_compile_features(slam_scan PRIVATE cxx_std_17)
-ament_target_dependencies(slam_scan laser_geometry rclcpp sensor_msgs tf2 tf2_ros)
+ament_target_dependencies(slam_scan rclcpp sensor_msgs tf2 tf2_ros)
 install(TARGETS slam_scan DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)

@@ -1,33 +1,28 @@
 """Tests for optional windows at simulator startup."""
 
+import importlib
+import multiprocessing
+import signal
+import sys
 from pathlib import Path
 
 import pytest
-from hamcrest import assert_that, equal_to, matches_regexp
+from hamcrest import assert_that, equal_to
 
 from test.booted import Booted
+from test.interrupted import interrupted
 
 
 @pytest.mark.parametrize(
     ("flags", "count"),
     [
         ((), 0),
-        (("--interactive-rgbd", "--scan-source=depth"), 0),
         (("--route",), 1),
         (("--camera",), 1),
-        (("--radar",), 1),
-        (("--survey",), 1),
-        (("--route", "--camera", "--radar", "--survey"), 4),
-        (
-            (
-                "--route=false",
-                "--camera=false",
-                "--radar=false",
-                "--survey=false",
-            ),
-            0,
-        ),
-        (("--route=true", "--camera=false", "--survey=true"), 2),
+        (("--interactive-rgbd",), 0),
+        (("--route", "--camera"), 2),
+        (("--route=false", "--camera=false"), 0),
+        (("--route=true", "--camera=false"), 1),
     ],
 )
 def test_main_starts_and_feeds_only_requested_windows(
@@ -41,18 +36,6 @@ def test_main_starts_and_feeds_only_requested_windows(
         Booted(flags, tmp_path, monkeypatch).events(),
         equal_to((count, [False] * count, [1] * count)),
         "simulator did not start and feed only requested windows before ROS",
-    )
-
-
-def test_physics_schedules_lidar_servicing_every_step() -> None:
-    """The lidar service follows the periodic physics report composition."""
-    assert_that(
-        (Path(__file__).parents[1] / "robocell_sim/main.py").read_text(),
-        matches_regexp(
-            r"Joined\(\s*\(\s*Periodic\(\s*data,\s*"
-            r"model\.opt\.timestep,\s*serial,"
-        ),
-        "physics reports did not schedule the lidar service every step",
     )
 
 
@@ -72,6 +55,60 @@ def test_main_cannot_depend_on_can() -> None:
     assert_that(
         "import can\n"
         in (Path(__file__).parents[1] / "robocell_sim/main.py").read_text(),
-        equal_to(False),
+        equal_to(obj=False),
         "simulator still imports the removed CAN transport",
+    )
+
+
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+def test_main_keeps_ros_alive_until_the_last_frame_finishes(
+    number: int,
+) -> None:
+    """Stop between frames even when interrupted during publication."""
+    context = multiprocessing.get_context("spawn")
+    published = context.Event()
+    process = context.Process(target=interrupted, args=(number, published))
+    process.start()
+    process.join(timeout=12)
+    if process.is_alive():
+        process.kill()
+        process.join(timeout=2)
+    assert_that(
+        (process.exitcode, published.is_set()),
+        equal_to((0, True)),
+        "the simulator did not finish its last frame with ROS available",
+    )
+
+
+def test_importing_main_cannot_parse_the_callers_arguments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Importing the simulator must leave its caller in control."""
+    monkeypatch.setattr(sys, "argv", ["experiment", "--unknown-option"])
+    assert_that(
+        callable(importlib.import_module("robocell_sim.main").main),
+        equal_to(obj=True),
+        "the simulator did not expose a callable entry point",
+    )
+
+
+def test_cube_and_obstacle_can_share_the_interactive_workshop(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Start both moving bodies with the depth camera enabled."""
+    flags = (
+        "--interactive-rgbd",
+        "--camera",
+        "--ros-args",
+        "-p",
+        "fake_target:=true",
+        "-p",
+        "fake_obstacle:=true",
+        "--",
+    )
+    assert_that(
+        Booted(flags, tmp_path, monkeypatch).events(),
+        equal_to((1, [False], [1])),
+        "the depth workshop did not start with both simulated bodies",
     )

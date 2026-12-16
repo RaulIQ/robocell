@@ -65,7 +65,7 @@ for trial in "$@"; do
   case $trial in
     stationary)
       env --default-signal=INT ros2 launch robocell_sim follow.launch.xml \
-        fake_target:=true scan_source:=depth slam:=true depth_cloud:=true \
+        fake_target:=true slam:=true depth_cloud:=true \
         interactive_rgbd:=true headless:=true rviz:=false teleop:=false \
         landmarks:=true seed:=205 duration:=160 rtabmap_database:="$work/rtabmap.db" \
         > "$TRANSFER_OUTPUT/launch.log" 2>&1 &

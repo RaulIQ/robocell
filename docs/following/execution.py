@@ -21,28 +21,20 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from action_msgs.msg import GoalStatus, GoalStatusArray  # type: ignore[import-untyped]
 from geometry_msgs.msg import Point32, Polygon, PoseStamped, Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
-from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav_msgs.msg import Path as NavPath
-from rclpy.action.client import ActionClient, ClientGoalHandle
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
-from rclpy.task import Future
 from rclpy.time import Time
 from rclpy.utilities import try_shutdown
 from robocell_sim.recovery import accepted
-from robocell_sim.robot.implementations.detection.recent import Recent
-from robocell_sim.robot.implementations.following.pursuit import Pursuit
-from robocell_sim.ros.implementations.clock.timed import Timed
-from robocell_sim.ros.implementations.command.homed import (
-    HOME_CONTROLLER,
-    HOME_MAP_SKEW,
-    HOME_MAP_TIMEOUT,
-    HOME_TREE,
-    Homed,
+from robocell_sim.ros.implementations.command.navigation import (
+    Controls,
+    Trace,
+    client,
+    navigation,
+    shutdown,
 )
-from robocell_sim.ros.implementations.command.navigated import Navigated
-from robocell_sim.ros.implementations.command.requested import Requested, session
 from robocell_sim.ros.messages import (
     Buffer,
     TransformException,
@@ -252,6 +244,8 @@ def exposed(state: State) -> bool:
 
 def obstacle_origin(scenario: Scenario) -> Pose:
     """Place the obstacle across the path or across the camera ray."""
+    if scenario.name == "loss_recovery":
+        return Pose(-1.22, -1.72, -math.pi / 2)
     return (
         Pose(-1.0, -1.0, -math.pi / 2)
         if scenario.name == "crossing_obstacle"
@@ -332,7 +326,6 @@ def launch(
         *(["depth_cloud:=true"] if depth_cloud else []),
         f"visual_fusion:={str(visual_fusion).lower()}",
         *(["detect_slip:=false"] if scenario.name == "collision_home" else []),
-        "scan_source:=depth",
         *(["grid_range:=2.0"] if scenario.name == "map_expansion" else []),
         f"target_spawn:={list(target)}",
         "target_height:=0.05" if scenario.route else "target_height:=0.2",
@@ -515,7 +508,7 @@ def execute(
             node.create_subscription(GoalStatusArray, "/follow_path/_action/status", abort, 10),
             node.create_subscription(GoalStatusArray, "/navigate_to_pose/_action/status", retry, 10),
         ])
-    navigation = ActionClient(node, NavigateToPose, "/navigate_to_pose")  # type: ignore[no-untyped-call]
+    action = client(node)
 
     home_buffer = (
         Buffer(node=node)
@@ -648,57 +641,24 @@ def execute(
             10,
         )
     )
-    target: list[tuple[PoseStamped, float]] = []
-    goals: list[tuple[ClientGoalHandle, bool]] = []
-    pursuit = [Pursuit(_intent="stop", _stage="idle", _visible=False)]
-    actions: list[Navigated] = []
-    requested = Requested(
-        target,
-        pursuit,
-        View({}),
-        session(node, pursuit, lambda: actions[0].transition() if actions else None),
-    )
-    subscriptions.extend(
-        [
-            node.create_subscription(PoseStamped, "/goal_update", requested.observe, 1),
-            node.create_subscription(PoseStamped, "/follow/search_goal", requested.search, 1),
-            node.create_subscription(String, "/follow/search_status", requested.status, 1),
-            node.create_subscription(String, "/target/status", requested.status, 1),
-            node.create_subscription(String, "/target/status", evidence.status, 1),
-        ]
-    )
+    subscriptions.append(node.create_subscription(String, "/target/status", evidence.status, 1))
 
     def stop() -> None:
         publishers[2].publish(Twist())
 
-    actions.append(
-        Navigated(
-            navigation,
-            (target, goals, pursuit),
-            View({}),
-            (stop, requested.lose, lambda callback: callback,
-                 node.create_publisher(PoseStamped, "/follow/failed_viewpoint", 1).publish),
-        )
-    )
-
-    def completed_home(future: Future) -> None:
-        response = future.result()
+    def completed_home(status: int) -> None:
         truth = evidence._state[0].robot
         error = math.hypot(truth.x + 2.1, truth.y + 2.5)
-        results.append((response.status, error))
+        results.append((status, error))
         trace.append({
             "event": "home_result", "time": evidence.moment(),
-            "status": response.status, "truth_error_m": error,
+            "status": status, "truth_error_m": error,
         })
 
-    def accepted_home(future: Future) -> None:
-        goal = future.result()
-        if goal.accepted:
-            goal.get_result_async().add_done_callback(completed_home)
-        else:
-            trace.append({"event": "home_rejected", "time": evidence.moment()})
+    def rejected_home() -> None:
+        trace.append({"event": "home_rejected", "time": evidence.moment()})
 
-    def send_home(pose: PoseStamped) -> None:
+    def sent_home(pose: PoseStamped) -> None:
         print(
             f"Home goal in {pose.header.frame_id}: "
             f"({pose.pose.position.x:.3f}, {pose.pose.position.y:.3f})",
@@ -712,23 +672,14 @@ def execute(
             "event": "home_goal", "time": moment,
             "goal": [pose.pose.position.x, pose.pose.position.y],
         })
-        navigation.send_goal_async(
-            NavigateToPose.Goal(
-                pose=pose,
-                controller_id=HOME_CONTROLLER,
-                behavior_tree=HOME_TREE,
-            )
-        ).add_done_callback(accepted_home)
 
-    home = (
-        Homed(
-            home_buffer,
-            send_home,
-            [],
-            Recent(Timed(node), HOME_MAP_TIMEOUT, HOME_MAP_SKEW),
-        )
-        if home_buffer is not None
-        else None
+    requested = navigation(
+        node, action,
+        Controls(
+            View({}), stop, lambda callback: callback,
+            Trace(sent_home, completed_home, rejected_home),
+        ),
+        mapping=(home_buffer, View({})) if home_buffer is not None else None,
     )
     completed = False
     home_cancelled = False
@@ -746,8 +697,7 @@ def execute(
         try:
             deadline = time.monotonic() + scenario.duration + 60
             while time.monotonic() < deadline:
-                if home is not None:
-                    home.observe()
+                requested.update()
                 if process.poll() is not None:
                     raise RuntimeError(
                         f"Launch exited early with code {process.returncode}"
@@ -756,7 +706,7 @@ def execute(
                     beginning is None
                     and evidence.moment() > 0
                     and wheels[0]
-                    and navigation.server_is_ready()  # type: ignore[no-untyped-call]
+                    and action.server_is_ready()  # type: ignore[no-untyped-call]
                     and scan[0] >= 0
                     and evidence.moment() - scan[0] >= 1.0
                     and publishers[0].get_subscription_count() > 0
@@ -774,7 +724,7 @@ def execute(
                         flush=True,
                     )
                     if scenario.name != "collision_home":
-                        requested.toggle()
+                        requested.toggle("follow")
                 elapsed = (
                     evidence.moment() - beginning if beginning is not None else 0.0
                 )
@@ -800,8 +750,7 @@ def execute(
                     and elapsed >= 12.0
                     and not home_cancelled
                 ):
-                    if pursuit[0].requested():
-                        requested.toggle()
+                    requested.stop()
                     home_cancelled = True
                 if (
                     (
@@ -809,12 +758,10 @@ def execute(
                         or (scenario.name == "collision_home" and elapsed >= 36.0)
                     )
                     and not home_sent
-                    and recovery_state == "ready"
                     and (trigger is None or bool(evidence._events["recovered"]))
-                    and home is not None
-                    and home.available()
+                    and requested.available()
                 ):
-                    home.home()
+                    requested.toggle("home")
                     home_sent = True
                 if scenario.name == "collision_home" and elapsed < 36.0:
                     publishers[2].publish(velocity(*manual(scenario, elapsed)))
@@ -825,7 +772,6 @@ def execute(
                 for publisher, speeds in zip(publishers[:2], velocities, strict=True):
                     publisher.publish(velocity(speeds[0], speeds[1]))
                 rclpy.spin_once(node, timeout_sec=0.02)
-                requested.expire()
             completed = (
                 beginning is not None
                 and evidence.moment() - beginning >= scenario.duration
@@ -837,13 +783,15 @@ def execute(
                 publisher.publish(Twist())
             rclpy.spin_once(node, timeout_sec=0.05)
         finally:
+            if node.context.ok():
+                shutdown(requested, lambda: rclpy.spin_once(node, timeout_sec=0.01))
             home_listeners.clear()
             for subscription in subscriptions:
                 node.destroy_subscription(subscription)
             node.destroy_node()
             try_shutdown()
             if process.poll() is None:
-                os.killpg(process.pid, signal.SIGINT)
+                process.send_signal(signal.SIGINT)
             try:
                 process.wait(timeout=20)
             except subprocess.TimeoutExpired:
@@ -880,7 +828,7 @@ def execute(
         metrics.update(probe.report(output, duration))
         if not metrics["matched_commands"]:
             failures.append("No velocity command matched a scored frame")
-    if home is not None:
+    if home_buffer is not None:
         with (output / "localization.jsonl").open("w") as stream:
             for entry in trace:
                 stream.write(json.dumps(entry) + "\n")

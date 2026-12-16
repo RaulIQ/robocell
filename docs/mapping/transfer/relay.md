@@ -51,8 +51,7 @@ had zero exclusive readers throughout this interval.
 
 The default cube launch uses the camera component. The same applies
 to depth mapping and follow runs that start the RGB-D container.
-The standalone workshop and lidar runs without camera components
-keep direct publication. To compare direct delivery, set
+The standalone workshop publishes directly. To compare direct delivery, set
 `ROBOCELL_CAMERA_RELAY=false` before `docker compose up` or pass
 `camera_relay:=false` to the mapping or follow launch.
 

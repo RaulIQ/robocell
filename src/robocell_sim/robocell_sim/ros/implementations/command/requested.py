@@ -7,6 +7,7 @@ from typing import final, override
 
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.time import Time
 from std_msgs.msg import Bool
 
 from robocell_sim.display.interfaces.follow_view import FollowView
@@ -55,6 +56,13 @@ class Requested(FollowRequest):
 
     @override
     def search(self, message: PoseStamped) -> None:
+        if (
+            self._target
+            and not self._pursuit[0].searching()
+            and Time.from_msg(message.header.stamp)
+            < Time.from_msg(self._target[-1][0].header.stamp)
+        ):
+            return
         pursuit = self._pursuit[0].seek(
             changed=not self._target or self._target[-1][0].pose.position != message.pose.position
         )
@@ -104,6 +112,12 @@ class Requested(FollowRequest):
             self.toggle()
 
     @override
-    def expire(self) -> None:
+    def released(self) -> bool:
+        return self._pursuit[0].released()
+
+    @override
+    def update(self) -> None:
         if self._target and time.monotonic() - self._target[-1][1] >= _TIMEOUT:
             self.lose("stale")
+        elif self._pursuit[0].stopping():
+            self._transition()

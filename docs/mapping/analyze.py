@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure recorded SLAM poses, loop constraints and occupancy geometry."""
+"""Measure recorded odometry and RGB-D occupancy geometry."""
 
 import argparse
 import hashlib
@@ -21,10 +21,9 @@ from rosidl_runtime_py.utilities import get_message
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("recording", type=Path)
-parser.add_argument("--scan-source", choices=("lidar", "depth"), default="lidar")
 args = parser.parse_args()
-scan_topic = "/scan" if args.scan_source == "lidar" else "/scan/slam"
-heights = (0.132, 0.132) if args.scan_source == "lidar" else (0.02, 0.4)
+scan_topic = "/scan/slam"
+heights = (0.02, 0.4)
 connection = sqlite3.connect(args.recording / "bag/bag_0.db3")
 topics = {
     id: (name, get_message(typename))
@@ -56,9 +55,6 @@ for topic, data in connection.execute(
         "/ground_truth/odom",
         "/odometry/filtered",
         "/visual/odometry",
-        "/pose",
-        "/slam_toolbox/graph_visualization",
-        "/scan",
         "/scan/slam",
     }:
         records.setdefault(name, []).append(deserialize_message(data, cls))
@@ -91,7 +87,7 @@ estimates = {
     name: np.array([row(message) for message in records[topic]])
     for name, topic in (
         ("ekf", "/odometry/filtered"),
-        ("slam", "/visual/odometry" if args.scan_source == "depth" else "/pose"),
+        ("visual", "/visual/odometry"),
     )
 }
 
@@ -137,79 +133,6 @@ def summary(rows):
     }
 
 
-def graph(message):
-    nodes = {
-        marker.id: (marker.pose.position.x, marker.pose.position.y)
-        for marker in message.markers
-        if marker.ns == "slam_toolbox" and marker.action == 0
-    }
-    edges = []
-    for marker in message.markers:
-        if marker.ns != "slam_toolbox_edges" or marker.id != 0:
-            continue
-        for earlier, later in zip(marker.points[::2], marker.points[1::2]):
-            ends = tuple(
-                min(
-                    nodes,
-                    key=lambda id: math.dist(nodes[id], (point.x, point.y)),
-                )
-                for point in (earlier, later)
-            )
-            if all(
-                math.dist(nodes[id], (point.x, point.y)) < 1e-6
-                for id, point in zip(ends, (earlier, later))
-            ):
-                edges.append(ends)
-    return nodes, edges
-
-
-constraints = []
-revisions = []
-seen = {}
-for message in records.get("/slam_toolbox/graph_visualization", []):
-    nodes, edges = graph(message)
-    changed = [
-        (id, math.dist(point, seen[id]))
-        for id, point in nodes.items()
-        if id in seen and math.dist(point, seen[id]) > 1e-6
-    ]
-    if changed:
-        revisions.append(
-            {
-                "stamp": message.markers[-1].header.stamp.sec
-                + message.markers[-1].header.stamp.nanosec * 1e-9,
-                "nodes": len(changed),
-                "maximum_m": max(distance for _, distance in changed),
-                "ids": [id for id, _ in changed],
-            }
-        )
-    seen.update(nodes)
-    long = [edge for edge in edges if abs(edge[0] - edge[1]) >= 40]
-    if long:
-        constraints.append(
-            {
-                "stamp": message.markers[-1].header.stamp.sec
-                + message.markers[-1].header.stamp.nanosec * 1e-9,
-                "nodes": len(nodes),
-                "edges": len(edges),
-                "constraints": long,
-            }
-        )
-saved = json.loads((args.recording / "graph.json").read_text())
-nodes = {id: (x, y) for id, _, x, y, _ in saved["nodes"]}
-edges = saved["edges"]
-optimized = np.array(
-    [(time, x, y, heading) for _, time, x, y, heading in saved["nodes"]]
-)
-online = {
-    round(stamp(message) * 1e9): row(message)
-    for message in records.get("/pose", [])
-}
-corrections = [
-    math.dist((x, y), online[round(time * 1e9)][1:3])
-    for _, time, x, y, _ in saved["nodes"]
-    if round(time * 1e9) in online
-]
 config = yaml.safe_load((args.recording / "workshop.yaml").read_text())
 image = np.array(Image.open(args.recording / config["image"]))
 indices = np.column_stack(np.where(image == 0))
@@ -254,18 +177,9 @@ for geom in range(model.ngeom):
             np.linalg.norm(np.maximum(delta, 0), axis=1)
             + np.minimum(np.max(delta, axis=1), 0)
         )
-        distances.append(
-            np.maximum(distance, 0)
-            if args.scan_source == "depth"
-            else np.abs(distance)
-        )
     else:
         distance = np.linalg.norm(local[:, :2], axis=1) - size[0]
-        distances.append(
-            np.maximum(distance, 0)
-            if args.scan_source == "depth"
-            else np.abs(distance)
-        )
+    distances.append(np.maximum(distance, 0))
 surface = np.min(np.array(distances), axis=0)
 result = {
     "scan_age": {
@@ -281,29 +195,7 @@ result = {
         "source": "fixed initial workshop pose, no trajectory fitting",
     },
     "ekf": summary(estimates["ekf"]),
-    "slam_online": summary(estimates["slam"]),
-    "optimized_graph": summary(optimized) if len(optimized) else None,
-    "loop_graph": {
-        "historical_pose_revisions": revisions,
-        "final_correction_maximum_m": max(corrections) if corrections else None,
-        "online_graph_stamp_matches": len(corrections),
-        "nodes": len(nodes),
-        "edges": len(edges),
-        "long_constraint_snapshots": len(constraints),
-        "first": constraints[0] if constraints else None,
-        "last": constraints[-1] if constraints else None,
-    },
-    "route": {
-        "truth_length_m": float(
-            np.sum(np.linalg.norm(np.diff(truth[:, 1:3], axis=0), axis=1))
-        ),
-        "truth_return_distance_m": float(
-            np.linalg.norm(truth[-1, 1:3] - truth[0, 1:3])
-        ),
-        "truth_return_heading_deg": float(
-            np.degrees(math.remainder(truth[-1, 3] - truth[0, 3], math.tau))
-        ),
-    },
+    "visual_odometry": summary(estimates["visual"]),
     "map": {
         "width": image.shape[1],
         "height": image.shape[0],
@@ -317,29 +209,14 @@ result = {
         ).hexdigest(),
     },
     "limitations": [
-        "Online SLAM poses are not retrospectively corrected after loop constraints",
+        "Visual odometry is evaluated before map corrections",
         "Nearest-surface occupancy residuals do not measure unobserved map completeness",
         "Fixed initial alignment, no fitting to ground truth",
     ],
 }
-(args.recording / "constraints.json").write_text(
-    json.dumps(constraints, indent=2)
-)
-valid = (
-    bool(constraints)
-    and bool(revisions)
-    and len(corrections) == len(saved["nodes"])
-)
 result["validation"] = {
-    "loop_constraints_and_optimization": (
-        valid if args.scan_source == "lidar" else None
-    ),
     "raw_scans_remain_fresh": min(ages) >= -0.02 and max(ages) < 0.5,
-    "pose_rmse_below_10cm": (
-        result["ekf" if args.scan_source == "depth" else "slam_online"][
-            "position_rmse_m"
-        ] < 0.1
-    ),
+    "pose_rmse_below_10cm": result["ekf"]["position_rmse_m"] < 0.1,
     "map_surface_p95_below_15cm": result["map"]["surface_p95_m"] < 0.15,
 }
 (args.recording / "analysis.json").write_text(json.dumps(result, indent=2))
@@ -361,13 +238,6 @@ axes[0].legend()
 for name, rows in estimates.items():
     errors = residuals(rows)
     axes[1].plot(errors[:, 0], errors[:, 1], label=name.upper())
-if revisions:
-    axes[1].axvline(
-        revisions[0]["stamp"],
-        color="0.4",
-        linestyle="--",
-        label="First historical pose optimization",
-    )
 axes[1].set(
     xlabel="Simulation time (s)",
     ylabel="Position error (m)",

@@ -1,5 +1,7 @@
 """Tests for safety and following metrics derived from recorded evidence."""
 
+from dataclasses import replace
+
 from hamcrest import assert_that, close_to, equal_to, has_item, not_
 
 from docs.following.metrics import (
@@ -8,12 +10,18 @@ from docs.following.metrics import (
     State,
     gates,
     hidden,
-    passage,
     measure,
+    passage,
     reaction,
     stopping,
 )
-from docs.following.scenarios import LIMITS, Limits, Scenario, collision_return, corridor
+from docs.following.scenarios import (
+    LIMITS,
+    Limits,
+    Scenario,
+    collision_return,
+    corridor,
+)
 
 
 def sample(moment: float, speed: float, separation: float = 1.0) -> Sample:
@@ -125,6 +133,22 @@ def test_map_expansion_rejects_direct_goals_without_a_frontier() -> None:
         ),
         equal_to(["map expansion did not use a reachable frontier goal"]),
         "the map expansion gates accepted direct goals alone",
+    )
+
+
+def test_home_return_records_a_temporary_localization_error() -> None:
+    """A later correction cannot hide a position error during the turn."""
+    samples = [
+        sample(0.1, 0.0),
+        replace(sample(17.37, 0.0), map_error=0.263),
+        replace(sample(38.12, 0.0), map_error=0.007),
+    ]
+    assert_that(
+        measure(Scenario("home_return", 45.0, (), None), samples, {}).get(
+            "peak_map_error_m"
+        ),
+        equal_to(0.263),
+        "the report lost the largest measured localization error",
     )
 
 

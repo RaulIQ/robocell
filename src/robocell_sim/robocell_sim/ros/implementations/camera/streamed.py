@@ -63,7 +63,7 @@ class Streamed(Report):
         )
 
     @contextmanager
-    def streaming(self) -> Generator["Streamed"]:
+    def streaming(self, *, timeout: float = 5.0) -> Generator["Streamed"]:
         """Run the renderer until the simulation releases this resource."""
         worker = threading.Thread(target=self.show, daemon=True)
         worker.start()
@@ -71,7 +71,10 @@ class Streamed(Report):
             yield self
         finally:
             self._offer(None)
-            worker.join()
+            worker.join(timeout=timeout)
+            if worker.is_alive():
+                message = "Camera thread did not stop before ROS shutdown"
+                raise RuntimeError(message)
 
     def show(self) -> None:
         """Render snapshots with OpenGL resources local to this thread."""

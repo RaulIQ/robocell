@@ -1,8 +1,5 @@
 """Tests for operator cancellation of target following."""
 
-from dataclasses import dataclass
-from typing import final
-
 import pytest
 from action_msgs.msg import GoalStatus
 from hamcrest import assert_that, equal_to
@@ -12,22 +9,7 @@ from robocell_sim.ros.implementations.command.requested import Requested
 from robocell_sim.ros.messages import PoseStamped
 from std_msgs.msg import String
 
-
-@final
-@dataclass(frozen=True)
-class View:
-    """Capture follow button labels."""
-
-    labels: list[str]
-
-    def button(self, text: str) -> None:
-        self.labels.append(text)
-
-    def status(self, text: str) -> None:
-        pass
-
-    def enabled(self, *, value: bool) -> None:
-        pass
+from test.labels import View
 
 
 @pytest.mark.parametrize(

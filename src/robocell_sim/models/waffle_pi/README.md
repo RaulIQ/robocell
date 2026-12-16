@@ -17,8 +17,10 @@ and it reuses the STL meshes of that package under the Apache 2.0 license in
    merging the fixed camera links into `base_link`.
 3. Replaced the box casters, which float above the floor in the URDF,
    with frictionless spheres that touch it.
-4. Added `velocity` actuators `wheel_left` and `wheel_right`, in radians per second,
-   limited to 7.88 rad/s, which is the 0.26 m/s top speed over the 0.033 m wheel radius.
+4. Added velocity servos `wheel_left` and `wheel_right` with targets limited
+   to 7.88 rad/s, which gives 0.26 m/s at the 0.033 m wheel radius.
+   The MuJoCo actuators filter the velocity targets with a 0.1 s time constant
+   to limit camera pitch during acceleration and braking.
 5. Added an estimated `armature` of 0.005 to the wheel joints for the gearbox inertia
    and switched to the `implicitfast` integrator, since without both the light wheels
    and their velocity servos made the simulation unstable.
@@ -36,4 +38,6 @@ expanded by `xacro` with an empty `namespace`, with its mesh paths pointed at
 `package://robocell_sim/models/waffle_pi/assets/`,
 so that MuJoCo and RViz load the same STL files.
 `test/test_waffle_pi_urdf.py` checks that both descriptions name the same wheel joints
-and place the lidar, the camera and the IMU alike.
+and place the sensor bodies alike. The `base_scan` housing is passive.
+Its original mesh, collision geometry, 114 g mass and inertia keep the
+chassis balanced. The D415 provides all range measurements.

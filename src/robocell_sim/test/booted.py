@@ -41,7 +41,10 @@ class Booted(Boot):
         self.processes(starts)
         self.viewer()
         self.environment()
-        runpy.run_path(str(Path(__file__).parents[1] / "robocell_sim/main.py"))
+        runpy.run_path(
+            str(Path(__file__).parents[1] / "robocell_sim/main.py"),
+            run_name="__main__",
+        )
         return (len(queues), starts, [queue.qsize() for queue in queues])
 
     @override
@@ -73,8 +76,8 @@ class Booted(Boot):
         self._patch.setattr(
             rclpy,
             "init",
-            lambda: initialize(
-                domain_id=secrets.SystemRandom().randint(0, 101)
+            lambda **options: initialize(
+                domain_id=secrets.SystemRandom().randint(0, 101), **options
             ),
         )
 
@@ -88,7 +91,6 @@ class Booted(Boot):
             lambda model, _data, **_keywords: contextlib.nullcontext(
                 SimpleNamespace(
                     user_scn=mujoco.MjvScene(model, 1000),
-                    set_texts=lambda *_texts: None,
                     is_running=lambda: next(steps),
                     lock=contextlib.nullcontext,
                     sync=lambda state_only=False: None,
@@ -116,8 +118,5 @@ class Booted(Boot):
             [
                 "main.py",
                 *self._flags,
-                "--ros-args",
-                "-p",
-                f"lidar_port:={self._directory / 'lidar'}",
             ],
         )

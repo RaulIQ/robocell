@@ -183,6 +183,33 @@ def test_follow_costmaps_accept_scan_points_above_the_floor() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("localize", "recover", "expected"),
+    [
+        ("true", "false", "true"),
+        ("false", "true", "true"),
+        ("false", "false", "false"),
+    ],
+)
+def test_follow_starts_slam_for_depth_localization_or_recovery(
+    localize: str, recover: str, expected: str,
+) -> None:
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
+    context = LaunchContext()
+    context.launch_configurations.update(localize=localize, recover=recover)
+    context.launch_configurations["slam"] = perform_substitutions(
+        context, parse_substitution(launch.findall("./arg[@name='slam']")[0].attrib["default"])
+    )
+    group = launch.findall(
+        "./group/include[@file='$(find-pkg-share robocell_sim)/launch/rtabmap.launch.xml']/.."
+    )[0]
+    assert_that(
+        perform_substitutions(context, parse_substitution(group.attrib["if"])),
+        equal_to(expected),
+        "the SLAM group did not match the requested follow profile",
+    )
+
+
 def test_follow_starts_without_a_mapping_process() -> None:
     """Following starts the workshop directly without a SLAM transform."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
@@ -527,7 +554,7 @@ def test_follow_can_start_slam_on_the_adapted_scan() -> None:
                 (
                     "$(var slam)",
                     {"from": "/scan/slam", "to": "/scan/navigation"},
-                    ("$(find-pkg-share robocell_sim)/launch/follow_slam.launch.xml"),
+                    ("$(find-pkg-share robocell_sim)/launch/rtabmap.launch.xml"),
                 )
             ]
         ),
@@ -721,34 +748,6 @@ def test_follow_composes_the_camera_pipeline_in_the_rgbd_container() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("source", "slam", "cube", "expected"),
-    [
-        ("lidar", "true", "true", "true"),
-        ("lidar", "true", "false", "false"),
-        ("lidar", "false", "true", "true"),
-        ("lidar", "false", "false", "false"),
-        ("depth", "true", "true", "false"),
-        ("depth", "true", "false", "false"),
-        ("depth", "false", "true", "true"),
-        ("depth", "false", "false", "true"),
-    ],
-)
-def test_follow_starts_a_container_only_when_the_camera_needs_one(
-    source: str, slam: str, cube: str, expected: str
-) -> None:
-    """Depth SLAM supplies its own container and lidar only needs one for the cube."""
-    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
-    condition = launch.findall("./node_container[@name='rgbd_container']")[0].attrib["if"]
-    context = LaunchContext()
-    context.launch_configurations.update(scan_source=source, slam=slam, fake_target=cube)
-    assert_that(
-        perform_substitutions(context, parse_substitution(condition)).lower(),
-        equal_to(expected),
-        "the camera container was missing or duplicated",
-    )
-
-
 @pytest.mark.parametrize("cube", ["true", "false"])
 def test_follow_registers_depth_once_during_depth_slam(cube: str) -> None:
     """The cube and RTAB-Map must never both register the same image."""
@@ -769,32 +768,4 @@ def test_follow_registers_depth_once_during_depth_slam(cube: str) -> None:
         ),
         equal_to(1),
         "the camera did not have exactly one registration publisher",
-    )
-
-
-@pytest.mark.parametrize(
-    ("enabled", "source", "cube", "expected"),
-    [
-        ("true", "depth", "true", "true"),
-        ("true", "depth", "false", "true"),
-        ("true", "lidar", "true", "true"),
-        ("true", "lidar", "false", "false"),
-        ("false", "depth", "true", "false"),
-    ],
-)
-def test_follow_sends_the_simulator_to_the_relay_only_with_a_camera_container(
-    enabled: str, source: str, cube: str, expected: str
-) -> None:
-    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
-    context = LaunchContext()
-    context.launch_configurations.update(camera_relay=enabled, fake_target=cube, scan_source=source)
-    for setting in launch.findall("./let"):
-        context.launch_configurations[setting.attrib["name"]] = perform_substitutions(
-            context, parse_substitution(setting.attrib["value"])
-        )
-    active = launch.findall("./include/arg[@name='relay']")[0].attrib["value"]
-    assert_that(
-        perform_substitutions(context, parse_substitution(active)).lower(),
-        equal_to(expected),
-        "the simulator bypassed the camera component or published into an empty container",
     )

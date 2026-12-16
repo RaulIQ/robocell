@@ -42,7 +42,7 @@ Build the selected revision in an isolated Linux container with cgroup v2 and th
 ```sh
 database=$(mktemp -d)/rtabmap.db
 ros2 launch robocell_sim follow.launch.xml \
-  fake_target:=true scan_source:=depth slam:=true depth_cloud:=true \
+  fake_target:=true slam:=true depth_cloud:=true \
   interactive_rgbd:=true headless:=true rviz:=false teleop:=false \
   landmarks:=true seed:=205 duration:=160 rtabmap_database:="$database"
 ```

@@ -3,7 +3,7 @@
 <package format="3">
   <name>robocell_sim</name>
   <version>0.0.0</version>
-  <description>MuJoCo simulation of a TurtleBot3 Waffle Pi with odometry, lidar and camera</description>
+  <description>MuJoCo simulation of a TurtleBot3 Waffle Pi with odometry and an RGB-D camera</description>
   <maintainer email="raulalimbekov@gmail.com">RaulIQ</maintainer>
   <license>Apache-2.0</license>
 
@@ -40,7 +40,6 @@
   <exec_depend>rtabmap_util</exec_depend>
   <exec_depend>rviz2</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
-  <exec_depend>slam_toolbox</exec_depend>
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>std_srvs</exec_depend>
   <exec_depend>teleop_twist_keyboard</exec_depend>
