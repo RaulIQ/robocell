@@ -290,11 +290,16 @@ Depth SLAM launches enable visual fusion by default in `follow.launch.xml`
 or `mapping.launch.xml`. Set `visual_fusion:=false` for a wheel-only comparison.
 A successful RGB-D registration supplies forward velocity. The EKF takes yaw
 rate from the wheels and IMU.
-During straight forward slip, two recent camera frames that show little
-motion reduce the trust in wheel forward velocity. The relay preserves each
-visual measurement’s capture time, including during slip. The EKF keeps
-0.7 seconds of history to process delayed samples. The relay restores
-normal wheel weighting when camera evidence expires or tracking is lost.
+
+When the wheels indicate straight travel at 0.1 m/s or faster, two
+consecutive camera speeds below 0.04 m/s in magnitude confirm forward
+slip. Both frames must be at most 0.65 s old. Once slip is confirmed,
+a visual speed between 0.04 m/s and half the wheel speed leaves those
+two frames in place without refreshing them. At half the wheel speed
+or above, the relay immediately restores normal wheel weight. It also
+restores normal weight when either frame expires or tracking is lost.
+The EKF keeps 0.7 seconds of history to process visual measurements at
+their original capture times.
 
 Compare on fresh maps with the same seed and continuous mapping profile:
 
@@ -453,6 +458,51 @@ These runs show variation in drift at impact even with continuous
 tracking on retreat. A separate gap of 1.258 s occurred on the way
 Home in the Compose run. Seven consecutive reports contained no
 features. The robot still reached Home within the 0.25 m tolerance.
+
+### Wheel weight at pallet contact
+
+For [#228](https://github.com/RaulIQ/robocell/issues/228), a seed 175
+drive with the Compose settings first touched the pallet at 8.36 s.
+The relay raised the forward wheel variance from 0.0000071 to 1.0 at
+8.70 s. A camera speed of 0.0485 m/s captured at 8.630 s arrived 150 ms
+later. The wheels still reported 0.253 m/s. That single frame restored
+normal weight for ten wheel samples from 8.78 through 8.96 s. The next
+two stops raised the variance again at 8.98 s.
+
+Three paired replays used the same accepted visual velocities and wheel
+samples. One EKF received the recorded wheel variances and the other
+received the revised values. Only those ten samples differed. Peak
+forward displacement error relative to MuJoCo from contact until the
+reverse command fell from 19.0 cm to 11.8–12.3 cm. The replay omitted
+the IMU and measured displacement along the approach direction.
+
+Full `collision_home` drives used the command above with fresh output
+directories, ROS Jazzy, OSMesa and seed 175. The default profile left
+`CYCLONEDDS_URI` unset. The other used the value in `compose.yaml`.
+Each cell lists three peak EKF position errors against MuJoCo in centimetres.
+
+| Cyclone DDS | Before (e4a48c2) | Revised relay |
+| --- | --- | --- |
+| Default | 15.3, 12.2, 15.8 | 19.8, 14.8, 11.0 |
+| Compose | 18.9, 13.8, 18.4 | 16.3, 11.9, 12.9 |
+
+First contact occurred at 8.34–8.40 s. During the push, accepted visual
+velocities reached the observer 126–284 ms after capture. In the 12.9 cm
+drive, four estimates exceeded 0.04 m/s in magnitude after confirmation.
+Wheel variance stayed at 1.0 from 8.72 s until 12.20 s, when the wheels
+slowed for the retreat.
+
+An additional Compose drive overlapped the test suite. Three estimates
+arrived 0.76–0.97 s late around contact and exceeded the age limit.
+The relay kept normal wheel weight from contact at 8.32 s until 10.00 s.
+Peak error reached 46.1 cm. The 12.9 cm drive repeated this trial without
+the test load. All 13 drives finished within 12.3 cm of Home. These
+trials do not establish a DDS effect. Delays before the first two stops
+still allow drift to accumulate.
+
+In the separate camera outage test below, the relay restored normal
+wheel weight 0.50 s into the 1.5 s interruption at the pallet. It
+reduced wheel weight again 0.60 s after the interruption ended.
 
 ### Camera outage regression
 
