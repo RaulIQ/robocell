@@ -8,7 +8,7 @@ import subprocess
 from dataclasses import asdict
 from pathlib import Path
 
-from docs.following.execution import execute
+from docs.following.execution import execute, workshop_camera
 from docs.following.report import write
 from docs.following.scenarios import (
     LIMITS,
@@ -110,7 +110,7 @@ def main() -> int:
         "limits": asdict(LIMITS),
         "control": "ros",
         "profile": arguments.profile,
-        "interactive_rgbd": arguments.interactive_rgbd,
+        "interactive_rgbd": arguments.interactive_rgbd or all(map(workshop_camera, selected)),
         "robot_spawn": [-2.1, -2.5, 0.0],
         "target_spawn": [*target_origin(selected[0])[:2], 0.05 if selected[0].route else 0.2, 0.0],
         "show": arguments.show,

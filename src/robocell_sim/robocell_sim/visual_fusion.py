@@ -67,13 +67,11 @@ def fusion(node: Node) -> None:
             (sample for sample in reversed(history) if sample.stamp <= motion.stamp),
             None,
         )
-        if (
-            wheel is not None
-            and motion.stamp - wheel.stamp < 0.05
-            and stopped(wheel, motion)
-        ):
+        if wheel is None or motion.stamp - wheel.stamp >= 0.05:
+            evidence.clear()
+        elif stopped(wheel, motion):
             evidence.append(motion)
-        else:
+        elif len(evidence) < 2 or not stopped(wheel, motion, limit=wheel.forward / 2):
             evidence.clear()
         message.twist.covariance[0] = max(motion.variance, 0.0001)
         visuals.publish(message)

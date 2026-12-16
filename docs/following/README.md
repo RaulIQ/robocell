@@ -290,13 +290,20 @@ Depth SLAM launches enable visual fusion by default in `follow.launch.xml`
 or `mapping.launch.xml`. Set `visual_fusion:=false` for a wheel-only comparison.
 A successful RGB-D registration supplies forward velocity. The EKF takes yaw
 rate from the wheels and IMU.
-During straight forward slip, two recent camera frames that show little
-motion reduce the trust in wheel forward velocity. The relay preserves each
-visual measurement’s capture time, including during slip. The EKF keeps
-0.7 seconds of history to process delayed samples. The relay restores
-normal wheel weighting when camera evidence expires or tracking is lost.
 
-Compare on fresh maps with the same seed and continuous mapping profile:
+When the wheels indicate straight travel at 0.1 m/s or faster, two
+consecutive camera speeds below 0.04 m/s in magnitude confirm forward
+slip. Both frames must be at most 0.65 s old. Once slip is confirmed,
+a visual speed between 0.04 m/s and half the wheel speed leaves those
+two frames in place without refreshing them. At half the wheel speed
+or above, the relay immediately restores normal wheel weight. It also
+restores normal weight when either frame expires or tracking is lost.
+The EKF keeps 0.7 seconds of history to process visual measurements at
+their original capture times.
+
+Both `collision_home` commands use the operator's 14.7 Hz RGB-D profile
+at native resolution, including in headless mode. Compare on fresh maps
+with the same seed and continuous mapping profile:
 
 ```bash
 python -m docs.following.validate --scenario collision_home --no-recovery \
@@ -453,6 +460,87 @@ These runs show variation in drift at impact even with continuous
 tracking on retreat. A separate gap of 1.258 s occurred on the way
 Home in the Compose run. Seven consecutive reports contained no
 features. The robot still reached Home within the 0.25 m tolerance.
+
+### Wheel weight at pallet contact
+
+For [#228](https://github.com/RaulIQ/robocell/issues/228), a seed 175
+drive with the Compose settings first touched the pallet at 8.36 s.
+The relay raised the forward wheel variance from 0.0000071 to 1.0 at
+8.70 s. A camera speed of 0.0485 m/s captured at 8.630 s arrived 150 ms
+later. The wheels still reported 0.253 m/s. That single frame restored
+normal weight for ten wheel samples from 8.78 through 8.96 s. The next
+two stops raised the variance again at 8.98 s.
+
+Three paired replays used the same accepted visual velocities and wheel
+samples. One EKF received the recorded wheel variances and the other
+received the revised values. Only those ten samples differed. Peak
+forward displacement error relative to MuJoCo from contact until the
+reverse command fell from 19.0 cm to 11.8–12.3 cm. The replay omitted
+the IMU and measured displacement along the approach direction.
+
+The first full `collision_home` comparison used the original headless
+camera settings with fresh output directories, ROS Jazzy, OSMesa and
+seed 175. The default profile left `CYCLONEDDS_URI` unset.
+The other used the value in `compose.yaml`.
+Each cell lists three peak EKF position errors against MuJoCo in centimetres.
+
+| Cyclone DDS | Before (e4a48c2) | Revised relay |
+| --- | --- | --- |
+| Default | 15.3, 12.2, 15.8 | 19.8, 14.8, 11.0 |
+| Compose | 18.9, 13.8, 18.4 | 16.3, 11.9, 12.9 |
+
+First contact occurred at 8.34–8.40 s. During the push, accepted visual
+velocities reached the observer 126–284 ms after capture. In the 12.9 cm
+drive, four estimates exceeded 0.04 m/s in magnitude after confirmation.
+Wheel variance stayed at 1.0 from 8.72 s until 12.20 s, when the wheels
+slowed for the retreat.
+
+An additional Compose drive overlapped the test suite. Three estimates
+arrived 0.76–0.97 s late around contact and exceeded the age limit.
+The relay kept normal wheel weight from contact at 8.32 s until 10.00 s.
+Peak error reached 46.1 cm. The 12.9 cm drive repeated this trial without
+the test load. All 13 drives finished within 12.3 cm of Home. These
+trials do not establish a DDS effect. Delays before the first two stops
+still allow drift to accumulate.
+
+In the separate camera outage test below, the relay restored normal
+wheel weight 0.50 s into the 1.5 s interruption at the pallet. It
+reduced wheel weight again 0.60 s after the interruption ended.
+
+### Camera delay before slip detection
+
+The original headless drive requested a new image every 34 ms with
+shadows and reflections enabled. In a separate 18 s diagnostic drive
+on `3a61d4e`, all 16 logical CPUs reported about 544 MHz for two seconds
+around contact. The simulator publishes calibration after rendering
+each pair. For the frame captured at 8.726 s, the probe received that
+message 844 ms after capture. The odometry report arrived
+20 ms later. The relay correctly rejected the stale estimate. The first
+contact was at 8.34 s, wheel weight fell at 10.28 s and peak EKF error
+reached 55.4 cm.
+
+The pallet scenario now uses the same camera settings as the interactive
+cube workshop and the corridor scenario. The simulator requests a pair
+every 68 ms and skips shadows and reflections. In three short seed 175
+drives per profile, the median age of accepted visual velocities over
+the initial maneuver fell from 154–168 ms to 72–79 ms. One drive still
+had a 2.04 s gap before contact. These short drives ended before Home.
+
+Six full seed 175 drives alternated the two Cyclone DDS profiles on
+fresh maps. The table gives peak EKF error against MuJoCo through the
+retreat and the final distance to Home, in centimetres.
+
+| Cyclone DDS | Peak EKF error | Home distance |
+| --- | --- | --- |
+| Default | 7.41, 7.08, 10.35 | 11.22, 11.28, 11.18 |
+| Compose | 8.95, 7.08, 8.35 | 9.93, 11.30, 11.17 |
+
+Wheel weight fell 220–300 ms after contact and stayed low until retreat
+in all six drives. Median peak error was 7.88 cm, compared with 13.87 cm
+for the revised relay with the original camera settings. All six drives
+passed the 0.25 m Home check. The third default drive still had a 1.62 s
+gap in accepted visual velocities during retreat. The lighter rendering
+profile cannot guarantee timely estimates during CPU slowdowns.
 
 ### Camera outage regression
 

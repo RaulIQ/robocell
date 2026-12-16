@@ -2,6 +2,7 @@
 
 import math
 
+import pytest
 from geometry_msgs.msg import TransformStamped, Twist  # type: ignore[import-untyped]
 from hamcrest import assert_that, close_to, equal_to
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]
@@ -201,6 +202,22 @@ def test_headless_corridor_uses_the_interactive_workshop_camera_profile() -> Non
         "interactive_rgbd:=true" in launch(corridor(), 201, False, slam=True),
         equal_to(True),
         "the corridor ran with a different camera cadence from the operator's workshop",
+    )
+
+
+@pytest.mark.parametrize("fusion", [False, True])
+@pytest.mark.parametrize("interactive", [False, True])
+def test_pallet_drives_use_the_workshop_camera_with_and_without_fusion(
+    fusion: bool, interactive: bool
+) -> None:
+    """Keep the same camera cadence for both sides of the drift comparison."""
+    assert_that(
+        launch(
+            collision_return(), 175, False, slam=True, recovery=False,
+            depth_cloud=True, visual_fusion=fusion, interactive=interactive,
+        ).count("interactive_rgbd:=true"),
+        equal_to(1),
+        "the headless pallet drive did not use the workshop camera exactly once",
     )
 
 

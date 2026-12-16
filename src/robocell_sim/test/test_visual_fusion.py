@@ -54,19 +54,18 @@ def _outputs(node: Node) -> tuple[list[int], list[float]]:
     return visuals, wheels
 
 
-def _drive(node: Node) -> None:
+def _drive(node: Node, wheel: float, speeds: tuple[float, float, float]) -> None:
     receive = {s.topic_name: s.callback for s in node.subscriptions}
-    for moment, speed in (
-        (9_910_000_000, 0.0),
-        (10_000_000_000, 0.0),
-        (10_040_000_000, 0.17),
+    for moment, speed in zip(
+        (9_910_000_000, 10_000_000_000, 10_040_000_000), speeds, strict=True
     ):
-        receive["/wheel/odometry"](_motion(moment, 0.18))
+        receive["/wheel/odometry"](_motion(moment, wheel))
         image = _motion(moment, speed)
         info = OdomInfo(header=image.header, inliers=57, lost=False)
         receive["/odom_info"](info)
         receive["/visual/odometry"](image)
-    receive["/wheel/odometry"](_motion(10_045_000_000, 0.18))
+    for moment in (10_045_000_000, 10_570_000_000):
+        receive["/wheel/odometry"](_motion(moment, wheel))
 
 
 def _replay(
@@ -90,14 +89,45 @@ def _replay(
 def test_slip_and_release_keep_the_camera_timestamps(delay: int) -> None:
     """A delayed stop must precede the next moving frame in the EKF."""
     assert_that(
-        _replay(delay, _drive, (3, 4)),
+        _replay(delay, lambda node: _drive(node, 0.18, (0.0, 0.0, 0.17)), (3, 5)),
         equal_to(
             (
                 [9_910_000_000, 10_000_000_000, 10_040_000_000],
-                [0.0002, 0.0002, 1.0, 0.0002],
+                [0.0002, 0.0002, 1.0, 0.0002, 0.0002],
             )
         ),
         "fusion changed capture time or failed to restore wheel confidence",
+    )
+
+
+def _impact(speeds: tuple[float, float, float]) -> list[float]:
+    return _replay(190, lambda node: _drive(node, 0.253, speeds), (3, 5))[1]
+
+
+def test_one_noisy_frame_cannot_cancel_or_extend_confirmed_slip() -> None:
+    """Keep both stops until the older capture expires during an outage."""
+    assert_that(
+        _impact((-0.012, 0.005, 0.0485)),
+        equal_to([0.0002, 0.0002, 1.0, 1.0, 0.0002]),
+        "a noisy frame cancelled or extended the two recorded stops",
+    )
+
+
+def test_one_noisy_frame_cannot_join_two_isolated_stops() -> None:
+    """Require consecutive stops before reducing wheel trust."""
+    assert_that(
+        _impact((-0.012, 0.0485, 0.005)),
+        equal_to([0.0002] * 5),
+        "an ambiguous speed helped establish wheel slip",
+    )
+
+
+def test_motion_at_half_the_wheel_speed_restores_wheel_trust() -> None:
+    """Release confirmed slip as soon as the camera sees substantial travel."""
+    assert_that(
+        _impact((-0.012, 0.005, 0.1265)),
+        equal_to([0.0002, 0.0002, 1.0, 0.0002, 0.0002]),
+        "renewed motion did not restore wheel trust",
     )
 
 

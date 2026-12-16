@@ -289,6 +289,11 @@ def collector(scenario: Scenario) -> Collector:
     )
 
 
+def workshop_camera(scenario: Scenario) -> bool:
+    """Keep the operator's RGB-D cadence for corridor and pallet drives."""
+    return bool(scenario.route) or scenario.name == "collision_home"
+
+
 def launch(
     scenario: Scenario,
     seed: int,
@@ -301,6 +306,7 @@ def launch(
     database: Path | None = None,
     depth_cloud: bool | None = None,
     visual_fusion: bool = False,
+    interactive: bool = False,
 ) -> list[str]:
     """Build the bounded production launch command for one scenario."""
     obstacle = obstacle_origin(scenario)
@@ -313,7 +319,8 @@ def launch(
         "robocell_sim",
         "follow.launch.xml",
         "fake_target:=true",
-        *(["corridor:=true", "interactive_rgbd:=true"] if scenario.route else []),
+        *(["corridor:=true"] if scenario.route else []),
+        *(["interactive_rgbd:=true"] if interactive or workshop_camera(scenario) else []),
         *(["search_timeout:=2.0"] if scenario.name == "corner_timeout" else []),
         *(["corner:=true"] if scenario.name in {"corner_reacquisition", "corner_timeout", "corner_cancel", "blocked_search"} else []),
         f"fake_obstacle:={'true' if scenario.name in {'crossing_obstacle', 'loss_recovery'} else 'false'}",
@@ -366,10 +373,9 @@ def execute(
         recovery=recovery,
         depth_cloud=depth_cloud,
         visual_fusion=visual_fusion,
+        interactive=interactive,
         database=database if database is not None else output / "rtabmap.db",
     )
-    if interactive and not scenario.route:
-        commandline.append("interactive_rgbd:=true")
     if profile:
         commandline.append("profile:=true")
     (output / "command.txt").write_text(shlex.join(commandline) + "\n")

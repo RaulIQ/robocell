@@ -29,12 +29,12 @@ def trusted(visual: Velocity, inliers: int, lost: bool) -> bool:
     )
 
 
-def stopped(wheel: Velocity, visual: Velocity) -> bool:
-    """Detect encoders reporting straight travel while the camera is stationary."""
+def stopped(wheel: Velocity, visual: Velocity, *, limit: float = 0.04) -> bool:
+    """Detect straight wheel travel with visual speed below the given limit."""
     return (
         wheel.forward >= 0.1
         and abs(wheel.yaw) < 0.2
-        and abs(visual.forward) < 0.04
+        and abs(visual.forward) < limit
         and abs(visual.yaw) < 0.2
     )
 
