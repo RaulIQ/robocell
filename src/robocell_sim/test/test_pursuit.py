@@ -1,7 +1,39 @@
 """Tests for safe following transitions around target loss and cancellation."""
 
+import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
+from robocell_sim.robot.interfaces.pursuing import Stage
+
+
+@pytest.mark.parametrize(
+    ("stage", "released"),
+    [
+        ("idle", True),
+        ("pending", False),
+        ("active", False),
+        ("viewpoint", False),
+        ("arrived", True),
+        ("blocked", True),
+    ],
+)
+def test_stopping_releases_navigation_only_after_the_goal_ends(
+    stage: Stage, released: bool,
+) -> None:
+    pursuit = Pursuit(_intent="follow", _stage=stage, _visible=True)
+    assert_that(
+        pursuit.toggle().released(),
+        equal_to(released),
+        "Home did not respect the remaining navigation goal",
+    )
+
+
+def test_follow_waiting_for_a_target_cannot_release_navigation() -> None:
+    assert_that(
+        Pursuit(_intent="follow", _stage="idle", _visible=False).released(),
+        equal_to(False),
+        "Follow relinquished navigation while waiting for a target",
+    )
 
 
 def test_pursuit_resumes_only_with_a_fresh_observation_after_target_loss() -> (

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import final, override
 
 from ament_index_python.packages import get_package_share_directory
+from nav2_msgs.action import NavigateToPose
 from rclpy.time import Time
 from tf2_geometry_msgs import do_transform_pose_stamped  # type: ignore[import-untyped]
 
@@ -17,10 +18,16 @@ from robocell_sim.ros.messages import (
     TransformException,
 )
 
-HOME_CONTROLLER = "HomePath"
-HOME_TREE = f"{get_package_share_directory('robocell_sim')}/config/home.xml"
 HOME_MAP_TIMEOUT = 3_000_000_000
 HOME_MAP_SKEW = 500_000_000
+
+
+def goal(pose: PoseStamped) -> NavigateToPose.Goal:
+    """Select the Home behavior tree that routes the robot to its start pose."""
+    return NavigateToPose.Goal(
+        pose=pose,
+        behavior_tree=f"{get_package_share_directory('robocell_sim')}/config/home.xml",
+    )
 
 
 @final

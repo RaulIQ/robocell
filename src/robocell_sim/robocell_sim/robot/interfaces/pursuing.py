@@ -36,3 +36,7 @@ class Pursuing(Protocol):
     def requested(self) -> bool:
         """Tell the panel whether the operator has requested following."""
         ...
+
+    def released(self) -> bool:
+        """Tell whether Home can take over navigation."""
+        ...

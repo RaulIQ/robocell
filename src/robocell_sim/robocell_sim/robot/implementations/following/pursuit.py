@@ -61,3 +61,7 @@ class Pursuit(Pursuing):
     @override
     def requested(self) -> bool:
         return self._intent == "follow"
+
+    @override
+    def released(self) -> bool:
+        return not self.requested() and self._stage in {"idle", "arrived", "blocked"}

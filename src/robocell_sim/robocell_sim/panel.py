@@ -27,21 +27,13 @@ from robocell_sim.display.implementations.control.layout import Layout, controls
 from robocell_sim.display.implementations.control.readings import Readings
 from robocell_sim.robot.implementations.command.held import Held
 from robocell_sim.robot.implementations.detection.recent import Recent
-from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.ros.implementations.clock.spinning import Spinning
 from robocell_sim.ros.implementations.clock.timed import Timed
-from robocell_sim.ros.implementations.command.homed import (
-    HOME_CONTROLLER,
-    HOME_MAP_SKEW,
-    HOME_MAP_TIMEOUT,
-    HOME_TREE,
-    Homed,
-)
+from robocell_sim.ros.implementations.command import homed
+from robocell_sim.ros.implementations.command.follow import follow
 from robocell_sim.ros.implementations.command.manual import Manual, Twist
-from robocell_sim.ros.implementations.command.navigated import Navigated
-from robocell_sim.ros.implementations.command.requested import Requested, session
 from robocell_sim.ros.implementations.settings.declared import Declared
-from robocell_sim.ros.interfaces.follow_request import String
+from robocell_sim.ros.interfaces.follow_request import FollowRequest, String
 from robocell_sim.ros.messages import (
     Buffer,
     PoseStamped,
@@ -93,12 +85,8 @@ window = tk.Tk()
 frame, linear, angular, status = Layout(window)()
 selection = tk.StringVar(window, value="Robot")
 selected: list[Topic] = [topic]
-target: list[tuple[PoseStamped, float]] = []
-goals: list[tuple[ClientGoalHandle, bool]] = []
-pursuit = [Pursuit(_intent="stop", _stage="idle", _visible=False)]
 following = ttk.Label(frame)
-actions: list[Navigated] = []
-requests: list[Requested] = []
+requests: list[FollowRequest] = []
 home_updates: list[Callable[[], None]] = []
 home_stops: list[Callable[[], None]] = []
 focused = threading.Event()
@@ -123,12 +111,6 @@ def select() -> None:
     selected[0] = (
         cube if cube is not None and selection.get() == "Cube" else topic
     )
-
-
-def transition() -> None:
-    """Apply the new follow state when the Nav2 client is present."""
-    if actions:
-        actions[0].transition()
 
 
 def focus(_event: tk.Event[tk.Misc]) -> None:
@@ -200,40 +182,22 @@ def close() -> None:
 
 keys = Keyboard(window, commands, (focused, releases), publish)
 controls(frame, keys, stop)
-if cube is not None:
+if cube is not None and navigation is not None:
     for column, name in enumerate(("Robot", "Cube")):
         ttk.Radiobutton(
             frame, text=name, value=name, variable=selection, command=select
         ).grid(row=7, column=column, sticky="w", pady=(12, 0))
     follow_button = ttk.Button(frame, text="Follow cube")
     view = Labeled(following, follow_button)
-    requested = Requested(target, pursuit, view, session(node, pursuit, transition))
+    requested = follow(node, navigation, view, keys.stop, events.callback)
     requests.append(requested)
     follow_button.configure(command=requested.toggle)
-    node.create_subscription(
-        PoseStamped, "/goal_update", events.callback(requested.observe), 1
-    )
-    node.create_subscription(
-        String, "/target/status", events.callback(requested.status), 1
-    )
-    if navigation is not None:
-        actions.append(
-            Navigated(
-                navigation,
-                (target, goals, pursuit),
-                view,
-                (keys.stop, requested.lose, events.callback,
-                 node.create_publisher(PoseStamped, "/follow/failed_viewpoint", 1).publish),
-            )
-        )
-    node.create_subscription(PoseStamped, "/follow/search_goal", events.callback(requested.search), 1)
-    node.create_subscription(String, "/follow/search_status", events.callback(requested.status), 1)
     follow_button.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(8, 0))
     following.grid(row=9, column=0, columnspan=2, sticky="w")
 
 
 def configure_home(
-    buffer: Buffer, navigation: ActionClient, requested: Requested, view: Labeled
+    buffer: Buffer, navigation: ActionClient, requested: FollowRequest, view: Labeled
 ) -> None:
     """Connect Home to the panel and coordinate ownership of Nav2."""
     home_button = ttk.Button(frame, text="Home")
@@ -283,7 +247,7 @@ def configure_home(
         home_view.button("Home")
         home_view.enabled(value=slam)
         home_view.status(message if slam else "SLAM unavailable")
-        if pursuit[0] != pursuit[0].goal("pending"):
+        if requested.released():
             view.enabled(value=True)
 
     def cancel_home(*, retry: bool = False) -> None:
@@ -372,7 +336,7 @@ def configure_home(
         if recovery != "ready":
             home_view.status("Home paused for localization")
             return
-        if pursuit[0] != pursuit[0].goal("idle"):
+        if not requested.released():
             view.enabled(value=False)
             return
         if not navigation.server_is_ready():  # type: ignore[no-untyped-call]
@@ -382,13 +346,9 @@ def configure_home(
         home_pending = True
         destination = home_queue.pop()
         home_view.status("Returning home")
-        navigation.send_goal_async(
-            NavigateToPose.Goal(
-                pose=destination,
-                controller_id=HOME_CONTROLLER,
-                behavior_tree=HOME_TREE,
-            )
-        ).add_done_callback(events.callback(accepted_home))
+        navigation.send_goal_async(homed.goal(destination)).add_done_callback(
+            events.callback(accepted_home)
+        )
 
     def send_home(pose: PoseStamped) -> None:
         """Queue the Home goal and release any active Follow request."""
@@ -409,11 +369,11 @@ def configure_home(
             home_view.enabled(value=False)
             home_view.status("SLAM unavailable")
 
-    home = Homed(
+    home = homed.Homed(
         buffer,
         send_home,
         [],
-        Recent(Timed(node), HOME_MAP_TIMEOUT, HOME_MAP_SKEW),
+        Recent(Timed(node), homed.HOME_MAP_TIMEOUT, homed.HOME_MAP_SKEW),
     )
     home_view.enabled(value=False)
     home_view.status("SLAM unavailable")

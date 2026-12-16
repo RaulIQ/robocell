@@ -24,7 +24,7 @@ from geometry_msgs.msg import Point32, Polygon, PoseStamped, Twist  # type: igno
 from nav2_msgs.action import NavigateToPose  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav_msgs.msg import Path as NavPath
-from rclpy.action.client import ActionClient, ClientGoalHandle
+from rclpy.action.client import ActionClient
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.task import Future
@@ -32,17 +32,9 @@ from rclpy.time import Time
 from rclpy.utilities import try_shutdown
 from robocell_sim.recovery import accepted
 from robocell_sim.robot.implementations.detection.recent import Recent
-from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.ros.implementations.clock.timed import Timed
-from robocell_sim.ros.implementations.command.homed import (
-    HOME_CONTROLLER,
-    HOME_MAP_SKEW,
-    HOME_MAP_TIMEOUT,
-    HOME_TREE,
-    Homed,
-)
-from robocell_sim.ros.implementations.command.navigated import Navigated
-from robocell_sim.ros.implementations.command.requested import Requested, session
+from robocell_sim.ros.implementations.command import homed
+from robocell_sim.ros.implementations.command.follow import follow
 from robocell_sim.ros.messages import (
     Buffer,
     TransformException,
@@ -648,38 +640,12 @@ def execute(
             10,
         )
     )
-    target: list[tuple[PoseStamped, float]] = []
-    goals: list[tuple[ClientGoalHandle, bool]] = []
-    pursuit = [Pursuit(_intent="stop", _stage="idle", _visible=False)]
-    actions: list[Navigated] = []
-    requested = Requested(
-        target,
-        pursuit,
-        View({}),
-        session(node, pursuit, lambda: actions[0].transition() if actions else None),
-    )
-    subscriptions.extend(
-        [
-            node.create_subscription(PoseStamped, "/goal_update", requested.observe, 1),
-            node.create_subscription(PoseStamped, "/follow/search_goal", requested.search, 1),
-            node.create_subscription(String, "/follow/search_status", requested.status, 1),
-            node.create_subscription(String, "/target/status", requested.status, 1),
-            node.create_subscription(String, "/target/status", evidence.status, 1),
-        ]
-    )
+    subscriptions.append(node.create_subscription(String, "/target/status", evidence.status, 1))
 
     def stop() -> None:
         publishers[2].publish(Twist())
 
-    actions.append(
-        Navigated(
-            navigation,
-            (target, goals, pursuit),
-            View({}),
-            (stop, requested.lose, lambda callback: callback,
-                 node.create_publisher(PoseStamped, "/follow/failed_viewpoint", 1).publish),
-        )
-    )
+    requested = follow(node, navigation, View({}), stop, lambda callback: callback)
 
     def completed_home(future: Future) -> None:
         response = future.result()
@@ -712,20 +678,14 @@ def execute(
             "event": "home_goal", "time": moment,
             "goal": [pose.pose.position.x, pose.pose.position.y],
         })
-        navigation.send_goal_async(
-            NavigateToPose.Goal(
-                pose=pose,
-                controller_id=HOME_CONTROLLER,
-                behavior_tree=HOME_TREE,
-            )
-        ).add_done_callback(accepted_home)
+        navigation.send_goal_async(homed.goal(pose)).add_done_callback(accepted_home)
 
     home = (
-        Homed(
+        homed.Homed(
             home_buffer,
             send_home,
             [],
-            Recent(Timed(node), HOME_MAP_TIMEOUT, HOME_MAP_SKEW),
+            Recent(Timed(node), homed.HOME_MAP_TIMEOUT, homed.HOME_MAP_SKEW),
         )
         if home_buffer is not None
         else None
@@ -800,8 +760,7 @@ def execute(
                     and elapsed >= 12.0
                     and not home_cancelled
                 ):
-                    if pursuit[0].requested():
-                        requested.toggle()
+                    requested.stop()
                     home_cancelled = True
                 if (
                     (
@@ -809,6 +768,7 @@ def execute(
                         or (scenario.name == "collision_home" and elapsed >= 36.0)
                     )
                     and not home_sent
+                    and requested.released()
                     and recovery_state == "ready"
                     and (trigger is None or bool(evidence._events["recovered"]))
                     and home is not None

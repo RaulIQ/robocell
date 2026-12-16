@@ -56,6 +56,7 @@ from robocell_sim.hardware.implementations.physics.periodic import Periodic
 from robocell_sim.hardware.implementations.physics.physical import Physical
 from robocell_sim.hardware.implementations.physics.reported import Reported
 from robocell_sim.hardware.implementations.physics.running import Running
+from robocell_sim.hardware.implementations.physics.scene import scene
 from robocell_sim.hardware.implementations.physics.serviced import Serviced
 from robocell_sim.hardware.implementations.uart.named import Named
 from robocell_sim.hardware.implementations.uart.terminal import Terminal
@@ -141,23 +142,13 @@ if not math.isfinite(options.robot_yaw):
     arguments.error("Robot yaw must be finite")
 if not _MIN_RANGE < options.lidar_range_max <= _MAX_RANGE:
     arguments.error("Maximum lidar range must be above 0.15 m and at most 12 m")
-scene = "workshop_landmarks" if options.landmarks == "true" else "workshop"
-if options.corridor == "true":
-    scene = "workshop_corridor"
-elif options.corner == "true":
-    scene = "workshop_corner"
-model = mujoco.MjModel.from_xml_path(
-    f"{get_package_share_directory('robocell_sim')}/models/waffle_pi/{scene}.xml"
+model, data = scene(
+    Path(get_package_share_directory("robocell_sim")) / "models/waffle_pi",
+    options.robot_yaw,
+    corridor=options.corridor == "true",
+    corner=options.corner == "true",
+    landmarks=options.landmarks == "true",
 )
-data = mujoco.MjData(model)
-mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
-data.qpos[3:7] = (
-    math.cos(options.robot_yaw / 2),
-    0,
-    0,
-    math.sin(options.robot_yaw / 2),
-)
-mujoco.mj_forward(model, data)
 pause = threading.Event()
 beams = threading.Event()
 

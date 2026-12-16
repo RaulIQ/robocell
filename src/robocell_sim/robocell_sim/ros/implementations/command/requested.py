@@ -104,6 +104,10 @@ class Requested(FollowRequest):
             self.toggle()
 
     @override
+    def released(self) -> bool:
+        return self._pursuit[0].released()
+
+    @override
     def expire(self) -> None:
         if self._target and time.monotonic() - self._target[-1][1] >= _TIMEOUT:
             self.lose("stale")

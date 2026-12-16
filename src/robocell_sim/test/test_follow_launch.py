@@ -183,6 +183,34 @@ def test_follow_costmaps_accept_scan_points_above_the_floor() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("source", "localize", "recover", "expected"),
+    [
+        ("depth", "true", "false", "true"),
+        ("depth", "false", "true", "true"),
+        ("depth", "false", "false", "false"),
+        ("lidar", "false", "false", "false"),
+    ],
+)
+def test_follow_starts_slam_for_depth_localization_or_recovery(
+    source: str, localize: str, recover: str, expected: str,
+) -> None:
+    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")
+    context = LaunchContext()
+    context.launch_configurations.update(scan_source=source, localize=localize, recover=recover)
+    context.launch_configurations["slam"] = perform_substitutions(
+        context, parse_substitution(launch.findall("./arg[@name='slam']")[0].attrib["default"])
+    )
+    group = launch.findall(
+        "./group/include[@file='$(find-pkg-share robocell_sim)/launch/follow_slam.launch.xml']/.."
+    )[0]
+    assert_that(
+        perform_substitutions(context, parse_substitution(group.attrib["if"])),
+        equal_to(expected),
+        "the SLAM group did not match the requested follow profile",
+    )
+
+
 def test_follow_starts_without_a_mapping_process() -> None:
     """Following starts the workshop directly without a SLAM transform."""
     launch = ElementTree.parse(Path(__file__).parents[1] / "launch/follow.launch.xml")

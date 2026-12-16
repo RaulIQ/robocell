@@ -31,6 +31,12 @@ heading. Use **Cancel** in the **Navigation 2** panel to end the goal.
 Manual commands take priority while the control panel sends them. Nav2
 uses the depth-derived `/scan/navigation` for obstacle avoidance.
 
+With depth scans, requesting localization or recovery enables SLAM by
+default. Plain follow mode still starts without SLAM. Set
+`ROBOCELL_LOCALIZE=true` to use an existing map or `ROBOCELL_RECOVER=true`
+to enable recovery while mapping. See the [mapping guide](../mapping/README.md)
+for database selection.
+
 To launch with depth SLAM in a built ROS workspace, run the command below.
 Add `fake_target:=true` for the cube and `corridor:=true` for the
 U-shaped corridor. Set `following_distance:=0.8` to change the default
