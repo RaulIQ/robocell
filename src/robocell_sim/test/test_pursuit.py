@@ -3,7 +3,7 @@
 import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
-from robocell_sim.robot.interfaces.pursuing import Stage
+from robocell_sim.robot.interfaces.pursuing import Event, Stage
 
 
 @pytest.mark.parametrize(
@@ -102,4 +102,69 @@ def test_reaching_the_viewpoint_cannot_start_the_same_search_again() -> None:
         pursuit.sight(visible=True).seek().goal("arrived").seek().decision(),
         equal_to("wait"),
         "reaching the viewpoint relaunched the completed action",
+    )
+
+
+def test_late_acceptance_after_stop_cancels_once_before_releasing_navigation() -> None:
+    pursuit = Pursuit(_intent="stop", _stage="idle", _visible=True).toggle()
+    stopped = pursuit.event("sent").pursuit.toggle()
+    accepted = stopped.event("accepted").pursuit
+    pending = accepted.event("cancel").pursuit
+    assert_that(
+        (
+            pursuit.decision(),
+            stopped.released(),
+            accepted.decision(),
+            pending.decision(),
+            pending.released(),
+            pending.event("canceled").pursuit.released(),
+        ),
+        equal_to(("start", False, "cancel", "wait", False, True)),
+        "Stop did not cancel late acceptance once and wait for the final result",
+    )
+
+
+@pytest.mark.parametrize(
+    ("event", "report"),
+    [("succeeded", True), ("aborted", True), ("canceled", False), ("finished", False)],
+)
+def test_a_finished_viewpoint_cannot_restart_or_repeat_a_report(
+    event: Event, *, report: bool
+) -> None:
+    pursuit = Pursuit(_intent="follow", _stage="idle", _visible=False)
+    search = pursuit.sight(visible=True).seek()
+    active = search.event("sent").pursuit.event("accepted").pursuit
+    result = active.event(event)
+    assert_that(
+        (
+            result.report,
+            result.pursuit.event(event).report,
+            result.pursuit.seek().decision(),
+            result.pursuit.seek(changed=True).decision(),
+        ),
+        equal_to((report, False, "wait", "start")),
+        "Search did not report once and wait for a different viewpoint",
+    )
+
+
+@pytest.mark.parametrize(
+    ("event", "report"),
+    [("succeeded", True), ("aborted", True), ("canceled", False)],
+)
+def test_a_late_viewpoint_report_cannot_cross_a_restart(
+    event: Event, *, report: bool
+) -> None:
+    pursuit = Pursuit(_intent="follow", _stage="viewpoint", _visible=False)
+    search = pursuit.sight(visible=True).seek()
+    leaving = search.sight(visible=False).event("cancel").pursuit
+    restart = leaving.toggle().toggle().sight(visible=True).seek()
+    previous = restart.event(event)
+    assert_that(
+        (
+            leaving.seek(changed=True).event(event).report,
+            previous.report,
+            previous.pursuit.decision(),
+        ),
+        equal_to((report, False, "start")),
+        "Search did not isolate the late result from the next session",
     )

@@ -15,6 +15,7 @@ from std_msgs.msg import Bool, String
 
 from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.robot.implementations.following.approached import Approached, route
+from robocell_sim.robot.implementations.following.search import Search
 from robocell_sim.robot.implementations.following.viewpoint import settled
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.pose.frontier import Frontiers, forward, inverse
@@ -49,8 +50,6 @@ output: Callable[[PoseStamped], None] = node.create_publisher(
 ).publish
 
 
-trail: deque[tuple[float, float]] = deque(maxlen=40)
-history: deque[tuple[int, tuple[float, float]]] = deque(maxlen=64)
 viewpoints: deque[PoseStamped] = deque(maxlen=1)
 search = node.create_publisher(PoseStamped, "/follow/search_goal", 1)
 status = node.create_publisher(String, "/follow/search_status", 1)
@@ -59,14 +58,13 @@ if not math.isfinite(timeout) or timeout <= 0.5:
     raise ValueError("Search timeout must exceed the target freshness interval")
 
 
-failed: list[tuple[float, float]] = []
+session = Search(math.ceil(timeout * 1e9))
 enabled = False
 controllers = node.create_publisher(
     String, "/follow/controller", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 )
 modes = node.create_publisher(String, "/follow/goal_mode", 10)
 mode = "direct"
-direct = Approached(distance, history)
 
 
 def select(name: str) -> None:
@@ -84,59 +82,57 @@ def report(frontier: bool) -> None:
 
 def approach(target: tuple[float, float], robot: tuple[float, float]) -> tuple[float, float]:
     """Use path steering along the measured trail and camera steering for direct goals."""
-    points = route(trail, distance, target, robot)
+    points = route(session.trail, distance, target, robot)
     select("trail" if points else "direct")
-    return points[0] if points else direct(target, robot)
+    return points[0] if points else Approached(distance, session.history)(target, robot)
 
 
 def enable(message: Bool) -> None:
     """Discard search evidence when the operator ends a follow session."""
-    global enabled
+    global enabled, session
     enabled = message.data
     if not enabled:
         select("direct")
-        trail.clear()
-        failed.clear()
-        history.clear()
+        session = session.stop()
         viewpoints.clear()
 
 
 def reject(message: PoseStamped) -> None:
     """Exclude a blocked or already inspected viewpoint for this loss."""
-    if (
-        viewpoints and history and message.pose.position == viewpoints[-1].pose.position
-        and Time.from_msg(message.header.stamp).nanoseconds >= history[-1][0]
-    ):
+    global session
+    if viewpoints and message.pose.position == viewpoints[-1].pose.position:
         point = message.pose.position
-        failed.append((point.x, point.y))
-        viewpoints.clear()
+        candidate = session.reject(
+            Time.from_msg(message.header.stamp).nanoseconds, (point.x, point.y)
+        )
+        if candidate is not session:
+            session = candidate
+            viewpoints.clear()
 
 
 def seek() -> None:
     """Offer a reachable viewpoint until reacquisition or the original deadline."""
-    if not history or not maps:
-        return
+    global session
     now = node.get_clock().now()
-    age = (now.nanoseconds - history[-1][0]) / 1e9
-    if age < 0.5 or (observations and recent(Time.from_msg(observations[-1].header.stamp).nanoseconds)):
-        return
-    if age >= timeout:
-        trail.clear()
-        failed.clear()
-        history.clear()
+    session, decision = session.advance(now.nanoseconds, mapped=bool(maps))
+    if decision == "expire":
         viewpoints.clear()
+        select("direct")
         status.publish(String(data="search expired"))
+    if decision != "viewpoint":
         return
     if not viewpoints:
         try:
             robot = buffer.lookup_transform("map", "base_footprint", Time()).transform
             transform = buffer.lookup_transform("map", "odom", Time()).transform
             position = (robot.translation.x, robot.translation.y)
-            previous = forward(history[0][1], transform)
-            last = forward(history[-1][1], transform)
+            previous = forward(session.history[0][1], transform)
+            last = forward(session.history[-1][1], transform)
             if settled(inverse(previous, robot), inverse(last, robot), distance):
                 return
-            viewpoints.append(search_pose(maps[-1], position, previous, last, failed))
+            viewpoints.append(
+                search_pose(maps[-1], position, previous, last, session.rejected)
+            )
         except (TransformException, UnreachableError) as error:
             node.get_logger().info(str(error), throttle_duration_sec=2.0)
             return
@@ -149,6 +145,7 @@ def seek() -> None:
 
 def remember(observation: PoseStamped) -> None:
     """Keep the latest observation received from the camera."""
+    global session
     stamp = Time.from_msg(observation.header.stamp)
     if observation.header.frame_id != "odom":
         return
@@ -158,15 +155,9 @@ def remember(observation: PoseStamped) -> None:
             return
     observations.append(observation)
     if slam and enabled:
-        failed.clear()
         viewpoints.clear()
         point = observation.pose.position
-        position = (point.x, point.y)
-        if not trail or math.dist(position, trail[-1]) >= 0.1:
-            trail.append(position)
-        while history and stamp.nanoseconds - history[0][0] > 1_500_000_000:
-            history.popleft()
-        history.append((stamp.nanoseconds, position))
+        session = session.remember(stamp.nanoseconds, (point.x, point.y))
 
 
 def remember_map(message: OccupancyGrid) -> None:

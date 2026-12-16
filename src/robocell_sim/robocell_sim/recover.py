@@ -17,9 +17,9 @@ from rtabmap_msgs.msg import Info
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
 from std_srvs.srv import Empty
-from tf2_ros import Buffer, TransformException, TransformListener
 
-from robocell_sim.recovery import Match, Recovery, accepted, blocked, released
+from robocell_sim.recovery import Motion, Recovery
+from robocell_sim.ros.messages import Buffer, TransformException, TransformListener
 
 
 def recovery(node: Node) -> None:
@@ -39,12 +39,6 @@ def recovery(node: Node) -> None:
     state = Recovery()
     pending = None
     sent = 0.0
-    odometry = Odometry()
-    impact: float | None = None
-    anchor = None
-    loaded = False
-    last_match = 0
-    candidate: tuple[int, int, int] | None = None
 
     def report(event: str, **details: object) -> None:
         node.get_logger().info(
@@ -59,116 +53,98 @@ def recovery(node: Node) -> None:
         )
 
     def receive(message: Odometry) -> None:
-        nonlocal odometry, impact, last_match
-        odometry = message
-        if impact is not None and released(impact, message.twist.twist.linear.x):
-            last_match = max(last_match, Time.from_msg(message.header.stamp).nanoseconds)
-            impact = None
+        nonlocal state
+        point = message.pose.pose.position
+        state = state.receive(
+            Motion(
+                Time.from_msg(message.header.stamp).nanoseconds,
+                message.twist.twist.linear.x,
+                message.twist.twist.angular.z,
+                (point.x, point.y),
+            )
+        )
 
     def trigger(**details: object) -> None:
-        nonlocal state, candidate, last_match
-        last_match = clock.now().nanoseconds
-        state = state.trigger(last_match)
-        candidate = None
         report("recovery_triggered", **details)
         status.publish(String(data="recovering"))
 
     def request(_: Empty.Request, response: Empty.Response) -> Empty.Response:
-        nonlocal impact
-        if state.phase == "mapping" or (state.phase == "localization" and state.failed):
-            impact = odometry.twist.twist.linear.x
+        nonlocal state
+        previous = state
+        state = state.request(clock.now().nanoseconds)
+        if state is not previous:
             trigger(source="request")
         return response
 
     def observe(message: LaserScan) -> None:
-        nonlocal anchor
-        if not loaded or state.phase != "mapping":
-            return
-        stamp = Time.from_msg(message.header.stamp).nanoseconds
-        age = abs(stamp - Time.from_msg(odometry.header.stamp).nanoseconds)
-        if age > 200_000_000 or abs(odometry.twist.twist.angular.z) > 0.18:
-            anchor = None
-            return
-        point = odometry.pose.pose.position
-        if anchor is None:
-            anchor = (stamp, point.x, point.y, message.ranges)
-            return
-        elapsed = stamp - anchor[0]
-        if elapsed < 0 or elapsed > 1_500_000_000:
-            anchor = (stamp, point.x, point.y, message.ranges)
-            return
-        if elapsed >= 1_000_000_000:
-            travel = math.hypot(point.x - anchor[1], point.y - anchor[2])
-            if blocked(anchor[3], message.ranges, travel):
-                trigger(
-                    travel_m=travel,
-                    angular_speed_rad_s=odometry.twist.twist.angular.z,
-                )
-            anchor = (stamp, point.x, point.y, message.ranges)
+        nonlocal state
+        previous = state
+        state = state.scan(
+            clock.now().nanoseconds,
+            Time.from_msg(message.header.stamp).nanoseconds,
+            tuple(message.ranges),
+        )
+        if previous.phase != state.phase:
+            motion = previous.survey.motion
+            trigger(
+                travel_m=math.dist(previous.survey.baseline[0].position, motion.position),
+                angular_speed_rad_s=motion.angular,
+            )
 
     def match(message: Info) -> None:
-        nonlocal loaded, last_match, candidate
-        loaded = loaded or len(message.wm_state) >= 3
-        if state.phase != "localization" or impact is not None:
-            return
+        nonlocal state
         stamp = Time.from_msg(message.header.stamp).nanoseconds
-        recognized = accepted(
-            stamp, last_match, message.loop_closure_id, message.proximity_detection_id
-        )
-        report(
-            "localization_candidate",
-            stamp=stamp / 1e9,
-            loop=message.loop_closure_id,
-            proximity=message.proximity_detection_id,
-            accepted=recognized,
-        )
-        if not recognized:
-            return
-        last_match = stamp
-        candidate = (
-            clock.now().nanoseconds + 150_000_000,
+        previous = state
+        state = state.match(
+            clock.now().nanoseconds,
+            stamp,
             message.loop_closure_id,
             message.proximity_detection_id,
+            nodes=len(message.wm_state),
         )
+        if state.phase == "localization" and not state.survey.impact:
+            report(
+                "localization_candidate",
+                stamp=stamp / 1e9,
+                loop=message.loop_closure_id,
+                proximity=message.proximity_detection_id,
+                accepted=state.evidence.stamp != previous.evidence.stamp,
+            )
 
-    def confirm() -> None:
-        nonlocal state, candidate
-        if candidate is None or clock.now().nanoseconds < candidate[0]:
+    def confirm(now: int) -> None:
+        nonlocal state
+        if not state.due(now):
             return
         try:
             stamped = buffer.lookup_transform("map", "odom", Time())
         except TransformException:
             return
-        if Time.from_msg(stamped.header.stamp).nanoseconds < last_match:
-            return
-        _, loop, proximity = candidate
-        candidate = None
+        stamp = Time.from_msg(stamped.header.stamp).nanoseconds
         transform = stamped.transform
         rotation = transform.rotation
         heading = math.atan2(
             2 * (rotation.w * rotation.z + rotation.x * rotation.y),
             1 - 2 * (rotation.y**2 + rotation.z**2),
         )
-        observation = Match(
-            loop,
-            proximity,
-            (transform.translation.x, transform.translation.y, heading),
-        )
-        state = state.observe(observation)
+        correction = (transform.translation.x, transform.translation.y, heading)
+        previous = state
+        state = state.confirm(now, stamp, correction)
+        if previous is state:
+            return
+        candidate = previous.evidence.pending[0]
         report(
             "localization_correction",
-            correction=list(observation.correction),
+            correction=list(correction),
             confirmations=len(state.confirmations),
             consistent=state.phase == "leaving",
-            loop=loop,
-            proximity=proximity,
-            match_stamp=last_match / 1e9,
-            tf_stamp=Time.from_msg(stamped.header.stamp).nanoseconds / 1e9,
+            loop=candidate.loop,
+            proximity=candidate.proximity,
+            match_stamp=candidate.stamp / 1e9,
+            tf_stamp=stamp / 1e9,
         )
 
     def switch() -> None:
-        nonlocal pending, sent, state, anchor, last_match, candidate
-        confirm()
+        nonlocal pending, sent, state
         now = clock.now().nanoseconds
         previous = state
         state = state.advance(now)
@@ -176,23 +152,20 @@ def recovery(node: Node) -> None:
             report(
                 "recovery_timeout",
                 elapsed_s=(now - state.started) / 1e9,
-                last_match=last_match / 1e9,
+                last_match=state.evidence.stamp / 1e9,
             )
             status.publish(String(data="failed"))
+        confirm(now)
         requested = state.requested
         if pending is not None:
             if pending.done():
                 response = pending.result()
                 pending = None
                 if response is not None:
-                    state = state.acknowledge()
+                    state = state.acknowledge(now)
                     mode = state.mode
-                    if mode == "localization":
-                        last_match = clock.now().nanoseconds
-                    else:
+                    if mode == "mapping" and not state.failed:
                         status.publish(String(data="ready"))
-                    anchor = None
-                    candidate = None
                     node.get_logger().info(f"RTAB-Map switched to {mode}")
                     report("recovery_mode", mode=mode)
             elif time.monotonic() - sent > 5:

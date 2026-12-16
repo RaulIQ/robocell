@@ -1,8 +1,10 @@
 """Convert recent map observations to a reachable, camera-facing search pose."""
 
+from collections.abc import Sequence
 from math import atan2, cos, hypot, sin
 
 from nav_msgs.msg import OccupancyGrid
+
 from robocell_sim.robot.implementations.following.viewpoint import viewpoint
 from robocell_sim.ros.implementations.pose.frontier import cell, occupancy
 from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
@@ -11,7 +13,7 @@ from robocell_sim.ros.messages import PoseStamped
 
 def search_pose(
     grid: OccupancyGrid, robot: tuple[float, float],
-    previous: tuple[float, float], last: tuple[float, float], failed: list[tuple[float, float]],
+    previous: tuple[float, float], last: tuple[float, float], failed: Sequence[tuple[float, float]],
 ) -> PoseStamped:
     """Face the continuation of the observed track from a connected free cell."""
     choices = viewpoint(
