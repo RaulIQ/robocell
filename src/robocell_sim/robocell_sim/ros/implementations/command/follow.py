@@ -41,7 +41,10 @@ def follow(
     state = Requested(Pursuit(_intent="stop", _stage="idle", _visible=False))
     active: tuple[ClientGoalHandle, ...] = ()
     pending: tuple[Future, ...] = ()
-    recent = Recent(Timed(node), 1_000_000_000 - 1, 10_000_000)
+    clock = Timed(node)
+    skew = 10_000_000
+    recent = Recent(clock, 1_000_000_000 - 1, skew)
+    fresh = Recent(clock, _skew=skew)
     enabled = node.create_publisher(
         Bool,
         "/follow/enabled",
@@ -154,7 +157,7 @@ def follow(
             if (
                 state.pursuit.searching()
                 or not state.target
-                or not recent(state.stamp)
+                or not fresh(state.stamp)
             ):
                 state = state.lose("expired")
                 stop()
