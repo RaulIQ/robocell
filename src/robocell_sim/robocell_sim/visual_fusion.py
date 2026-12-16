@@ -7,6 +7,7 @@ from contextlib import suppress
 import rclpy
 from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rtabmap_msgs.msg import OdomInfo
 
@@ -29,10 +30,8 @@ def velocity(message: Odometry) -> Velocity:
     )
 
 
-def main() -> None:
+def fusion(node: Node) -> None:
     """Join RGB-D tracking and velocity by sensor time before forwarding them."""
-    rclpy.init()
-    node = rclpy.create_node("visual_fusion")
     wheels = node.create_publisher(Odometry, "/fusion/wheel", 10)
     visuals = node.create_publisher(Odometry, "/fusion/visual", 10)
     history: deque[Velocity] = deque(maxlen=50)
@@ -48,7 +47,7 @@ def main() -> None:
         wheels.publish(message)
 
     def fuse(moment: int) -> None:
-        """Carry the latest near-zero speed forward only during verified slip."""
+        """Match visual velocity to wheel motion at the time of capture."""
         nonlocal previous
         if moment <= previous or moment not in frames or moment not in reports:
             return
@@ -77,8 +76,6 @@ def main() -> None:
         else:
             evidence.clear()
         message.twist.covariance[0] = max(motion.variance, 0.0001)
-        if history and wheel_variance(history[-1], tuple(evidence)) > history[-1].variance:
-            message.header.stamp = node.get_clock().now().to_msg()
         visuals.publish(message)
 
     def frame(message: Odometry) -> None:
@@ -107,6 +104,13 @@ def main() -> None:
         Odometry, "/visual/odometry", frame, qos_profile_sensor_data
     )
     node.create_subscription(OdomInfo, "/odom_info", tracking, qos_profile_sensor_data)
+
+
+def main() -> None:
+    """Run the visual and wheel velocity relay."""
+    rclpy.init()
+    node = rclpy.create_node("visual_fusion")
+    fusion(node)
     with suppress(KeyboardInterrupt, ExternalShutdownException):
         rclpy.spin(node)
     node.destroy_node()

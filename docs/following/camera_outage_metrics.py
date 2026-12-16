@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+from itertools import pairwise
 from statistics import median
 from typing import final
 
@@ -57,9 +58,15 @@ def measure(outage: Outage, readings: list[Reading]) -> dict[str, object]:
     ]
     delay = min(visuals) - first if visuals else None
     stamps = [start, *sorted({reading.stamp for reading in window("ekf", start, end)}), end]
-    gap = max(right - left for left, right in zip(stamps, stamps[1:]))
+    gap = max(right - left for left, right in pairwise(stamps))
     truth = window("truth", start + 0.65, end)
     errors = []
+    captures = {frame.stamp for frame in topics["forwarded"]}
+    times = [frame.stamp for frame in window("visual", start - 0.75, finish)]
+    if any(moment not in captures for moment in times):
+        errors.append("visual velocity lost its RGB-D capture time")
+    if any(right <= left for left, right in pairwise(times)):
+        errors.append("visual timestamps did not increase")
 
     if not dropped or forwarded:
         errors.append("RGB-D frames were not continuously blocked")

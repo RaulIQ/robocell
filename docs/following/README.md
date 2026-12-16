@@ -291,9 +291,9 @@ or `mapping.launch.xml`. Set `visual_fusion:=false` for a wheel-only comparison.
 A successful RGB-D registration supplies forward velocity. The EKF takes yaw
 rate from the wheels and IMU.
 During straight forward slip, two recent camera frames that show little
-motion reduce the trust in wheel forward velocity. While that evidence stays
-current, the relay uses the last near-zero visual speed as an estimate for the
-current filter update. The filter restores
+motion reduce the trust in wheel forward velocity. The relay preserves each
+visual measurement’s capture time, including during slip. The EKF keeps
+0.7 seconds of history to process delayed samples. The relay restores
 normal wheel weighting when camera evidence expires or tracking is lost.
 
 Compare on fresh maps with the same seed and continuous mapping profile:
@@ -357,7 +357,9 @@ python -m docs.following.camera_outage --seed 175 --output log/camera-outage
 The scenario drops synchronized RGB-D frames for 1.5 simulated seconds during
 straight travel, an in-place turn and forward wheel slip against a pallet.
 It checks for EKF update gaps over 0.12 s and requires an accepted visual
-velocity within 0.75 s of the first frame after each outage. The wheel relay
+velocity within 0.75 s of the first frame after each outage. Each accepted
+visual velocity must carry the timestamp of a forwarded RGB-D frame.
+These timestamps must increase in publication order. The wheel relay
 must restore nominal weighting during pallet slip while frames are absent,
 then reduce wheel weight when visual evidence returns. On the straight and
 during the turn, wheel weight must stay nominal after reacquisition.

@@ -46,3 +46,35 @@ def test_pallet_slip_cannot_pass_without_resuming_wheel_downweighting() -> None:
         has_item("pallet: wheel downweighting did not return after reacquisition"),
         "the validator missed the failure to resume visual slip correction",
     )
+
+
+def test_visual_velocity_must_keep_a_forwarded_frame_timestamp() -> None:
+    """A relay cannot replace capture time with the time of processing."""
+    assert_that(
+        measure(
+            Outage("pallet", 23.3, 24.8, 27.0),
+            [
+                Reading("forwarded", 24.934, 25.04, ()),
+                Reading("visual", 25.08, 25.09, (0.01, 0.0, 0.0001)),
+            ],
+        )["failures"],
+        has_item("pallet: visual velocity lost its RGB-D capture time"),
+        "the validator accepted a velocity stamped at processing time",
+    )
+
+
+def test_visual_time_cannot_reverse_at_reacquisition() -> None:
+    """Both stamps can exist in the source yet arrive out of order."""
+    assert_that(
+        measure(
+            Outage("pallet", 23.3, 24.8, 27.0),
+            [
+                Reading("forwarded", 25.002, 25.14, ()),
+                Reading("forwarded", 25.08, 25.16, ()),
+                Reading("visual", 25.08, 25.19, (0.0, 0.0, 0.0001)),
+                Reading("visual", 25.002, 25.20, (0.16, 0.0, 0.0001)),
+            ],
+        )["failures"],
+        has_item("pallet: visual timestamps did not increase"),
+        "the validator missed a backwards timestamp",
+    )
