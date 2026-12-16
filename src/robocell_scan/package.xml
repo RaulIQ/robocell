@@ -14,6 +14,12 @@
   <depend>tf2</depend>
   <depend>tf2_ros</depend>
   <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>geometry_msgs</test_depend>
+  <test_depend>python3-hamcrest</test_depend>
+  <test_depend>rclpy</test_depend>
+  <test_depend>rosgraph_msgs</test_depend>
+  <test_depend>tf2_msgs</test_depend>
   <test_depend>class_loader</test_depend>
   <export>
     <build_type>ament_cmake</build_type>
