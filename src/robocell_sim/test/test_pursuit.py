@@ -143,7 +143,7 @@ def test_a_finished_viewpoint_cannot_restart_or_repeat_a_report(
             result.pursuit.seek(changed=True).decision(),
         ),
         equal_to((report, False, "wait", "start")),
-        "Search repeated a result or failed to distinguish another viewpoint",
+        "Search did not report once and wait for a different viewpoint",
     )
 
 
@@ -166,5 +166,5 @@ def test_a_late_viewpoint_report_cannot_cross_a_restart(
             previous.pursuit.decision(),
         ),
         equal_to((report, False, "start")),
-        "a late result was lost or blocked the new Search session",
+        "Search did not isolate the late result from the next session",
     )

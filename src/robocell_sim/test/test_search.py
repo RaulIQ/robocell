@@ -12,7 +12,7 @@ def test_search_expires_once_before_the_first_map() -> None:
     assert_that(
         (first, second, last),
         equal_to(("wait", "expire", "wait")),
-        "Search waited for the map or restarted after the deadline",
+        "Search did not expire once before the first map",
     )
 
 
@@ -25,7 +25,7 @@ def test_a_map_before_expiry_allows_a_viewpoint_only_after_target_loss() -> None
             seen.advance(3_810_000_000, mapped=True)[1],
         ),
         equal_to(("follow", "wait", "viewpoint")),
-        "Search requested a viewpoint without both a map and a lost target",
+        "Search did not wait for both a map and target loss",
     )
 
 
@@ -46,7 +46,7 @@ def test_rejection_and_paused_time_cannot_extend_the_original_deadline() -> None
                 Search(1_100_000_000),
             )
         ),
-        "Search changed its deadline or retained evidence after expiry",
+        "Search did not clear its evidence at the original deadline",
     )
 
 
@@ -58,7 +58,7 @@ def test_reacquisition_resumes_follow_and_discards_delayed_rejections() -> None:
     assert_that(
         (resumed.rejected, resumed.advance(4_600_000_000, mapped=False)[1]),
         equal_to(((), "follow")),
-        "an earlier search interrupted following after reacquisition",
+        "Follow did not resume after reacquisition",
     )
 
 
@@ -69,7 +69,7 @@ def test_stopping_prevents_the_old_trail_from_reaching_the_next_session() -> Non
     assert_that(
         (stopped.advance(4_600_000_000, mapped=True)[1], restarted),
         equal_to(("wait", Search(1_200_000_000).remember(4_240_000_000, (0.35, 1.18)))),
-        "Stop left a pending search or previous observations in the new session",
+        "Stop did not clear the previous search session",
     )
 
 
@@ -81,7 +81,7 @@ def test_only_the_latest_track_survives_a_burst_of_sightings() -> None:
     assert_that(
         (len(delayed.history), len(delayed.trail), delayed.history[-1][0]),
         equal_to((64, 40, 1_400_000_000)),
-        "delayed observations displaced the latest track or exceeded its limits",
+        "Search did not retain the latest track within its limits",
     )
 
 
@@ -91,5 +91,5 @@ def test_distant_history_expires_while_a_short_step_preserves_the_trail() -> Non
     assert_that(
         (recent.history, recent.trail),
         equal_to((((4_600_000_001, (0.36, 1.79)),), ((0.32, 1.77),))),
-        "Search retained old history or added a trail point for a short step",
+        "Search did not trim old history or skip a short trail step",
     )

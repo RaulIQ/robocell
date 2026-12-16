@@ -441,7 +441,7 @@ def test_a_replayed_home_callback_cannot_release_another_trip(response: str) -> 
     assert_that(
         (len(first.cancellations), len(second.cancellations)),
         equal_to((0, 1)),
-        "a repeated Home callback displaced the current goal",
+        "a repeated Home callback did not leave the current goal intact",
     )
 
 
@@ -579,7 +579,7 @@ def test_a_delayed_stale_status_cannot_cancel_a_fresh_goal(*, deferred: bool) ->
     assert_that(
         (paused, len(goal.cancellations), endpoint.goals),
         equal_to((0, 1, [""])),
-        "Follow canceled a fresh observation or resumed after expiry",
+        "Follow did not cancel exactly once after the observation expired",
     )
 
 
@@ -614,7 +614,7 @@ def test_a_late_result_cannot_block_the_replacement_viewpoint(
     assert_that(
         endpoint.goals,
         equal_to(["", "search.xml", "search.xml"]),
-        "the old result blocked a different viewpoint offered before completion",
+        "Search did not start the replacement after the old result",
     )
 
 
@@ -639,7 +639,7 @@ def test_follow_restart_waits_for_the_withdrawn_goal_to_finish(
     assert_that(
         (waiting, len(previous.cancellations), endpoint.goals, current.cancellations),
         equal_to(([""], 1, ["", ""], [])),
-        "Follow retained the withdrawn goal or canceled its replacement",
+        "Follow did not wait for the previous goal or keep its replacement",
     )
 
 
@@ -656,7 +656,7 @@ def test_rejection_cannot_resubmit_the_same_request_immediately(
     assert_that(
         (endpoint.goals, commands.released()),
         equal_to(([""], True)),
-        "the rejected request retried immediately or retained control after Stop",
+        "Follow did not release a rejected request without retrying",
     )
 
 
@@ -678,7 +678,7 @@ def test_rejection_cannot_block_a_newer_viewpoint(*, deferred: bool) -> None:
     assert_that(
         endpoint.goals,
         equal_to(["", "search.xml", "search.xml"]),
-        "the old rejection blocked a replacement offered during acceptance",
+        "Search did not start the replacement after rejection",
     )
 
 
@@ -700,7 +700,7 @@ def test_expiry_before_the_first_map_cannot_leave_follow_requested(
     assert_that(
         (commands.released(), len(pursuit.cancellations)),
         equal_to((True, 1)),
-        "Follow ignored Search expiry before its next clock update",
+        "Follow did not honor Search expiry before its next clock update",
     )
 
 
@@ -723,7 +723,7 @@ def test_a_viewpoint_completed_during_cancellation_cannot_restart(
     assert_that(
         (len(search.cancellations), commands.status().target, endpoint.goals),
         equal_to((1, event, ["", "search.xml"])),
-        "Search ignored the result and restarted the completed viewpoint",
+        "Search did not report the completed viewpoint exactly once",
     )
 
 
@@ -751,5 +751,5 @@ def test_a_refused_cancellation_retries_on_update_without_new_sightings(
     assert_that(
         (immediate, len(previous.cancellations), current.cancellations),
         equal_to((1, 2, [])),
-        "Follow failed to retry once or retried against the new goal",
+        "Follow did not retry once against the expired goal alone",
     )

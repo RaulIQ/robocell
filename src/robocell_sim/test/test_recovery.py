@@ -212,7 +212,7 @@ def test_a_delayed_transform_cannot_consume_the_pending_match() -> None:
     assert_that(
         (early, stale, fresh.confirmations, replay),
         equal_to((match, match, (Match(37, 0, correction),), fresh)),
-        "a late transform lost the original match or evaluated it more than once",
+        "Recovery did not evaluate the delayed match exactly once",
     )
 
 
@@ -225,7 +225,7 @@ def test_new_matches_cannot_postpone_confirmation_of_an_earlier_one() -> None:
     assert_that(
         (one.phase, two.requested, two.mode, two.acknowledge().mode),
         equal_to(("localization", "mapping", "localization", "mapping")),
-        "fresh matches delayed confirmation or bypassed mapping acknowledgement",
+        "Recovery did not respect confirmation and mapping deadlines",
     )
 
 
@@ -241,7 +241,7 @@ def test_stale_wheel_motion_cannot_release_an_impact() -> None:
             free.match(1_500, 1_401, 21, 0).due(150_001_500),
         ),
         equal_to((stale, free, True)),
-        "an old wheel reading released the impact or a buffered frame counted",
+        "Recovery did not wait for fresh evidence after impact release",
     )
 
 
@@ -255,7 +255,7 @@ def test_repeated_timestamps_and_references_cannot_confirm_recovery() -> None:
     assert_that(
         (active.match(3_500, 3_399, 4, 0), duplicate, two.phase),
         equal_to((active, first, "localization")),
-        "duplicate or buffered observations confirmed recovery",
+        "Recovery did not reject duplicate or buffered evidence",
     )
 
 
@@ -273,7 +273,7 @@ def test_restarting_drops_pending_matches_and_previous_corrections() -> None:
             retry.due(37_400_000_000),
         ),
         equal_to((failed, retry, (), False)),
-        "expired evidence leaked into the next localization attempt",
+        "Recovery did not clear expired evidence before the next attempt",
     )
 
 
@@ -291,7 +291,7 @@ def test_scans_require_a_loaded_map_and_a_new_baseline_after_turning() -> None:
     assert_that(
         (start.scan(1_000_000_000, 1_000_000_000, ranges), next_scan.phase, blocked.phase),
         equal_to((start, "mapping", "entering")),
-        "a scan ignored map loading, motion or baseline renewal",
+        "Recovery did not renew the scan baseline after turning",
     )
 
 
@@ -305,7 +305,7 @@ def test_one_transform_cannot_confirm_two_queued_references() -> None:
     assert_that(
         (duplicate.phase, fresh.phase),
         equal_to(("localization", "leaving")),
-        "a repeated transform confirmed recovery or consumed the second reference",
+        "Recovery did not wait for a distinct transform",
     )
 
 
@@ -317,7 +317,7 @@ def test_a_delayed_mapping_acknowledgement_cannot_revoke_failure() -> None:
     assert_that(
         failed.acknowledge(36_200_000_000).failed,
         equal_to(obj=True),
-        "a late mapping response reported success after failure",
+        "Recovery did not preserve failure after a late mapping response",
     )
 
 
@@ -331,7 +331,7 @@ def test_an_inconsistent_correction_cannot_be_reused_for_another_reference() -> 
     assert_that(
         two.confirm(10_350_000_000, 10_240_000_000, (0.54, 0.04, 0.02)),
         equal_to(two),
-        "a repeated transform consumed another match after retaining a visual reference",
+        "Recovery did not keep the pending match after a repeated transform",
     )
 
 
@@ -348,5 +348,5 @@ def test_an_old_scan_cannot_discard_the_slip_baseline(stamp: int) -> None:
     assert_that(
         delayed.scan(2_050_000_000, 2_050_000_000, ranges).phase,
         equal_to("entering"),
-        "a repeated or out-of-order scan discarded the slip baseline",
+        "Recovery did not preserve the baseline across delayed scans",
     )

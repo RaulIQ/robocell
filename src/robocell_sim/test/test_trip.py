@@ -36,7 +36,7 @@ def test_a_withdrawn_handover_cannot_resume_after_follow_releases(event: Change)
     assert_that(
         withdrawn.change("ready", fresh=True, released=True).action,
         equal_to("wait"),
-        "a withdrawn Home trip restarted after Follow ended",
+        "Home did not stay stopped after Follow ended",
     )
 
 
@@ -44,7 +44,7 @@ def test_home_cannot_interrupt_follow_without_a_map() -> None:
     assert_that(
         Trip(Return()).change("home", fresh=False, released=False).action,
         equal_to("wait"),
-        "Home interrupted Follow without a fresh map",
+        "Home did not leave Follow in control without a fresh map",
     )
 
 
@@ -55,5 +55,5 @@ def test_recovery_cannot_start_home_before_the_viewpoint_releases() -> None:
     assert_that(
         (ready.action, ready.change("refresh", fresh=True, released=True).action),
         equal_to(("wait", "start")),
-        "Home ignored the viewpoint or lost the request during recovery",
+        "Home did not wait for the viewpoint and successful recovery",
     )
