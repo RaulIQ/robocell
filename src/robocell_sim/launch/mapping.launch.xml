@@ -1,4 +1,5 @@
 <launch>
+  <arg name="slam" default="true" description="Mapping requires an active SLAM graph"/>
   <arg name="camera_relay" default="$(env ROBOCELL_CAMERA_RELAY true)" description="Publish simulator camera streams through the RGB-D container"/>
   <arg name="visual_fusion" default="true" description="Fuse validated RGB-D forward velocity in the EKF"/>
   <arg name="detect_slip" default="true" description="Trigger recovery from depth and wheel slip"/>

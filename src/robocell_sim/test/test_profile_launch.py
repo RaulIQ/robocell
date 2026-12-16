@@ -118,6 +118,9 @@ def _visit(mode: str, options: dict[str, str]) -> None:
         ("follow", {"recover": "true", "slam": "false"}, "slam"),
         ("follow", {"localize": "true", "recover": "true"}, "recover"),
         ("workshop", {"recover": "true"}, "workshop"),
+        ("workshop", {"slam": "true"}, "workshop"),
+        ("mapping", {"slam": "false"}, "slam"),
+        ("mapping", {"recover": "true", "localize": "true"}, "recover"),
     ],
 )
 def test_invalid_profiles_cannot_start_nodes(
@@ -163,6 +166,7 @@ def test_workshop_profiles_start_each_required_node_once(
     assert_that(
         (
             counts["main.py"],
+            counts["lidar.py"],
             counts["depth_scan"],
             tuple(
                 counts[name]
@@ -175,7 +179,7 @@ def test_workshop_profiles_start_each_required_node_once(
                 )
             ),
         ),
-        equal_to((1, int(mode != "workshop"), expected)),
+        equal_to((1, 0, int(mode != "workshop"), expected)),
         f"the {mode} profile did not start the expected nodes in {graph.nodes}",
     )
 

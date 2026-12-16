@@ -80,8 +80,10 @@ The robot starts at `(-2.1, -2.5, 0)` and the target at
 `(-1.1, -2.5, 0.2, 0)`. The raised target remains visible above the low
 pallet. `moving_stop` moves and then stops the target.
 `crossing_obstacle` moves an obstacle perpendicular to the robot's path.
-`loss_recovery` occludes the target, removes the occluder and moves the
-target again. `unreachable` moves the target through the east wall.
+In `loss_recovery`, the robot follows a moving cube. An obstacle enters
+the line of sight from the side, stays there for four seconds and
+backs out along the same path. `unreachable` moves the target through
+the east wall.
 
 Distance is the median over 18–23 s. Reaction is the time to braking or a
 significant course change, including a response already in progress within
@@ -91,6 +93,11 @@ a fresh observation. The unreachable check requires a stopped robot at the
 end; target loss is not required there.
 
 ## Results
+
+The historical measurements below used a different occlusion path.
+The obstacle moved along the camera axis and passed through the cube.
+With the side crossing and seed 174, the robot stopped in 0.75 s and
+resumed motion 0.85 s after the next detection, with no contacts.
 
 Seed 174, one run per scenario with direct ROS control:
 

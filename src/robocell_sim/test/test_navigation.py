@@ -187,6 +187,58 @@ def _resume(run: Session, outcome: str) -> None:
 
 
 @pytest.mark.parametrize("deferred", [False, True])
+def test_stop_holds_zero_until_a_pending_follow_goal_releases_nav2(
+    *, deferred: bool
+) -> None:
+    """Keep Stop in effect across both acceptance and cancellation delays."""
+    stops: list[float] = []
+    run = _session(deferred=deferred, stop=lambda: stops.append(time.monotonic()))
+    commands, endpoint, callbacks, _, _ = run
+    _follow(run)
+    stops.clear()
+    commands.stop()
+    immediate = bool(stops)
+    goal = _accept(run)
+    stops.clear()
+    commands.update()
+    held = bool(stops)
+    _finish(goal)
+    callbacks["/goal_update"](PoseStamped())
+    _tick(run)
+    stops.clear()
+    commands.update()
+    assert_that(
+        (immediate, held, stops, len(goal.cancellations), endpoint.goals),
+        equal_to((True, True, [], 1, [""])),
+        "Stop did not hold zero for the lifetime of the canceled Follow goal",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_an_old_viewpoint_cannot_replace_the_reacquired_cube(
+    *, deferred: bool
+) -> None:
+    """Receive a delayed Search message after the new camera observation."""
+    run = _session(deferred=deferred)
+    _, endpoint, callbacks, _, _ = run
+    search = _search(run)
+    sighting = PoseStamped()
+    sighting.header.stamp.sec = 13
+    viewpoint = PoseStamped()
+    viewpoint.header.stamp.sec = 12
+    callbacks["/goal_update"](sighting)
+    callbacks["/follow/search_goal"](viewpoint)
+    _tick(run)
+    _finish(search)
+    _tick(run)
+    assert_that(
+        (len(search.cancellations), endpoint.goals),
+        equal_to((1, ["", "search.xml", ""])),
+        "a late viewpoint displaced the newer Follow goal",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
 def test_home_waits_for_follow_acceptance_and_completion(
     *, deferred: bool
 ) -> None:

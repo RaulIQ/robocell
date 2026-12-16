@@ -244,6 +244,8 @@ def exposed(state: State) -> bool:
 
 def obstacle_origin(scenario: Scenario) -> Pose:
     """Place the obstacle across the path or across the camera ray."""
+    if scenario.name == "loss_recovery":
+        return Pose(-1.22, -1.72, -math.pi / 2)
     return (
         Pose(-1.0, -1.0, -math.pi / 2)
         if scenario.name == "crossing_obstacle"

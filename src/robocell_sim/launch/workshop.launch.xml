@@ -58,7 +58,7 @@
   <node if="$(var teleop)" pkg="robocell_sim" exec="panel.py">
     <remap from="/cmd_vel" to="$(var panel_topic)"/>
     <param name="fake_target" value="$(var fake_target)"/>
-    <param name="slam" value="$(var slam)"/>
+    <param name="slam" value="$(and $(equals $(var workshop_mode) follow) $(var slam))"/>
     <param name="speed" value="$(var speed)"/>
     <param name="turn" value="$(var turn)"/>
     <param name="use_sim_time" value="true"/>

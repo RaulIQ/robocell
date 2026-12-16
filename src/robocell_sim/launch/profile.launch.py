@@ -11,6 +11,12 @@ def _validate(context: LaunchContext) -> None:
         if options.get(name, "false") not in {"true", "false"}:
             message = f"{name} must be true or false"
             raise RuntimeError(message)
+    if mode == "workshop" and options["slam"] == "true":
+        message = "Use mapping or follow to enable slam outside the workshop"
+        raise RuntimeError(message)
+    if mode == "mapping" and options["slam"] != "true":
+        message = "Mapping requires slam:=true"
+        raise RuntimeError(message)
     if options.get("localize") == "true" or options.get("recover") == "true":
         _mapping(mode, options)
 

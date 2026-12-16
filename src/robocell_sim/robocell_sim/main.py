@@ -4,20 +4,17 @@
 import logging
 import math
 import multiprocessing
-import queue
 import threading
 import time
 from argparse import ArgumentParser, Namespace
-from collections import deque
 from contextlib import ExitStack, suppress
 from pathlib import Path
 
 import rclpy
 from ament_index_python.packages import get_package_share_directory
-from geometry_msgs.msg import Twist  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 from rclpy.executors import ExternalShutdownException
 from rclpy.utilities import remove_ros_args
-from std_msgs.msg import Header, String  # type: ignore[import-untyped]  # ROS generates message modules without types
+from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
 from tf2_ros import Buffer, TransformListener  # type: ignore[import-untyped]  # Jazzy ships this module without typing information
 
 from robocell_sim.display.implementations.diagnostics import diagnostics
@@ -25,7 +22,6 @@ from robocell_sim.display.implementations.viewport import viewport
 from robocell_sim.display.implementations.windows import windows
 from robocell_sim.hardware.implementations.imu.accumulated import Accumulated
 from robocell_sim.hardware.implementations.imu.integrated import Integrated
-from robocell_sim.hardware.implementations.motor.actuated import Actuated
 from robocell_sim.hardware.implementations.physics.joined import Joined
 from robocell_sim.hardware.implementations.physics.periodic import Periodic
 from robocell_sim.hardware.implementations.physics.physical import Physical
@@ -41,17 +37,13 @@ from robocell_sim.robot.implementations.drive.differential import Differential
 from robocell_sim.robot.implementations.drive.limited import Limited
 from robocell_sim.robot.implementations.odometry.compared import Compared
 from robocell_sim.robot.implementations.odometry.gyroscopic import Gyroscopic
-from robocell_sim.robot.interfaces.odometry import Odometry
 from robocell_sim.ros.implementations.clock.clocked import Clocked
 from robocell_sim.ros.implementations.clock.frozen import Frozen, SetBool
 from robocell_sim.ros.implementations.clock.session import session
-from robocell_sim.ros.implementations.motor.direct import Direct
-from robocell_sim.ros.implementations.motor.measured import Measured
 from robocell_sim.ros.implementations.physics.contacts import Contacts
 from robocell_sim.ros.implementations.pose.tracked import Tracked
 from robocell_sim.ros.implementations.settings.declared import Declared
 from robocell_sim.ros.implementations.wiring.advertised import Advertised
-from robocell_sim.ros.implementations.wiring.geared import Geared
 from robocell_sim.ros.implementations.wiring.plugged import Plugged
 from robocell_sim.ros.implementations.wiring.sensors import camera, inertial
 from robocell_sim.ros.implementations.wiring.targets import (
@@ -59,6 +51,7 @@ from robocell_sim.ros.implementations.wiring.targets import (
     pose,
     targets,
 )
+from robocell_sim.ros.implementations.wiring.wheels import readings, wheels
 from robocell_sim.ros.implementations.wiring.wired import Wired
 
 
@@ -112,17 +105,17 @@ def main() -> None:
     )
     pause = threading.Event()
     drive = Limited(Differential(0.033, 0.288), 7.88)
-    encoders = (0, 0)
+    resolution = 4096
     gyro = Accumulated(data, 0)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    odometry: Odometry = Gyroscopic(
+    odometry = Gyroscopic(
         drive,
-        4096,
+        resolution,
         pose(data),
         (0, 0, 0.0),
     )
     slip = Compared(
-        drive, 4096, 0.3, ((0, 0, 0.0, 0.0), (0, 0, 0.0, 0.0))
+        drive, resolution, 0.3, ((0, 0, 0.0, 0.0), (0, 0, 0.0, 0.0))
     )
     width, height = model.cam_resolution[model.camera("camera_rgb").id]
     interactive = options.interactive_rgbd == "true"
@@ -147,23 +140,13 @@ def main() -> None:
         resources.callback(listener.unregister)
         fake = settings.flag("fake_target", default=False)
         move = motion(data, targets(node, data, buffer, fake=fake))
-        counts: queue.SimpleQueue[tuple[int, int, float, Header]] = (
-            queue.SimpleQueue()
-        )
-        names = ("wheel_left_joint", "wheel_right_joint")
-        Geared(node, names, 4096, "odom").count(counts)
+        direct, joints = wheels(node, data, pause, drive)
+        read = readings(node, resolution, gyro, odometry)
         node.create_service(SetBool, "~/pause", Frozen(pause))
         imu = inertial(data, settings, Plugged(node).imu())
         opened, refresh = resources.enter_context(
             viewport(data, options, pause)
         )
-        shafts = (
-            Actuated(data, "wheel_left", names[0], pause),
-            Actuated(data, "wheel_right", names[1], pause),
-        )
-        direct = Direct(shafts, drive, deque(maxlen=1))
-        node.create_subscription(Twist, "/cmd_vel", direct.accept, 1)
-        joints = Measured(shafts, names, harness.joints())
         images = resources.enter_context(
             camera(
                 data,
@@ -210,13 +193,10 @@ def main() -> None:
             if not running() or not node.context.ok() or not opened():
                 break
             rclpy.spin_once(node, timeout_sec=0)
-            while not counts.empty():
-                left, right, _, _ = counts.get()
-                encoders = (left, right)
-                odometry = odometry.read(left, right, gyro.angle())
+            reading = read()
             move(advance(elapsed))
             if not pause.is_set():
-                report(encoders, odometry)
+                report(*reading)
             refresh(now)
 
 

@@ -109,7 +109,7 @@ class Commands(Navigation):
 
     @override
     def update(self) -> None:
-        self._follow.expire()
+        self._follow.update()
         self._route[1]()
 
     @override

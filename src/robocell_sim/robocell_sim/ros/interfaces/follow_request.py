@@ -49,6 +49,6 @@ class FollowRequest(Protocol):
         """Tell whether Follow has relinquished navigation."""
         ...
 
-    def expire(self) -> None:
-        """Discard a target if no fresh goal has arrived."""
+    def update(self) -> None:
+        """Check target freshness and hold Stop until the action finishes."""
         ...

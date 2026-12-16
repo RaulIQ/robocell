@@ -53,7 +53,7 @@ def test_workshop_launch_opens_an_optional_control_panel() -> None:
                     None,
                     {
                         "fake_target": "$(var fake_target)",
-                        "slam": "$(var slam)",
+                        "slam": "$(and $(equals $(var workshop_mode) follow) $(var slam))",
                         "speed": "$(var speed)",
                         "turn": "$(var turn)",
                         "use_sim_time": "true",

@@ -79,6 +79,8 @@ class Navigated(Following):
     @override
     def transition(self) -> None:
         _, goals, pursuit = self._state
+        if pursuit[0].stopping():
+            self._controls[0]()
         if pursuit[0].decision() == "cancel" and goals:
             pursuit[0] = pursuit[0].goal("pending")
             self._view.enabled(value=pursuit[0].requested())

@@ -21,9 +21,10 @@ def test_stopping_releases_navigation_only_after_the_goal_ends(
     stage: Stage, released: bool,
 ) -> None:
     pursuit = Pursuit(_intent="follow", _stage=stage, _visible=True)
+    withdrawn = pursuit.toggle()
     assert_that(
-        pursuit.toggle().released(),
-        equal_to(released),
+        (withdrawn.stopping(), withdrawn.released()),
+        equal_to((not released, released)),
         "Home did not respect the remaining navigation goal",
     )
 

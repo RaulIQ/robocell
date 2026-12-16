@@ -1,5 +1,7 @@
 """Tests for placing and observing scenario evidence in one frame."""
 
+import math
+
 from geometry_msgs.msg import TransformStamped, Twist  # type: ignore[import-untyped]
 from hamcrest import assert_that, close_to, equal_to
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]
@@ -11,11 +13,19 @@ from docs.following.execution import (
     exposed,
     launch,
     map_correction,
+    obstacle_origin,
     save_map,
     world,
 )
 from docs.following.metrics import Pose, Sample, State
-from docs.following.scenarios import collision_return, corridor, expansion
+from docs.following.scenarios import (
+    collision_return,
+    command,
+    corridor,
+    expansion,
+    scenarios,
+    target_origin,
+)
 
 
 def test_world_restores_the_simulated_target_to_mujoco_coordinates() -> None:
@@ -191,4 +201,26 @@ def test_headless_corridor_uses_the_interactive_workshop_camera_profile() -> Non
         "interactive_rgbd:=true" in launch(corridor(), 201, False, slam=True),
         equal_to(True),
         "the corridor ran with a different camera cadence from the operator's workshop",
+    )
+
+
+def test_loss_obscures_the_moving_cube_without_driving_through_it() -> None:
+    """The obstacle must cross the camera ray and clear it again."""
+    scenario = scenarios()[2]
+    cube, lane, _ = target_origin(scenario)
+    obstacle = obstacle_origin(scenario)
+    x, y = obstacle.x, obstacle.y
+    clearance = []
+    hidden = []
+    for tick in range(int(scenario.duration * 10)):
+        target, motion = command(scenario, tick / 10)
+        cube += target[0] / 10
+        x += motion[0] * math.cos(obstacle.yaw) / 10
+        y += motion[0] * math.sin(obstacle.yaw) / 10
+        clearance.append(math.hypot(x - cube, y - lane))
+        hidden.append(-2.1 < x < cube and abs(y - lane) < 0.1)
+    assert_that(
+        (min(clearance) > 0.3, hidden[0], any(hidden), hidden[-1]),
+        equal_to((True, False, True, False)),
+        "the obstacle overlapped the cube or failed to hide and reveal it",
     )

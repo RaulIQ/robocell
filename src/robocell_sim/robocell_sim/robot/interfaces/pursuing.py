@@ -37,6 +37,10 @@ class Pursuing(Protocol):
         """Tell the panel whether the operator has requested following."""
         ...
 
+    def stopping(self) -> bool:
+        """Hold motion at zero until Nav2 releases a withdrawn request."""
+        ...
+
     def released(self) -> bool:
         """Tell whether Home can take over navigation."""
         ...
