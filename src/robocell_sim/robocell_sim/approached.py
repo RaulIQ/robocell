@@ -66,7 +66,7 @@ controllers = node.create_publisher(
 )
 modes = node.create_publisher(String, "/follow/goal_mode", 10)
 mode = "direct"
-direct = Approached(distance)
+direct = Approached(distance, history)
 
 
 def select(name: str) -> None:

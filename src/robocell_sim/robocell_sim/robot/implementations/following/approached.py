@@ -56,17 +56,19 @@ def route(
 @final
 @dataclass(frozen=True)
 class Approached:
-    """Choose a waypoint at the configured stand-off distance."""
+    """Keep the stand-off distance plus the target's recent travel toward the robot."""
 
     _distance: float
+    _history: Sequence[tuple[int, Point]] = ()
 
     def __call__(
         self, target: tuple[float, float], robot: tuple[float, float]
     ) -> tuple[float, float]:
         """Choose a point in front of the target or stay at the robot pose."""
+        previous = self._history[0][1] if self._history else target
         if (
             not all(
-                isfinite(value) for value in (*target, *robot, self._distance)
+                isfinite(value) for value in (*previous, *target, *robot, self._distance)
             )
             or self._distance <= 0
         ):
@@ -75,9 +77,10 @@ class Approached:
             )
             raise ValueError(error)
         separation = dist(target, robot)
-        if separation <= self._distance:
+        distance = self._distance + max(0.0, dist(previous, robot) - separation)
+        if separation <= distance:
             return robot
         return (
-            target[0] + (robot[0] - target[0]) * self._distance / separation,
-            target[1] + (robot[1] - target[1]) * self._distance / separation,
+            target[0] + (robot[0] - target[0]) * distance / separation,
+            target[1] + (robot[1] - target[1]) * distance / separation,
         )

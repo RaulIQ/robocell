@@ -34,7 +34,11 @@ struct Detection final
   const int identifier;
   const cv::Ptr<cv::aruco::Dictionary> dictionary =
     cv::aruco::getPredefinedDictionary(cv::aruco::DICT_4X4_50);
-  const cv::Ptr<cv::aruco::DetectorParameters> parameters = cv::aruco::DetectorParameters::create();
+  const cv::Ptr<cv::aruco::DetectorParameters> parameters = [] {
+      auto settings = cv::aruco::DetectorParameters::create();
+      settings->minMarkerDistanceRate = 0.015;
+      return settings;
+    }();
 
   std::variant<Observation, std::string> operator()(
     const cv::Mat & image, const cv::Mat & depth, const std::array<double, 9> & matrix) const
