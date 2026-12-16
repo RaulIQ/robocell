@@ -41,6 +41,11 @@ def _replay(node: Node, arrival: int, events: list[tuple[int, str]]) -> None:
         receive["/clock"](Clock(clock=Time(nanoseconds=moment * 1_000_000).to_msg()))
         if moment == arrival:
             receive["/map"](OccupancyGrid())
+        if moment == 11_000:
+            deadline = time.monotonic() + 2.0
+            while not events and time.monotonic() < deadline:
+                executor.spin_once(timeout_sec=0.01)
+            continue
         for _ in range(12):
             executor.spin_once(timeout_sec=0.01)
 
