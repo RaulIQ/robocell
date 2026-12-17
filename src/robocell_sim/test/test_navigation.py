@@ -32,6 +32,7 @@ from robocell_sim.ros.interfaces.follow_request import String
 from robocell_sim.ros.interfaces.navigation import Endpoint, Navigation
 from robocell_sim.ros.messages import Buffer, PoseStamped
 
+from test.held import Held
 from test.mapped import mapped
 
 
@@ -777,4 +778,20 @@ def test_a_refused_cancellation_retries_on_update_without_new_sightings(
         (immediate, len(previous.cancellations), current.cancellations),
         equal_to((1, 2, [])),
         "Follow did not retry once against the expired goal alone",
+    )
+
+
+def test_navigation_obeys_the_decision_and_reports_the_same_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Hold the robot using only the coordination contract."""
+    monkeypatch.setattr(
+        "robocell_sim.ros.implementations.command.navigation.Trip", Held
+    )
+    stops: list[bool] = []
+    commands, *_ = _session(deferred=False, stop=lambda: stops.append(True))
+    assert_that(
+        (bool(stops), commands.status().trip, commands.available()),
+        equal_to((True, "paused", True)),
+        "Navigation did not hold and report the assigned pause",
     )

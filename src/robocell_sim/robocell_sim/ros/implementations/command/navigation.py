@@ -15,7 +15,10 @@ from rclpy.task import Future
 from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.robot.implementations.following.returning import Return
 from robocell_sim.robot.implementations.following.trip import Trip
-from robocell_sim.robot.interfaces.coordinating import Change
+from robocell_sim.robot.interfaces.coordinating import (
+    Change,
+    Coordinating,
+)
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.command import homed
 from robocell_sim.ros.implementations.command.follow import follow
@@ -59,7 +62,7 @@ class Commands(Navigation):
     """Serialize operator requests with asynchronous navigation results."""
 
     _follow: FollowRequest
-    _trip: Callable[[], Trip]
+    _trip: Callable[[], Coordinating]
     _available: Callable[[], bool]
     _change: Callable[[Change], None]
 
@@ -78,19 +81,19 @@ class Commands(Navigation):
 
     @override
     def available(self) -> bool:
-        return self._trip().state.available() and self._available()
+        home, _ = self._trip().status()
+        return home.available() and self._available()
 
     @override
     def released(self) -> bool:
-        return (
-            not self._trip().state.busy() and self._follow.status().pursuit.released()
-        )
+        home, _ = self._trip().status()
+        return not home.busy() and self._follow.status().pursuit.released()
 
     @override
     def status(self) -> Status:
         follow = self._follow.status()
-        trip = self._trip()
-        return Status(follow.pursuit, follow.event, trip.state, trip.event)
+        home, event = self._trip().status()
+        return Status(follow.pursuit, follow.event, home, event)
 
 
 def shutdown(commands: Navigation, dispatch: Callable[[], None]) -> None:
@@ -112,7 +115,7 @@ def navigation(
 ) -> Navigation:
     """Keep the Home trip local to the same event loop as the pursuit."""
     pursuit = follow(node, action, controls.stop, controls.dispatch)
-    trip = Trip(Return())
+    trip: Coordinating = Trip(Return())
     pending: tuple[Future, ...] = ()
     goals: tuple[ClientGoalHandle, ...] = ()
 
@@ -174,24 +177,24 @@ def navigation(
         nonlocal trip
         if origin is not None:
             origin.observe()
-        trip = trip.change(
-            event, fresh=available(), released=pursuit.status().pursuit.released()
+        trip, decision = trip.change(
+            event,
+            fresh=available(),
+            released=pursuit.status().pursuit.released(),
         )
-        if trip.action == "follow":
-            pursuit.toggle()
-        elif trip.action == "stop":
+        if decision in {"stop", "hold", "cancel"}:
             controls.stop()
+        if decision == "follow":
+            pursuit.toggle()
+        elif decision == "stop":
             pursuit.stop()
             change("refresh")
-        elif trip.action == "hold":
-            controls.stop()
-        elif trip.action == "cancel":
-            controls.stop()
+        elif decision == "cancel":
             goal = goals[0]
             goal.cancel_goal_async().add_done_callback(
                 controls.dispatch(lambda future: canceled(future, goal))
             )
-        elif trip.action == "start" and origin is not None:
+        elif decision == "start" and origin is not None:
             if action.server_is_ready():
                 origin.home()
             else:

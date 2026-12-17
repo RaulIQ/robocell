@@ -17,6 +17,7 @@ from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.robot.implementations.following.approached import Approached, route
 from robocell_sim.robot.implementations.following.search import Search
 from robocell_sim.robot.implementations.following.viewpoint import settled
+from robocell_sim.robot.interfaces.searching import Searching
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.pose.frontier import Frontiers, forward, inverse
 from robocell_sim.ros.implementations.pose.goal import Goal
@@ -58,7 +59,7 @@ if not math.isfinite(timeout) or timeout <= 0.5:
     raise ValueError("Search timeout must exceed the target freshness interval")
 
 
-session = Search(math.ceil(timeout * 1e9))
+session: Searching = Search(math.ceil(timeout * 1e9))
 enabled = False
 controllers = node.create_publisher(
     String, "/follow/controller", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -82,9 +83,10 @@ def report(frontier: bool) -> None:
 
 def approach(target: tuple[float, float], robot: tuple[float, float]) -> tuple[float, float]:
     """Use path steering along the measured trail and camera steering for direct goals."""
-    points = route(session.trail, distance, target, robot)
+    history, trail, _ = session.track()
+    points = route(trail, distance, target, robot)
     select("trail" if points else "direct")
-    return points[0] if points else Approached(distance, session.history)(target, robot)
+    return points[0] if points else Approached(distance, history)(target, robot)
 
 
 def enable(message: Bool) -> None:
@@ -122,16 +124,22 @@ def seek() -> None:
     if decision != "viewpoint":
         return
     if not viewpoints:
+        history, _, rejected = session.track()
         try:
             robot = buffer.lookup_transform("map", "base_footprint", Time()).transform
             transform = buffer.lookup_transform("map", "odom", Time()).transform
-            position = (robot.translation.x, robot.translation.y)
-            previous = forward(session.history[0][1], transform)
-            last = forward(session.history[-1][1], transform)
+            previous = forward(history[0][1], transform)
+            last = forward(history[-1][1], transform)
             if settled(inverse(previous, robot), inverse(last, robot), distance):
                 return
             viewpoints.append(
-                search_pose(maps[-1], position, previous, last, session.rejected)
+                search_pose(
+                    maps[-1],
+                    (robot.translation.x, robot.translation.y),
+                    previous,
+                    last,
+                    rejected,
+                )
             )
         except (TransformException, UnreachableError) as error:
             node.get_logger().info(str(error), throttle_duration_sec=2.0)
