@@ -36,6 +36,7 @@ from robocell_sim.ros.interfaces.navigation import Endpoint, Navigation
 from robocell_sim.ros.messages import Bool, Buffer, PoseStamped
 
 from test.expiry import expiry, session
+from test.held import Held
 from test.mapped import mapped
 
 
@@ -1090,4 +1091,20 @@ def test_superseded_expiry_rearms_the_current_deadline(
         session(robot),
         equal_to(newer),
         "Follow did not rearm the planner for the new observation",
+    )
+
+
+def test_navigation_obeys_the_decision_and_reports_the_same_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Hold the robot using only the coordination contract."""
+    monkeypatch.setattr(
+        "robocell_sim.ros.implementations.command.navigation.Trip", Held
+    )
+    stops: list[bool] = []
+    commands, *_ = _session(deferred=False, stop=lambda: stops.append(True))
+    assert_that(
+        (bool(stops), commands.status().trip, commands.available()),
+        equal_to((True, "paused", True)),
+        "Navigation did not hold and report the assigned pause",
     )
