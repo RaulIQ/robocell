@@ -567,12 +567,18 @@ def refuse(goal: Goal) -> None:
     goal.cancellations[-1].set_result(CancelGoal.Response())
 
 
-def stopped(run: Session) -> Goal:
-    """Stop an active Home goal and refuse cancellation."""
-    commands, _, _, _, _ = run
+def cancel(run: Session) -> Goal:
+    """Stop an active Home goal before receiving a response."""
+    commands, *_ = run
     commands.toggle("home")
     goal = _accept(run)
     commands.stop()
+    return goal
+
+
+def stopped(run: Session) -> Goal:
+    """Stop an active Home goal and refuse cancellation."""
+    goal = cancel(run)
     refuse(goal)
     return goal
 
@@ -583,6 +589,56 @@ def advance(run: Session, elapsed: int) -> None:
     stamp = Time(seconds=13, nanoseconds=elapsed).to_msg()
     callbacks["/clock"](SimpleNamespace(clock=stamp))
     _tick(run)
+
+
+def late(run: Session) -> Goal:
+    """Accept Home after duplicate Stop requests."""
+    commands, *_ = run
+    commands.toggle("home")
+    commands.stop()
+    commands.stop()
+    return _accept(run)
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_each_refusal_delays_the_next_attempt_after_late_acceptance(
+    *, deferred: bool
+) -> None:
+    """Measure each retry from the preceding cancellation attempt."""
+    run = _session(deferred=deferred)
+    goal = late(run)
+    counts = []
+    for start in (0, 250):
+        refuse(goal)
+        advance(run, (start + 249) * 1_000_000)
+        counts.append(len(goal.cancellations))
+        advance(run, (start + 250) * 1_000_000)
+        counts.append(len(goal.cancellations))
+    assert_that(
+        counts,
+        equal_to([1, 2, 2, 3]),
+        "Home did not space repeated cancellation attempts by 250 ms",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_an_old_refusal_cannot_interrupt_a_new_cancellation(
+    *, deferred: bool
+) -> None:
+    """Finish one trip while its cancellation is still pending."""
+    run = _session(deferred=deferred)
+    commands, *_ = run
+    first = cancel(run)
+    _finish(first)
+    _tick(run)
+    second = cancel(run)
+    refuse(first)
+    advance(run, 250_000_000)
+    assert_that(
+        (len(second.cancellations), commands.status().trip),
+        equal_to((1, "canceling")),
+        "an earlier refusal did not leave the current cancellation intact",
+    )
 
 
 @pytest.mark.parametrize("deferred", [False, True])
