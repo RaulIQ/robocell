@@ -165,11 +165,10 @@ def remember_map(message: OccupancyGrid) -> None:
     maps.append(message)
 
 
-goal = Goal(approach)
 goals = Offered(
     observations,
     buffer,
-    Frontiers(maps, buffer, goal, report) if slam else goal,
+    Goal(Frontiers(maps, buffer, approach, report) if slam else approach),
     (output, recent, warn),
 )
 if slam:
