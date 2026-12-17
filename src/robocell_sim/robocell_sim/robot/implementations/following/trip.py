@@ -22,7 +22,9 @@ class Trip(Coordinating):
         return Trip(self.state.event(event), label)
 
     @override
-    def change(self, event: Change, *, fresh: bool, released: bool) -> "Trip":
+    def change(
+        self, event: Change, *, fresh: bool, released: bool, now: int = 0
+    ) -> "Trip":
         if event == "follow":
             return Trip(self.state, self.event, "wait" if self.state.busy() else "follow")
         if event == "home" and not self.state.busy():
@@ -37,7 +39,7 @@ class Trip(Coordinating):
         if state.busy() and not fresh:
             state = state.event("stop")
             label = "canceled"
-        action = state.decision(released=released)
+        action = state.decision(released=released, now=now)
         if action == "cancel":
-            return Trip(state.event("cancel"), "canceling", action)
+            return Trip(state.event("cancel", now=now), "canceling", action)
         return Trip(state, label, action)

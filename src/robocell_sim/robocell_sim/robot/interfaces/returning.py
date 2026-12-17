@@ -22,11 +22,11 @@ Event = Literal[
 class Returning(Protocol):
     """Decide when Home can take over, pause or relinquish motion."""
 
-    def event(self, event: Event) -> "Returning":
+    def event(self, event: Event, *, now: int = 0) -> "Returning":
         """Apply an operator command, localization update or action response."""
         ...
 
-    def decision(self, *, released: bool) -> Action:
+    def decision(self, *, released: bool, now: int = 0) -> Action:
         """Choose the next action given ownership of the previous pursuit."""
         ...
 

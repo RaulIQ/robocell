@@ -125,6 +125,7 @@ def navigation(
 ) -> Navigation:
     """Keep the Home trip local to the same event loop as the pursuit."""
     pursuit = follow(node, action, controls.stop, controls.dispatch)
+    clock = Timed(node)
     trip = Trip(Return())
     pending: tuple[Future, ...] = ()
     goals: tuple[ClientGoalHandle, ...] = ()
@@ -170,12 +171,12 @@ def navigation(
         pending = (action.send_goal_async(homed.goal(pose)),)
         pending[0].add_done_callback(controls.dispatch(accept))
 
-    def canceled(future: Future, goal: ClientGoalHandle) -> None:
+    def canceled(future: Future) -> None:
         nonlocal trip
         response = future.result()
         if (
-            goals
-            and goals[0] is goal
+            pending
+            and pending[-1] is future
             and (response is None or not response.goals_canceling)
         ):
             trip = trip.goal("refused", "refused")
@@ -184,26 +185,26 @@ def navigation(
         return origin is not None and origin.available()
 
     def change(event: Change) -> None:
-        nonlocal trip
+        nonlocal trip, pending
         if origin is not None:
             origin.observe()
         trip = trip.change(
-            event, fresh=available(), released=pursuit.status().pursuit.released()
+            event,
+            fresh=available(),
+            released=pursuit.status().pursuit.released(),
+            now=clock.now(),
         )
+        if trip.action in {"stop", "hold", "cancel"}:
+            controls.stop()
         if trip.action == "follow":
             pursuit.toggle()
         elif trip.action == "stop":
-            controls.stop()
             pursuit.stop()
             change("refresh")
-        elif trip.action == "hold":
-            controls.stop()
         elif trip.action == "cancel":
-            controls.stop()
-            goal = goals[0]
-            goal.cancel_goal_async().add_done_callback(
-                controls.dispatch(lambda future: canceled(future, goal))
-            )
+            cancellation = goals[0].cancel_goal_async()
+            pending = (pending[0], cancellation)
+            cancellation.add_done_callback(controls.dispatch(canceled))
         elif trip.action == "start" and origin is not None:
             if action.server_is_ready():
                 origin.home()
@@ -223,7 +224,7 @@ def navigation(
             mapping,
             send,
             [],
-            Recent(Timed(node), homed.HOME_MAP_TIMEOUT, homed.HOME_MAP_SKEW),
+            Recent(clock, homed.HOME_MAP_TIMEOUT, homed.HOME_MAP_SKEW),
         )
         if mapping is not None
         else None
