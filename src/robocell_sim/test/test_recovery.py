@@ -411,3 +411,52 @@ def test_a_buffered_reference_cannot_reuse_an_earlier_correction() -> None:
         equal_to(one),
         "Recovery did not reject a delayed reference",
     )
+
+
+def test_reordered_evidence_cannot_escape_its_attempt() -> None:
+    """Replay delayed references across recovery attempts."""
+    active = Recovery().trigger(310).acknowledge(520)
+    first = active.match(790, 710, 11, 0)
+    replay = first.match(802, 710, 19, 0).match(803, 704, 23, 0)
+    settled = replay.confirm(150_000_790, 710, (0.32, 0.04, 0.02))
+    second = settled.match(150_000_866, 150_000_834, 0, 29)
+    leaving = second.confirm(300_000_866, 150_000_834, (0.35, 0.03, 0.01))
+    ready = leaving.acknowledge(300_000_900)
+    retry = ready.trigger(300_000_930).acknowledge(300_000_940)
+    assert_that(
+        (
+            replay,
+            settled.requested,
+            leaving.requested,
+            leaving.mode,
+            ready.mode,
+            retry.match(300_001_000, 150_000_834, 0, 29),
+            retry.confirmations,
+        ),
+        equal_to(
+            (
+                first,
+                "localization",
+                "mapping",
+                "localization",
+                "mapping",
+                retry,
+                (),
+            )
+        ),
+        "Recovery did not isolate delayed evidence across attempts",
+    )
+
+
+def test_a_buffered_correction_stays_with_its_source() -> None:
+    """Keep distinct source transforms through delayed confirmation."""
+    active = Recovery().trigger(930).acknowledge(941)
+    first = active.match(999, 987, 37, 0, correction=(0.51, 0.01, 0.02))
+    second = first.match(1034, 1026, 0, 29, correction=(0.32, 0.01, 0.02))
+    one = second.confirm(150_001_035, 987)
+    two = one.confirm(150_001_035, 1026)
+    assert_that(
+        (one.confirmations, two.phase),
+        equal_to(((Match(37, 0, (0.51, 0.01, 0.02)),), "localization")),
+        "Recovery did not retain the correction from each source",
+    )
