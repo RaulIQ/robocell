@@ -11,6 +11,7 @@
   <arg name="scan_topic" default="/scan/slam" description="Time-aligned planar scan for registration"/>
   <arg name="rgbd_output" default="/camera/rgbd_image" description="Output topic for synchronized RGB-D frames"/>
   <let name="cloud_mapping" value="$(eval &quot;'true' if '$(var depth_cloud)' == 'true' and '$(var recover)' == 'false' and '$(var localize)' == 'false' else 'false'&quot;)"/>
+  <let name="cloud_recovery" value="$(and $(var recover) $(var depth_cloud))"/>
   <node_container pkg="rclcpp_components" exec="component_container_mt" name="rgbd_container" namespace="" output="screen">
     <composable_node if="$(var camera_relay)" pkg="robocell_camera" plugin="robocell_camera::Relay" name="camera_relay">
       <extra_arg name="use_intra_process_comms" value="true"/>
@@ -92,9 +93,9 @@
       <param name="Reg/Strategy" value="'$(eval &quot;'2' if '$(var cloud_mapping)' == 'true' else '1'&quot;)'"/>
       <param name="Reg/Force3DoF" value="'true'"/>
       <param name="Vis/CorGuessWinSize" value="'$(eval &quot;'0' if '$(var cloud_mapping)' == 'true' else '40'&quot;)'"/>
+      <param from="$(find-pkg-share robocell_sim)/config/$(if $(var cloud_recovery) cloud_recovery rtabmap).yaml"/>
       <param name="RGBD/OptimizeMaxError" type="str" value="$(if $(var cloud_mapping) 2.0 3.0)"/>
       <param name="RGBD/OptimizeMaxErrorRepairRadius" value="'0.0'"/>
-      <param name="RGBD/MaxOdomCacheSize" value="'$(eval &quot;'0' if '$(var recover)' == 'true' and '$(var depth_cloud)' == 'true' else '10'&quot;)'"/>
       <param name="Vis/MinInliers" value="'$(eval &quot;'17' if '$(var recover)' == 'true' or '$(var cloud_mapping)' == 'true' else '20'&quot;)'"/>
       <param name="Optimizer/GravitySigma" value="'0'"/>
       <param name="Icp/MaxCorrespondenceDistance" type="str" value="$(if $(var cloud_mapping) 0.05 $(if $(or $(var localize) $(var recover)) 0.2 0.1))"/>

@@ -1,0 +1,3 @@
+rtabmap:
+  ros__parameters:
+    RGBD/MaxOdomCacheSize: "10"

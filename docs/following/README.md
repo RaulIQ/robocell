@@ -656,6 +656,14 @@ referencing different map nodes release Home once RTAB-Map acknowledges the swit
 closure requires at least 17 inliers.
 The experimental recovery profile disables ICP refinement of neighboring
 nodes so its wider search limits apply to matching against the map.
+
+When mapping resumes with a depth cloud, RTAB-Map waits for a loop closure
+to the existing map before adding a new graph segment. This preserves the
+correction for wheel slip while the robot revisits known places. The recovery
+profile extracts multiscale ORB features from both frames, including stored
+frames from older maps. As in visual odometry, each inlier must agree in
+3D within 0.015 m before ICP refines the alignment.
+
 Each `match` in `localization.jsonl` records its recovery decision, current
 `map_to_odom` correction and latest `map_error`; recovery transitions carry the
 same evidence. The recovery node also writes structured JSON events for its
