@@ -3,8 +3,8 @@
 import queue
 import secrets
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import final, override
 
@@ -59,6 +59,7 @@ class Nav2(Endpoint):
 
     goals: list[str]
     pending: list[Future]
+    _positions: list[float] = field(default_factory=list)
 
     @override
     def server_is_ready(self) -> bool:
@@ -69,6 +70,7 @@ class Nav2(Endpoint):
     def send_goal_async(self, goal: NavigateToPose.Goal) -> Future:
         """Record the selected behavior tree."""
         self.goals.append(goal.behavior_tree.split("/")[-1])
+        self._positions.append(goal.pose.pose.position.x)
         self.pending.append(Future())
         return self.pending[-1]
 
@@ -114,12 +116,22 @@ def _map(node: Node) -> Buffer:
 def _session(
     *, deferred: bool, stop: Callable[[], None] = lambda: None
 ) -> Session:
-    node = _node()
+    return simulation(_node(), [], deferred=deferred, stop=stop)
+
+
+def simulation(
+    node: Node,
+    positions: list[float],
+    *,
+    deferred: bool,
+    stop: Callable[[], None] = lambda: None,
+) -> Session:
+    """Track submitted positions and ROS messages on one simulated clock."""
     node.set_parameters([Parameter("use_sim_time", value=True)])
     node.get_clock().set_ros_time_override(Time(seconds=13))
     buffer = _map(node)
     events = Deferred(queue.SimpleQueue())
-    endpoint = Nav2([], [])
+    endpoint = Nav2([], [], positions)
     commands = navigation(
         node,
         endpoint,
@@ -154,7 +166,8 @@ def _follow(run: Session) -> None:
     _tick(run)
 
 
-def _search(run: Session) -> Goal:
+def seek(run: Session) -> None:
+    """Leave a viewpoint awaiting acceptance after losing the target."""
     _, endpoint, callbacks, _, _ = run
     _follow(run)
     pursuit = _acknowledge(endpoint)
@@ -164,7 +177,17 @@ def _search(run: Session) -> Goal:
     _tick(run)
     _finish(pursuit)
     _tick(run)
-    return _acknowledge(endpoint)
+
+
+def _search(run: Session) -> Goal:
+    seek(run)
+    return _acknowledge(run[1])
+
+
+def reject(run: Session) -> None:
+    """Decline the pending goal before acceptance."""
+    run[1].pending.pop().set_result(SimpleNamespace(accepted=False))
+    _tick(run)
 
 
 def _interrupt(run: Session) -> Goal:
@@ -376,7 +399,7 @@ def _home(node: Node, outcomes: list[int]) -> Navigation:
     return commands
 
 
-def _spin(node: Node, outcomes: list[int]) -> None:
+def _spin(node: Node, outcomes: Sequence[object]) -> None:
     executor = SingleThreadedExecutor(context=node.context)
     executor.add_node(node)
     deadline = time.monotonic() + 3.0
@@ -650,8 +673,7 @@ def test_rejection_cannot_resubmit_the_same_request_immediately(
     run = _session(deferred=deferred)
     commands, endpoint, _, _, _ = run
     _follow(run)
-    endpoint.pending.pop().set_result(SimpleNamespace(accepted=False))
-    _tick(run)
+    reject(run)
     commands.stop()
     assert_that(
         (endpoint.goals, commands.released()),
@@ -662,6 +684,7 @@ def test_rejection_cannot_resubmit_the_same_request_immediately(
 
 @pytest.mark.parametrize("deferred", [False, True])
 def test_rejection_cannot_block_a_newer_viewpoint(*, deferred: bool) -> None:
+    """Continue with the different position already waiting for Nav2."""
     run = _session(deferred=deferred)
     _, endpoint, callbacks, _, _ = run
     _follow(run)
@@ -673,13 +696,46 @@ def test_rejection_cannot_block_a_newer_viewpoint(*, deferred: bool) -> None:
     alternative = _pose(7)
     alternative.pose.position.x = 0.53
     callbacks["/follow/search_goal"](alternative)
-    endpoint.pending.pop().set_result(SimpleNamespace(accepted=False))
-    _tick(run)
+    reject(run)
     assert_that(
         endpoint.goals,
         equal_to(["", "search.xml", "search.xml"]),
         "Search did not start the replacement after rejection",
     )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_rejection_reports_the_viewpoint_and_waits_for_a_replacement(
+    *, deferred: bool
+) -> None:
+    """Notify the planner before it can offer a different position."""
+    node = _node()
+    reports: list[PoseStamped] = []
+    node.create_subscription(
+        PoseStamped, "/follow/failed_viewpoint", reports.append, 1
+    )
+    positions: list[float] = []
+    replace(simulation(node, positions, deferred=deferred))
+    _spin(node, reports)
+    assert_that(
+        (reports, positions),
+        equal_to(([_pose(0)], [0.0, 0.0, 0.53])),
+        "Search did not report the failed pose or wait for its replacement",
+    )
+
+
+def replace(run: Session) -> None:
+    """Replay the cached position before offering an alternative."""
+    seek(run)
+    reject(run)
+    offer = run[2]["/follow/search_goal"]
+    for tick in range(1, 16):
+        offer(_pose(tick))
+        _tick(run)
+    alternative = _pose(16)
+    alternative.pose.position.x = 0.53
+    offer(alternative)
+    _tick(run)
 
 
 @pytest.mark.parametrize("deferred", [False, True])
