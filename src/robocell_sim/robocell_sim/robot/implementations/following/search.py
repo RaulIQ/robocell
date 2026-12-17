@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from math import dist
 from typing import Self, final, override
 
+from robocell_sim.robot.implementations.detection.recent import OBSERVATION
 from robocell_sim.robot.interfaces.searching import (
     Decision,
     History,
@@ -53,11 +54,11 @@ class Search(Searching):
         if not self._history:
             return self, "wait"
         age = now - self._history[-1][0]
-        if age <= 500_000_000:
+        if age in OBSERVATION:
             return self, "follow"
         if age >= self._timeout:
             return self.stop(), "expire"
-        return self, "viewpoint" if mapped else "wait"
+        return self, "viewpoint" if mapped and age > 0 else "wait"
 
     @override
     def stop(self) -> Self:

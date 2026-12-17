@@ -1108,3 +1108,31 @@ def test_navigation_obeys_the_decision_and_reports_the_same_status(
         equal_to((True, "paused", True)),
         "Navigation did not hold and report the assigned pause",
     )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize(
+    ("age", "goals"),
+    [
+        (-10_000_001, []),
+        (-10_000_000, [""]),
+        (999_999_999, [""]),
+        (1_000_000_000, []),
+    ],
+)
+def test_follow_uses_the_goal_lifetime_at_dispatch(
+    age: int, goals: list[str], *, deferred: bool
+) -> None:
+    """An existing goal remains eligible for less than one second."""
+    run = _session(deferred=deferred)
+    commands, endpoint, callbacks, _, _ = run
+    commands.toggle("follow")
+    sighting = PoseStamped()
+    sighting.header.stamp = Time(nanoseconds=13_000_000_000 - age).to_msg()
+    callbacks["/goal_update"](sighting)
+    _tick(run)
+    assert_that(
+        endpoint.goals,
+        equal_to(goals),
+        "Follow did not apply the clock skew and goal lifetime",
+    )

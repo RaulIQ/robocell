@@ -12,7 +12,10 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.task import Future
 from rclpy.time import Time
 
-from robocell_sim.robot.implementations.detection.recent import Recent
+from robocell_sim.robot.implementations.detection.recent import (
+    GOAL_LIMIT,
+    Recent,
+)
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.robot.interfaces.pursuing import Event
 from robocell_sim.ros.implementations.clock.timed import Timed
@@ -72,8 +75,7 @@ def follow(
     active: tuple[ClientGoalHandle, ...] = ()
     pending: tuple[Future, ...] = ()
     clock = Timed(node)
-    lifetime = 1_000_000_000 - 1
-    recent = Recent(clock, lifetime, 10_000_000)
+    recent = Recent(clock, GOAL_LIMIT)
     request = GoalInfo()
     observed = Header()
     enabled = node.create_publisher(
@@ -175,7 +177,7 @@ def follow(
         if state.pursuit.requested():
             request.goal_id.uuid = list(uuid4().bytes)
             request.stamp = Time(
-                nanoseconds=max(0, clock.now() - lifetime)
+                nanoseconds=max(0, clock.now() - GOAL_LIMIT)
             ).to_msg()
             if not state.target or not recent(state.stamp):
                 observed.stamp = request.stamp

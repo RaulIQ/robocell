@@ -13,7 +13,11 @@ from rclpy.time import Time
 from rclpy.utilities import try_shutdown
 from std_msgs.msg import String
 
-from robocell_sim.robot.implementations.detection.recent import Recent
+from robocell_sim.robot.implementations.detection.recent import (
+    GOAL_LIMIT,
+    OBSERVATION,
+    Recent,
+)
 from robocell_sim.robot.implementations.following.approached import Approached, route
 from robocell_sim.robot.implementations.following.search import Search
 from robocell_sim.robot.implementations.following.viewpoint import settled
@@ -36,7 +40,7 @@ rclpy.init()
 node = rclpy.create_node("approached")
 clock = Timed(node)
 recent = Recent(clock)
-eligible = Recent(clock, 1_000_000_000 - 1, 10_000_000)
+eligible = Recent(clock, GOAL_LIMIT)
 node_logger: Callable[[], RcutilsLogger] = node.get_logger
 warn: Callable[[str], None] = node_logger().error
 destroy: Callable[[], None] = node.destroy_node
@@ -59,8 +63,9 @@ search = node.create_publisher(PoseStamped, "/follow/search_goal", 1)
 expired = node.create_publisher(GoalInfo, "/follow/expired", 1)
 status = node.create_publisher(String, "/follow/search_status", 1)
 timeout = float(node.declare_parameter("search_timeout", 16.0).value)
-if not math.isfinite(timeout) or timeout <= 0.5:
-    raise ValueError("Search timeout must exceed the target freshness interval")
+if not math.isfinite(timeout) or timeout <= OBSERVATION[-1] / 1e9:
+    error = "Search timeout must exceed the target freshness interval"
+    raise ValueError(error)
 
 
 session: Searching = Search(math.ceil(timeout * 1e9))

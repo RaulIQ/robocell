@@ -4,6 +4,7 @@ import runpy
 import secrets
 import sys
 import time
+from collections.abc import Callable
 
 import pytest
 import rclpy
@@ -15,6 +16,13 @@ from rclpy.time import Time
 from robocell_sim.ros.interfaces.follow_request import String
 from robocell_sim.ros.messages import GoalInfo, Header, PoseStamped
 from rosgraph_msgs.msg import Clock
+
+
+def observe(receive: Callable[[PoseStamped], None], now: Time) -> None:
+    """Deliver an invalid future frame before the real sighting."""
+    for stamp in (now.nanoseconds + 10_000_001, now.nanoseconds):
+        header = Header(frame_id="odom", stamp=Time(nanoseconds=stamp).to_msg())
+        receive(PoseStamped(header=header))
 
 
 def _replay(
@@ -55,9 +63,7 @@ def _replay(
         if moment == start:
             receive["/follow/enabled"](request)
         if moment in sightings:
-            receive["/target/pose"](
-                PoseStamped(header=Header(frame_id="odom", stamp=stamp))
-            )
+            observe(receive["/target/pose"], clock.now())
         if moment == arrival:
             receive["/map"](OccupancyGrid())
         for _ in range(12):
