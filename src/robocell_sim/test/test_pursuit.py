@@ -168,3 +168,42 @@ def test_a_late_viewpoint_report_cannot_cross_a_restart(
         equal_to((report, False, "start")),
         "Search did not isolate the late result from the next session",
     )
+
+
+def test_a_replayed_rejection_cannot_unblock_a_viewpoint() -> None:
+    """Report one rejection and wait for a different position."""
+    pursuit = Pursuit(_intent="follow", _stage="idle", _visible=False)
+    pending = pursuit.sight(visible=True).seek().event("sent").pursuit
+    result = pending.event("rejected")
+    duplicate = result.pursuit.event("rejected")
+    assert_that(
+        (
+            result.report,
+            duplicate.report,
+            duplicate.pursuit.seek().decision(),
+            duplicate.pursuit.seek(changed=True).decision(),
+        ),
+        equal_to((True, False, "wait", "start")),
+        "Search did not report once and wait for a replacement",
+    )
+
+
+def test_a_rejection_cannot_invalidate_a_newer_sighting_or_session() -> None:
+    """Ignore obsolete failures when the viewpoint no longer applies."""
+    pursuit = Pursuit(_intent="follow", _stage="idle", _visible=False)
+    pending = pursuit.sight(visible=True).seek().event("sent").pursuit
+    found = pending.sight(visible=True).event("rejected")
+    stopped = pending.toggle()
+    restart = stopped.toggle().sight(visible=True).seek().event("rejected")
+    assert_that(
+        (
+            found.report,
+            found.pursuit.decision(),
+            pending.event("rejected", changed=True).report,
+            stopped.event("rejected").report,
+            restart.report,
+            restart.pursuit.decision(),
+        ),
+        equal_to((False, "start", False, False, False, "start")),
+        "a late rejection did not leave the newer request intact",
+    )
