@@ -8,14 +8,13 @@ from rclpy.time import Time
 from std_msgs.msg import ColorRGBA, String  # type: ignore[import-untyped]  # ROS generates message modules without types
 from visualization_msgs.msg import Marker  # type: ignore[import-untyped]  # ROS generates message modules without types
 
+from robocell_sim.robot.implementations.detection.recent import OBSERVATION
 from robocell_sim.robot.interfaces.clock import Clock
 from robocell_sim.ros.interfaces.sighting import Sighting
 from robocell_sim.ros.interfaces.topic import Diagnostic, Topic
 from robocell_sim.ros.messages import PoseStamped, TransformException, Vector3
 
 __all__ = ["Marker", "Sighted", "String"]
-
-_TIMEOUT = 500_000_000
 
 
 @final
@@ -34,7 +33,7 @@ class Sighted(Sighting):
         previous, stamp = self._state[0]
         if previous == current or (
             previous == "detected"
-            and self._clock.now() - stamp <= _TIMEOUT
+            and self._clock.now() - stamp in OBSERVATION
         ):
             return
         self._state[0] = current, stamp
@@ -56,8 +55,8 @@ class Sighted(Sighting):
     def expire(self) -> None:
         """Mark the target stale when transformed observations stop arriving."""
         current, stamp = self._state[0]
-        elapsed = self._clock.now() - stamp
-        if current in {"detected", "tf_unavailable"} and elapsed > _TIMEOUT:
+        age = self._clock.now() - stamp
+        if current in {"detected", "tf_unavailable"} and age not in OBSERVATION:
             self.report("stale")
 
     @override

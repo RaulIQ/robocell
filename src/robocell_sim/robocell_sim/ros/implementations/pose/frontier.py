@@ -9,10 +9,10 @@ from typing import Protocol, final
 from nav_msgs.msg import OccupancyGrid  # type: ignore[import-untyped]
 from rclpy.time import Time
 
+from robocell_sim.robot.implementations.following.approached import Point
 from robocell_sim.robot.implementations.following.boundary import Boundary, Cell
-from robocell_sim.ros.implementations.pose.goal import Goal
 from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
-from robocell_sim.ros.messages import PoseStamped, Transform, TransformStamped
+from robocell_sim.ros.messages import Transform, TransformStamped
 
 
 class _Transforms(Protocol):
@@ -104,40 +104,27 @@ def waypoint(
     return inverse(selected, transform)
 
 
-def guided(
-    goal: PoseStamped,
-    grid: OccupancyGrid,
-    buffer: _Transforms,
-    robot: tuple[float, float],
-    report: Callable[[bool], None],
-) -> PoseStamped:
-    """Apply the current map to an ordinary approach goal."""
-    transform = buffer.lookup_transform(grid.header.frame_id, "odom", Time()).transform
-    position = goal.pose.position
-    choice, target_cell = selection(grid, transform, (position.x, position.y), robot)
-    if choice != target_cell:
-        goal.pose.position.x, goal.pose.position.y = waypoint(choice, grid, transform)
-    report(choice != target_cell)
-    return goal
-
-
 @final
 @dataclass(frozen=True)
 class Frontiers:
-    """Choose an intermediate map frontier before restoring the ordinary goal."""
+    """Choose a reachable frontier for an unmapped approach."""
 
     _maps: deque[OccupancyGrid]
     _buffer: _Transforms
-    _goal: Goal
+    _approach: Callable[[Point, Point], Point]
     _report: Callable[[bool], None] = lambda _: None
 
-    def __call__(
-        self, observation: PoseStamped, robot: tuple[float, float]
-    ) -> PoseStamped:
-        """Select a reachable frontier or retain a known target approach."""
+    def __call__(self, target: Point, robot: Point) -> Point:
+        """Select the arrival point in odometry before computing yaw."""
         if not self._maps:
             error = "No occupancy map is available for frontier selection"
             raise UnreachableError(error)
-        return guided(
-            self._goal(observation, robot), self._maps[-1], self._buffer, robot, self._report
-        )
+        approach = self._approach(target, robot)
+        grid = self._maps[-1]
+        transform = self._buffer.lookup_transform(
+            grid.header.frame_id, "odom", Time()
+        ).transform
+        choice, destination = selection(grid, transform, approach, robot)
+        frontier = choice != destination
+        self._report(frontier)
+        return waypoint(choice, grid, transform) if frontier else approach

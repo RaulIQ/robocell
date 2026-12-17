@@ -1,0 +1,11 @@
+rtabmap:
+  ros__parameters:
+    RGBD/MaxOdomCacheSize: "0"
+    Rtabmap/StartNewMapOnLoopClosure: "true"
+    RGBD/LoopClosureReextractFeatures: "true"
+    Kp/DetectorStrategy: "2"
+    Vis/FeatureType: "2"
+    Vis/EstimationType: "0"
+    Vis/InlierDistance: "0.015"
+    ORB/ScaleFactor: "1.2"
+    ORB/NLevels: "8"

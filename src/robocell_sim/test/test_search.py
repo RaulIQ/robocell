@@ -1,7 +1,13 @@
 """Viewpoint selection and expiry on the simulation clock."""
 
+from typing import TYPE_CHECKING
+
+import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.robot.implementations.following.search import Search
+
+if TYPE_CHECKING:
+    from robocell_sim.robot.interfaces.searching import Searching
 
 
 def test_search_expires_once_before_the_first_map() -> None:
@@ -35,8 +41,9 @@ def test_rejection_and_paused_time_cannot_extend_the_original_deadline() -> None
     paused, action = blocked.advance(5_099_999_999, mapped=True)
     again, repeated = paused.advance(5_099_999_999, mapped=True)
     expired, end = again.advance(5_100_000_000, mapped=True)
+    _, _, rejected = again.track()
     assert_that(
-        (again.rejected, action, repeated, end, expired),
+        (rejected, action, repeated, end, expired),
         equal_to(
             (
                 ((-0.32, 1.13),),
@@ -55,8 +62,9 @@ def test_reacquisition_resumes_follow_and_discards_delayed_rejections() -> None:
     rejected = seen.reject(4_070_000_000, (0.32, -0.43))
     found = rejected.remember(4_390_000_000, (-0.49, 1.91))
     resumed = found.reject(4_120_000_000, (0.32, -0.43))
+    _, _, exclusions = resumed.track()
     assert_that(
-        (resumed.rejected, resumed.advance(4_600_000_000, mapped=False)[1]),
+        (exclusions, resumed.advance(4_600_000_000, mapped=False)[1]),
         equal_to(((), "follow")),
         "Follow did not resume after reacquisition",
     )
@@ -77,9 +85,9 @@ def test_only_the_latest_track_survives_a_burst_of_sightings() -> None:
     seen = Search(2_900_000_000)
     for index in range(71):
         seen = seen.remember(index * 20_000_000, (index * 0.13, 0.83))
-    delayed = seen.remember(1_090_000_000, (2.31, -0.75))
+    history, trail, _ = seen.remember(1_090_000_000, (2.31, -0.75)).track()
     assert_that(
-        (len(delayed.history), len(delayed.trail), delayed.history[-1][0]),
+        (len(history), len(trail), history[-1][0]),
         equal_to((64, 40, 1_400_000_000)),
         "Search did not retain the latest track within its limits",
     )
@@ -87,9 +95,50 @@ def test_only_the_latest_track_survives_a_burst_of_sightings() -> None:
 
 def test_distant_history_expires_while_a_short_step_preserves_the_trail() -> None:
     seen = Search(2_700_000_000).remember(3_100_000_000, (0.32, 1.77))
-    recent = seen.remember(4_600_000_001, (0.36, 1.79))
+    history, trail, _ = seen.remember(4_600_000_001, (0.36, 1.79)).track()
     assert_that(
-        (recent.history, recent.trail),
+        (history, trail),
         equal_to((((4_600_000_001, (0.36, 1.79)),), ((0.32, 1.77),))),
         "Search did not trim old history or skip a short trail step",
+    )
+
+
+def test_planning_retains_the_original_track_after_reacquisition() -> None:
+    """Check that the old plan survives an independent state transition."""
+    session: Searching = Search(2_710_000_000)
+    seen = session.remember(4_270_000_000, (0.32, 1.77))
+    blocked = seen.reject(4_790_000_000, (-0.37, 1.98))
+    plan = blocked.track()
+    resumed = blocked.remember(5_020_000_000, (0.47, 1.71))
+    _, _, rejected = resumed.track()
+    assert_that(
+        (*plan, rejected),
+        equal_to(
+            (
+                ((4_270_000_000, (0.32, 1.77)),),
+                ((0.32, 1.77),),
+                ((-0.37, 1.98),),
+                (),
+            )
+        ),
+        "Reacquisition did not preserve the earlier planning evidence",
+    )
+
+
+@pytest.mark.parametrize(
+    ("age", "action"),
+    [
+        (-10_000_001, "wait"),
+        (-10_000_000, "follow"),
+        (500_000_000, "follow"),
+        (500_000_001, "viewpoint"),
+    ],
+)
+def test_search_follows_only_fresh_observations(age: int, action: str) -> None:
+    """A future observation beyond clock skew cannot trigger navigation."""
+    seen = Search(2_170_000_000).remember(3_141_000_000, (-0.37, 1.98))
+    assert_that(
+        seen.advance(3_141_000_000 + age, mapped=True)[1],
+        equal_to(action),
+        "Search did not respect the observation age limits",
     )

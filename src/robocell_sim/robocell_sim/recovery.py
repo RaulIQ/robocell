@@ -4,7 +4,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from math import dist, isfinite, remainder, tau
 from statistics import median
-from typing import Literal, final
+from typing import Literal, Protocol, final, override
+
+Correction = tuple[float, float, float]
 
 _MIN_TRAVEL = 0.1
 _MIN_POINTS = 60
@@ -19,7 +21,7 @@ class Match:
 
     loop: int
     proximity: int
-    correction: tuple[float, float, float]
+    correction: Correction
 
 
 def blocked(before: Sequence[float], after: Sequence[float], travel: float) -> bool:
@@ -97,15 +99,33 @@ class Survey:
     impact: tuple[float, ...] = ()
 
 
+class _Settling(Protocol):
+    """An observation whose correction may arrive later."""
+
+    def settle(
+        self, now: int, correction: Correction | tuple[()] = ()
+    ) -> tuple[Match, ...]: ...
+
+
 @final
 @dataclass(frozen=True)
-class Candidate:
-    """One reference observation and its earliest transform check."""
+class Candidate(_Settling):
+    """A source correction and the earliest time its reference can settle."""
 
     stamp: int
     deadline: int
-    loop: int
-    proximity: int
+    _reference: tuple[int, int]
+    _correction: Correction | tuple[()]
+
+    @override
+    def settle(
+        self, now: int, correction: Correction | tuple[()] = ()
+    ) -> tuple[Match, ...]:
+        """Prefer the original correction over a delayed broadcast."""
+        source = self._correction or correction
+        if now >= self.deadline and source and all(map(isfinite, source)):
+            return (Match(*self._reference, source),)
+        return ()
 
 
 @final
@@ -239,8 +259,16 @@ class Recovery:
         return self
 
     def match(
-        self, now: int, stamp: int, loop: int, proximity: int, *, nodes: int = 0,
+        self,
+        now: int,
+        stamp: int,
+        loop: int,
+        proximity: int,
+        *,
+        nodes: int = 0,
+        correction: Correction | tuple[()] = (),
     ) -> "Recovery":
+        """Queue a match with its source or wait for a delayed correction."""
         state = self
         if not self.survey.loaded and nodes >= 3:
             state = replace(self, survey=replace(self.survey, loaded=True))
@@ -251,11 +279,15 @@ class Recovery:
             or not accepted(stamp, self.evidence.stamp, loop, proximity)
         ):
             return state
-        candidate = Candidate(stamp, now + 150_000_000, loop, proximity)
+        candidate = Candidate(
+            stamp, now + 150_000_000, (loop, proximity), correction
+        )
         return replace(
             state,
             evidence=replace(
-                self.evidence, stamp=stamp, pending=(*self.evidence.pending, candidate)
+                self.evidence,
+                stamp=stamp,
+                pending=(*self.evidence.pending, candidate),
             ),
         )
 
@@ -263,14 +295,18 @@ class Recovery:
         return bool(self.evidence.pending) and now >= self.evidence.pending[0].deadline
 
     def confirm(
-        self, now: int, stamp: int, correction: tuple[float, float, float],
+        self, now: int, stamp: int, correction: Correction | tuple[()] = (),
     ) -> "Recovery":
-        if not self.due(now):
-            return self
-        candidate = self.evidence.pending[0]
-        if stamp < candidate.stamp or stamp <= self.evidence.transform:
-            return self
-        return self.observe(Match(candidate.loop, candidate.proximity, correction), stamp)
+        """Attribute a correction to the latest observation it can cover."""
+        candidates = tuple(
+            item for item in self.evidence.pending if item.stamp <= stamp
+        )
+        state = self
+        if candidates and stamp > self.evidence.transform:
+            matches = candidates[-1].settle(now, correction)
+            if matches:
+                state = self.observe(matches[0], stamp)
+        return state
 
     def observe(self, observation: Match, stamp: int = 0) -> "Recovery":
         if self.phase != "localization" or self.failed or self.survey.impact:
@@ -281,7 +317,12 @@ class Recovery:
             phase="leaving" if consistent else "localization",
             evidence=replace(
                 self.evidence,
-                pending=() if consistent else self.evidence.pending[1:],
+                stamp=max(self.evidence.stamp, stamp),
+                pending=tuple(
+                    item
+                    for item in self.evidence.pending
+                    if not consistent and item.stamp > stamp
+                ),
                 confirmations=(retained(observation, self.confirmations),),
                 transform=stamp,
             ),

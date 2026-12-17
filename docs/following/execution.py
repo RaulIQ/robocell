@@ -35,6 +35,7 @@ from robocell_sim.ros.implementations.command.navigation import (
     Controls,
     Trace,
     client,
+    inhibit,
     navigation,
     shutdown,
 )
@@ -688,6 +689,7 @@ def execute(
         node.create_publisher(Twist, "/cmd_vel_manual", 1),
     )
     action = client(node)
+    lock = inhibit(node)
 
     home_buffer = (
         Buffer(node=node)
@@ -828,7 +830,9 @@ def execute(
             rclpy.spin_once(node, timeout_sec=0.05)
         finally:
             if node.context.ok():
-                shutdown(requested, lambda: rclpy.spin_once(node, timeout_sec=0.01))
+                shutdown(
+                    requested, lambda: rclpy.spin_once(node, timeout_sec=0.01), lock
+                )
             home_listeners.clear()
             for subscription in subscriptions:
                 node.destroy_subscription(subscription)

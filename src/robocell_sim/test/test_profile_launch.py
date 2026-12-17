@@ -296,3 +296,98 @@ def test_cube_mapping_rejects_an_inconsistent_loop_after_home(
         equal_to("2.0"),
         "the cube profile did not bound the graph error after loop closure",
     )
+
+
+def test_recovery_cannot_start_a_disconnected_cloud_map(graph: Graph) -> None:
+    """A local closure in an isolated graph erased 0.96 m of correction."""
+    _visit("follow", {"depth_cloud": "true", "recover": "true"})
+    assert_that(
+        graph.parameters.get("Rtabmap/StartNewMapOnLoopClosure"),
+        equal_to("true"),
+        "mapping did not require a link to the recovered map",
+    )
+
+
+def test_recovery_rejects_inconsistent_cloud_links(graph: Graph) -> None:
+    """A match with 18 inliers produced a 0.31 m translation error."""
+    _visit("follow", {"depth_cloud": "true", "recover": "true"})
+    assert_that(
+        graph.parameters,
+        has_entries({"Vis/EstimationType": "0", "Vis/InlierDistance": "0.015"}),
+        "recovery did not check correspondence distances in both depth frames",
+    )
+
+
+def test_recovery_can_reopen_an_existing_cloud_map(graph: Graph) -> None:
+    """A graph error ratio of 2.83 blocked a correct 249-inlier match at 2.0."""
+    _visit("follow", {"depth_cloud": "true", "recover": "true"})
+    assert_that(
+        graph.parameters["RGBD/OptimizeMaxError"],
+        equal_to("3.0"),
+        "recovery did not keep the original graph error limit for old maps",
+    )
+
+
+def test_recovery_detects_multiscale_cloud_features(graph: Graph) -> None:
+    """The stored visual words yielded only 16 matches for a 17-inlier link."""
+    _visit("follow", {"depth_cloud": "true", "recover": "true"})
+    assert_that(
+        graph.parameters,
+        has_entries(
+            {
+                "RGBD/MaxOdomCacheSize": "0",
+                "Kp/DetectorStrategy": "2",
+                "Vis/FeatureType": "2",
+                "ORB/ScaleFactor": "1.2",
+                "ORB/NLevels": "8",
+                "Vis/MinInliers": "17",
+            }
+        ),
+        "recovery did not verify sparse loop closures with multiscale ORB",
+    )
+
+
+def test_recovery_rechecks_older_cloud_maps_with_current_features(
+    graph: Graph,
+) -> None:
+    """An old map supplied too few matches with a different detector."""
+    _visit("follow", {"depth_cloud": "true", "recover": "true"})
+    assert_that(
+        graph.parameters.get("RGBD/LoopClosureReextractFeatures"),
+        equal_to("true"),
+        "recovery did not recalculate features for the stored keyframe",
+    )
+
+
+@pytest.mark.parametrize(
+    ("feature", "cloud", "limit"),
+    [
+        ("recover", "false", "3.0"),
+        ("localize", "true", "3.0"),
+        ("slam", "true", "2.0"),
+    ],
+)
+def test_other_profiles_keep_their_graph_policy(
+    feature: str, cloud: str, limit: str, graph: Graph
+) -> None:
+    """Only depth recovery needs to anchor a new mapping session."""
+    _visit("follow", {"depth_cloud": cloud, feature: "true"})
+    assert_that(
+        (
+            graph.parameters.get("RGBD/MaxOdomCacheSize"),
+            graph.parameters["RGBD/OptimizeMaxError"],
+            graph.parameters.keys()
+            & {
+                "Kp/DetectorStrategy",
+                "Vis/FeatureType",
+                "Vis/EstimationType",
+                "Vis/InlierDistance",
+                "ORB/ScaleFactor",
+                "ORB/NLevels",
+                "Rtabmap/StartNewMapOnLoopClosure",
+                "RGBD/LoopClosureReextractFeatures",
+            },
+        ),
+        equal_to(("10", limit, set())),
+        f"the {feature} profile did not retain its graph policy",
+    )

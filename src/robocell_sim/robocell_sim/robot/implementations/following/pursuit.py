@@ -72,16 +72,25 @@ class Pursuit(Pursuing):
                     else Outcome(self.goal("active"), "following")
                 )
             case "rejected":
-                pursuit = self.goal("idle")
-                if (
-                    not changed
+                pending = self._stage in {"pending", "seeking"}
+                current = (
+                    pending
+                    and not changed
                     and self._intent != "restart"
                     and search == self.searching()
-                ):
-                    pursuit = (
-                        self.goal("blocked") if search else pursuit.sight(visible=False)
-                    )
-                return Outcome(pursuit, "rejected")
+                )
+                pursuit = (
+                    self.goal("blocked" if current and search else "idle")
+                    if pending
+                    else self
+                )
+                return Outcome(
+                    pursuit.sight(visible=False)
+                    if current and not search
+                    else pursuit,
+                    "rejected",
+                    report=current and search,
+                )
             case "cancel":
                 return Outcome(
                     self.goal("leaving" if search else "canceling"),

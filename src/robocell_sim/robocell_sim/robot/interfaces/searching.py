@@ -3,6 +3,10 @@
 from typing import Literal, Protocol, Self
 
 Point = tuple[float, float]
+History = tuple[tuple[int, Point], ...]
+Trail = tuple[Point, ...]
+Rejected = tuple[Point, ...]
+Track = tuple[History, Trail, Rejected]
 Decision = Literal["wait", "follow", "viewpoint", "expire"]
 
 
@@ -23,4 +27,8 @@ class Searching(Protocol):
 
     def stop(self) -> Self:
         """Discard the current session."""
+        ...
+
+    def track(self) -> Track:
+        """Supply history, trail and rejected viewpoints for planning."""
         ...

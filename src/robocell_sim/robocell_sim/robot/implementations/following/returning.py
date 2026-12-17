@@ -14,9 +14,10 @@ class Return(Returning):
     _goal: Literal["idle", "pending", "active", "canceling", "refused"] = "idle"
     _intent: Literal["home", "resume", "stop"] = "stop"
     _recovery: Literal["ready", "recovering", "failed"] = "ready"
+    _retry: int = 0
 
     @override
-    def event(self, event: Event) -> "Return":
+    def event(self, event: Event, *, now: int = 0) -> "Return":
         match event:
             case "request":
                 state = (
@@ -25,15 +26,11 @@ class Return(Returning):
                     else replace(self, _intent="home")
                 )
             case "stop":
-                state = replace(
-                    self,
-                    _intent="stop",
-                    _goal="active" if self._goal == "refused" else self._goal,
-                )
+                state = replace(self, _intent="stop")
             case "ready" | "failed" | "recovering":
                 state = self._localize(event)
             case _:
-                state = self._action(event)
+                state = self._action(event, now)
         return state
 
     def _localize(
@@ -46,15 +43,17 @@ class Return(Returning):
             intent = "resume"
         return replace(self, _recovery=status, _intent=intent)
 
-    def _action(self, event: Event) -> "Return":
+    def _action(self, event: Event, now: int) -> "Return":
         match event:
             case "sent":
                 state = replace(self, _goal="pending", _intent="home")
-            case "accepted":
-                state = replace(self, _goal="active")
-            case "cancel" | "refused":
+            case "accepted" | "refused":
                 state = replace(
-                    self, _goal="canceling" if event == "cancel" else "refused"
+                    self, _goal="active" if event == "accepted" else "refused"
+                )
+            case "cancel":
+                state = replace(
+                    self, _goal="canceling", _retry=now + 250_000_000
                 )
             case _:
                 resume = self.paused() and event != "succeeded"
@@ -64,13 +63,14 @@ class Return(Returning):
         return state
 
     @override
-    def decision(self, *, released: bool) -> Action:
+    def decision(self, *, released: bool, now: int = 0) -> Action:
         action: Action = "wait"
         if self._goal == "idle":
             if self.busy() and released and self._recovery == "ready":
                 action = "start"
         elif self._intent != "home":
-            action = "cancel" if self._goal == "active" else "hold"
+            retry = self._goal == "refused" and now >= self._retry
+            action = "cancel" if self._goal == "active" or retry else "hold"
         return action
 
     @override
