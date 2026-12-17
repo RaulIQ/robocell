@@ -32,7 +32,9 @@ from robocell_sim.ros.messages import (
 
 rclpy.init()
 node = rclpy.create_node("approached")
-recent = Recent(Timed(node))
+clock = Timed(node)
+recent = Recent(clock)
+eligible = Recent(clock, 1_000_000_000 - 1, 10_000_000)
 node_logger: Callable[[], RcutilsLogger] = node.get_logger
 warn: Callable[[str], None] = node_logger().error
 destroy: Callable[[], None] = node.destroy_node
@@ -88,13 +90,17 @@ def approach(target: tuple[float, float], robot: tuple[float, float]) -> tuple[f
 
 
 def enable(message: Bool) -> None:
-    """Discard search evidence when the operator ends a follow session."""
+    """Start the deadline from the observation available to Follow."""
     global enabled, session
+    if enabled == message.data:
+        return
     enabled = message.data
     if not enabled:
         select("direct")
         session = session.stop()
         viewpoints.clear()
+    elif observations:
+        remember(observations.pop())
 
 
 def reject(message: PoseStamped) -> None:
@@ -116,8 +122,7 @@ def seek() -> None:
     now = node.get_clock().now()
     session, decision = session.advance(now.nanoseconds, mapped=bool(maps))
     if decision == "expire":
-        viewpoints.clear()
-        select("direct")
+        enable(Bool(data=False))
         status.publish(String(data="search expired"))
     if decision != "viewpoint":
         return
@@ -147,7 +152,7 @@ def remember(observation: PoseStamped) -> None:
     """Keep the latest observation received from the camera."""
     global session
     stamp = Time.from_msg(observation.header.stamp)
-    if observation.header.frame_id != "odom":
+    if observation.header.frame_id != "odom" or not eligible(stamp.nanoseconds):
         return
     if observations:
         gap = (stamp - Time.from_msg(observations[-1].header.stamp)).nanoseconds
