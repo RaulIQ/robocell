@@ -114,11 +114,17 @@ def _map(node: Node) -> Buffer:
 def _session(
     *, deferred: bool, stop: Callable[[], None] = lambda: None
 ) -> Session:
+    return session(Deferred(queue.SimpleQueue()), stop, deferred=deferred)
+
+
+def session(
+    events: Deferred, stop: Callable[[], None], *, deferred: bool
+) -> Session:
+    """Connect navigation to the test's event queue and simulation clock."""
     node = _node()
     node.set_parameters([Parameter("use_sim_time", value=True)])
     node.get_clock().set_ros_time_override(Time(seconds=13))
     buffer = _map(node)
-    events = Deferred(queue.SimpleQueue())
     endpoint = Nav2([], [])
     commands = navigation(
         node,
@@ -445,20 +451,106 @@ def test_a_replayed_home_callback_cannot_release_another_trip(response: str) -> 
     )
 
 
-def test_a_late_cancel_response_cannot_interrupt_the_resumed_goal() -> None:
+def refuse(goal: Goal) -> None:
+    """Deny the last request to cancel this goal."""
+    goal.cancellations[-1].set_result(CancelGoal.Response())
+
+
+def stopped(run: Session) -> Goal:
+    """Stop an active Home goal and refuse cancellation."""
+    commands, _, _, _, _ = run
+    commands.toggle("home")
+    goal = _accept(run)
+    commands.stop()
+    refuse(goal)
+    return goal
+
+
+def advance(run: Session, elapsed: int) -> None:
+    """Update navigation after elapsed simulation nanoseconds."""
+    _, _, callbacks, _, _ = run
+    stamp = Time(seconds=13, nanoseconds=elapsed).to_msg()
+    callbacks["/clock"](SimpleNamespace(clock=stamp))
+    _tick(run)
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_home_retries_a_refused_stop_while_holding_zero(
+    *, deferred: bool
+) -> None:
+    """Retain Stop through refusal, retry and a delayed response."""
+    stops: list[float] = []
+    run = _session(
+        deferred=deferred, stop=lambda: stops.append(time.monotonic())
+    )
+    goal = stopped(run)
+    stops.clear()
+    advance(run, 249_999_999)
+    waiting = len(goal.cancellations)
+    advance(run, 250_000_000)
+    advance(run, 500_000_000)
+    assert_that(
+        (waiting, len(goal.cancellations), len(stops)),
+        equal_to((1, 2, 3)),
+        "Home did not retry once while holding zero for every update",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("event", ["stop", "stale"])
+def test_home_cannot_retry_early_or_after_completion(
+    event: str, *, deferred: bool
+) -> None:
+    """Keep the deadline even when Stop is repeated or the map is lost."""
+    run = _session(deferred=deferred)
+    commands, _, _, events, _ = run
+    goal = stopped(run)
+    events.dispatch()
+    _resume(run, event)
+    _tick(run)
+    _finish(goal)
+    advance(run, 500_000_000)
+    assert_that(
+        (len(goal.cancellations), commands.released()),
+        equal_to((1, True)),
+        "Home did not respect the retry delay or release the completed goal",
+    )
+
+
+def test_a_replayed_refusal_cannot_overlap_a_home_retry() -> None:
+    """Reject duplicate responses for an earlier cancellation attempt."""
+    callbacks: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
+    run = session(Deferred(callbacks), lambda: None, deferred=True)
+    goal = stopped(run)
+    refusal = callbacks.get_nowait()
+    refusal()
+    advance(run, 250_000_000)
+    refusal()
+    advance(run, 500_000_000)
+    assert_that(
+        len(goal.cancellations),
+        equal_to(2),
+        "Home did not keep one cancellation in flight after a replay",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_late_cancel_response_cannot_interrupt_the_resumed_goal(
+    *, deferred: bool
+) -> None:
     """Ignore a rejected cancellation for an old goal."""
-    run = _session(deferred=False)
-    commands, endpoint, _, _, _ = run
+    run = _session(deferred=deferred)
     first = _interrupt(run)
     _finish(first)
     _resume(run, "ready")
-    second = _acknowledge(endpoint)
-    first.cancellations[0].set_result(CancelGoal.Response())
-    commands.update()
+    _tick(run)
+    second = _accept(run)
+    refuse(first)
+    advance(run, 500_000_000)
     assert_that(
-        (len(second.cancellations), commands.released()),
-        equal_to((0, False)),
-        "the old cancellation response affected the resumed Home goal",
+        (len(second.cancellations), run[0].released(), run[0].status().trip),
+        equal_to((0, False, "returning")),
+        "Home did not keep the resumed goal active after a late refusal",
     )
 
 
