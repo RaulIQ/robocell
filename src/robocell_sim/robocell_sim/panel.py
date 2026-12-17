@@ -26,6 +26,7 @@ from robocell_sim.ros.implementations.command.manual import Manual, Twist
 from robocell_sim.ros.implementations.command.navigation import (
     Controls,
     client,
+    inhibit,
     navigation,
     shutdown,
 )
@@ -59,6 +60,7 @@ events = Deferred(queue.SimpleQueue())
 commands: queue.SimpleQueue[Held] = queue.SimpleQueue()
 commands.put(Held(frozenset(), frozenset(), speed, turn))
 topic = node.create_publisher(Twist, "/cmd_vel", 1)
+lock = inhibit(node)
 cube = (
     node.create_publisher(Twist, "/cube/cmd_vel", 1)
     if settings.flag("fake_target", default=False)
@@ -159,7 +161,7 @@ def close() -> None:
     if not closed.is_set():
         halt()
         if node.context.ok() and requests:
-            shutdown(requests[0], events.dispatch)
+            shutdown(requests[0], events.dispatch, lock)
         closed.set()
         window.destroy()
 

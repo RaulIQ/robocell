@@ -3,15 +3,17 @@
 import queue
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
+from itertools import pairwise
 from types import SimpleNamespace
 from typing import final, override
 
 import pytest
 from action_msgs.msg import GoalStatus
 from action_msgs.srv import CancelGoal
-from hamcrest import assert_that, equal_to
+from hamcrest import assert_that, contains_exactly, equal_to, less_than
 from nav2_msgs.action import NavigateToPose
 from rclpy.action.server import ActionServer, ServerGoalHandle
 from rclpy.context import Context
@@ -25,12 +27,13 @@ from robocell_sim.ros.implementations.command.navigation import (
     Controls,
     Trace,
     client,
+    inhibit,
     navigation,
     shutdown,
 )
 from robocell_sim.ros.interfaces.follow_request import String
 from robocell_sim.ros.interfaces.navigation import Endpoint, Navigation
-from robocell_sim.ros.messages import Buffer, PoseStamped
+from robocell_sim.ros.messages import Bool, Buffer, PoseStamped
 
 from test.mapped import mapped
 
@@ -54,7 +57,7 @@ def _finish(goal: Goal, status: int = GoalStatus.STATUS_CANCELED) -> None:
 
 @final
 @dataclass(frozen=True)
-class Nav2(Endpoint):
+class _Nav2(Endpoint):
     """Keep goal acceptance independent of result and cancellation timing."""
 
     goals: list[str]
@@ -73,7 +76,7 @@ class Nav2(Endpoint):
         return self.pending[-1]
 
 
-def _acknowledge(endpoint: Nav2) -> Goal:
+def _acknowledge(endpoint: _Nav2) -> Goal:
     goal = Goal(Future(), [])
 
     def cancel() -> Future:
@@ -92,7 +95,7 @@ def _acknowledge(endpoint: Nav2) -> Goal:
 
 Session = tuple[
     Navigation,
-    Nav2,
+    _Nav2,
     dict[str, Callable[..., None]],
     Deferred,
     Buffer,
@@ -119,7 +122,7 @@ def _session(
     node.get_clock().set_ros_time_override(Time(seconds=13))
     buffer = _map(node)
     events = Deferred(queue.SimpleQueue())
-    endpoint = Nav2([], [])
+    endpoint = _Nav2([], [])
     commands = navigation(
         node,
         endpoint,
@@ -342,11 +345,82 @@ def test_shutdown_catches_acceptance_already_queued_on_the_panel() -> None:
     commands.toggle("home")
     goal = _acknowledge(endpoint)
     _finish(goal)
-    shutdown(commands, events.dispatch)
+    shutdown(commands, events.dispatch, inhibit(_node()))
     assert_that(
         (len(goal.cancellations), commands.released()),
         equal_to((1, True)),
         "closing the panel did not cancel its pending goal",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_shutdown_holds_stop_through_late_follow_acceptance_and_result(
+    *, deferred: bool
+) -> None:
+    """Keep refreshing zero on both sides of late acceptance."""
+    stops: list[float] = []
+    run = _session(
+        deferred=deferred, stop=lambda: stops.append(time.monotonic())
+    )
+    commands, endpoint, _, events, _ = run
+    _follow(run)
+    goal = _acknowledge(endpoint)
+    pause = [lambda: None] * 31
+    ticks: list[Callable[[], None]] = [
+        *pause, events.dispatch, *pause, partial(_finish, goal), events.dispatch
+    ]
+    shutdown(
+        commands, partial(next, (tick() for tick in ticks)), inhibit(_node())
+    )
+    assert_that(
+        (
+            len(goal.cancellations),
+            commands.released(),
+            max(
+                end - start
+                for start, end in pairwise((*stops, time.monotonic()))
+            ),
+        ),
+        contains_exactly(1, equal_to(obj=True), less_than(0.25)),
+        "Stop did not cover the full Follow cancellation interval",
+    )
+
+
+def test_shutdown_cannot_wait_forever_for_a_missing_home_result() -> None:
+    """Hold manual priority until the deadline even with no Home result."""
+    stops: list[float] = []
+    commands, endpoint, _, events, _ = _session(
+        deferred=False, stop=lambda: stops.append(time.monotonic())
+    )
+    commands.toggle("home")
+    _acknowledge(endpoint)
+    stops.clear()
+    shutdown(commands, events.dispatch, inhibit(_node()))
+    stops.append(time.monotonic())
+    assert_that(
+        (
+            commands.released(),
+            stops[-1] - stops[0],
+            max(end - start for start, end in pairwise(stops)),
+        ),
+        contains_exactly(equal_to(obj=False), less_than(1.5), less_than(0.25)),
+        "shutdown did not hold Stop during a bounded wait for Home",
+    )
+
+
+def test_shutdown_locks_nav2_if_acceptance_never_arrives() -> None:
+    """Leave a non-expiring inhibit at the mux when the panel exits."""
+    node = _node()
+    locks: list[Bool] = []
+    node.create_subscription(Bool, "/navigation/inhibit", locks.append, 1)
+    commands, _, _, events, _ = _session(deferred=True)
+    commands.toggle("home")
+    shutdown(commands, events.dispatch, inhibit(node))
+    _spin(node, locks)
+    assert_that(
+        locks,
+        equal_to([Bool(data=True)]),
+        "shutdown did not leave the pending Home goal inhibited",
     )
 
 
@@ -376,7 +450,7 @@ def _home(node: Node, outcomes: list[int]) -> Navigation:
     return commands
 
 
-def _spin(node: Node, outcomes: list[int]) -> None:
+def _spin(node: Node, outcomes: Sequence[object]) -> None:
     executor = SingleThreadedExecutor(context=node.context)
     executor.add_node(node)
     deadline = time.monotonic() + 3.0
@@ -418,7 +492,7 @@ def test_a_replayed_home_callback_cannot_release_another_trip(response: str) -> 
     node = _node()
     callbacks: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
     events = Deferred(callbacks)
-    endpoint = Nav2([], [])
+    endpoint = _Nav2([], [])
     commands = navigation(
         node, endpoint, Controls(lambda: None, events.callback), mapping=_map(node)
     )
