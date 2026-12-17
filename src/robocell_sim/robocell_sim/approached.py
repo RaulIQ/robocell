@@ -4,10 +4,14 @@
 import math
 from collections import deque
 from collections.abc import Callable
+from contextlib import ExitStack, suppress
+from dataclasses import dataclass
+from functools import partial
+from typing import TYPE_CHECKING, final, override
 
 import rclpy
 from nav_msgs.msg import OccupancyGrid  # type: ignore[import-untyped]
-from rclpy.impl.rcutils_logger import RcutilsLogger
+from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
 from rclpy.utilities import try_shutdown
@@ -18,16 +22,20 @@ from robocell_sim.robot.implementations.detection.recent import (
     OBSERVATION,
     Recent,
 )
-from robocell_sim.robot.implementations.following.approached import Approached, route
 from robocell_sim.robot.implementations.following.search import Search
-from robocell_sim.robot.implementations.following.viewpoint import settled
-from robocell_sim.robot.interfaces.searching import Searching
+from robocell_sim.robot.implementations.following.search_session import Session
+from robocell_sim.robot.interfaces.searching import Point
+from robocell_sim.robot.interfaces.seeking import Seeking
+from robocell_sim.robot.interfaces.viewing import Viewing
 from robocell_sim.ros.implementations.clock.timed import Timed
-from robocell_sim.ros.implementations.pose.frontier import Frontiers, forward, inverse
+from robocell_sim.ros.implementations.pose.frontier import Frontiers
 from robocell_sim.ros.implementations.pose.goal import Goal
 from robocell_sim.ros.implementations.pose.offered import Offered
+from robocell_sim.ros.implementations.pose.reports import Reports
 from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
-from robocell_sim.ros.implementations.pose.viewpoint import search_pose
+from robocell_sim.ros.implementations.pose.viewpoint import Viewpoint
+from robocell_sim.ros.interfaces.reporting import Reporting
+from robocell_sim.ros.interfaces.tracking import Tracking
 from robocell_sim.ros.messages import (
     Buffer,
     GoalInfo,
@@ -36,195 +44,194 @@ from robocell_sim.ros.messages import (
     TransformListener,
 )
 
-rclpy.init()
-node = rclpy.create_node("approached")
-clock = Timed(node)
-recent = Recent(clock)
-eligible = Recent(clock, GOAL_LIMIT)
-node_logger: Callable[[], RcutilsLogger] = node.get_logger
-warn: Callable[[str], None] = node_logger().error
-destroy: Callable[[], None] = node.destroy_node
-distance = float(node.declare_parameter("distance", 1.0).value)
-if not math.isfinite(distance) or distance <= 0:
-    error = "Following distance must be finite and positive"
-    raise ValueError(error)
-buffer = Buffer(node=node)
-listener = TransformListener(buffer, node)
-observations: deque[PoseStamped] = deque(maxlen=1)
-maps: deque[OccupancyGrid] = deque(maxlen=1)
-slam = bool(node.declare_parameter("slam", value=False).value)
-output: Callable[[PoseStamped], None] = node.create_publisher(
-    PoseStamped, "/goal_update", 1
-).publish
+if TYPE_CHECKING:
+    from rclpy.impl.rcutils_logger import RcutilsLogger
 
 
-viewpoints: deque[PoseStamped] = deque(maxlen=1)
-search = node.create_publisher(PoseStamped, "/follow/search_goal", 1)
-expired = node.create_publisher(GoalInfo, "/follow/expired", 1)
-status = node.create_publisher(String, "/follow/search_status", 1)
-timeout = float(node.declare_parameter("search_timeout", 16.0).value)
-if not math.isfinite(timeout) or timeout <= OBSERVATION[-1] / 1e9:
-    error = "Search timeout must exceed the target freshness interval"
-    raise ValueError(error)
+@final
+@dataclass(frozen=True)
+class Track(Tracking):
+    """Deliver ROS events to the session on the node's single event loop."""
 
+    _active: list[Seeking]
+    _camera: tuple[deque[PoseStamped], Callable[[int], bool]]
+    _mapping: tuple[deque[OccupancyGrid], Viewing]
+    _reports: Reporting
 
-session: Searching = Search(math.ceil(timeout * 1e9))
-enabled = GoalInfo()
-controllers = node.create_publisher(
-    String, "/follow/controller", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-)
-modes = node.create_publisher(String, "/follow/goal_mode", 10)
-mode = "direct"
+    @override
+    def __call__(self, distance: float, target: Point, robot: Point) -> Point:
+        point, mode = self._active[0].approach(distance, target, robot)
+        self._reports.select(mode)
+        return point
 
+    @override
+    def enable(self, message: GoalInfo) -> None:
+        session = self._active[0].enable(
+            bytes(message.goal_id.uuid),
+            Time.from_msg(message.stamp).nanoseconds,
+        )
+        if session is not self._active[0]:
+            self._reports.select("direct")
+            self._active[0] = session
 
-def select(name: str) -> None:
-    """Switch controllers only when the observed approach changes."""
-    global mode
-    if name != mode:
-        mode = name
-        controllers.publish(String(data="HomePath" if mode == "trail" else "FollowPath"))
+    @override
+    def remember(self, message: PoseStamped) -> None:
+        observations, eligible = self._camera
+        stamp = Time.from_msg(message.header.stamp).nanoseconds
+        if message.header.frame_id == "odom" and eligible(stamp):
+            point = message.pose.position
+            session = self._active[0].remember(stamp, (point.x, point.y))
+            if session is not self._active[0]:
+                observations.append(message)
+                self._active[0] = session
 
-
-def report(frontier: bool) -> None:
-    """Report the map planner's choice for this approach."""
-    modes.publish(String(data="frontier" if frontier else mode))
-
-
-def approach(target: tuple[float, float], robot: tuple[float, float]) -> tuple[float, float]:
-    """Use path steering along the measured trail and camera steering for direct goals."""
-    history, trail, _ = session.track()
-    points = route(trail, distance, target, robot)
-    select("trail" if points else "direct")
-    return points[0] if points else Approached(distance, history)(target, robot)
-
-
-def enable(message: GoalInfo) -> None:
-    """Start a distinct request from the earliest eligible cached sighting."""
-    global enabled, session
-    if message.goal_id != enabled.goal_id:
-        select("direct")
-        viewpoints.clear()
-        track = session.stop()
-        if (
-            any(message.goal_id.uuid)
-            and observations
-            and Time.from_msg(observations[-1].header.stamp)
-            >= Time.from_msg(message.stamp)
-        ):
-            point = observations[-1].pose.position
-            track = track.remember(
-                Time.from_msg(observations[-1].header.stamp).nanoseconds,
-                (point.x, point.y),
-            )
-        enabled, session = message, track
-
-
-def reject(message: PoseStamped) -> None:
-    """Exclude a blocked or already inspected viewpoint for this loss."""
-    global session
-    if viewpoints and message.pose.position == viewpoints[-1].pose.position:
+    @override
+    def reject(self, message: PoseStamped) -> None:
         point = message.pose.position
-        candidate = session.reject(
+        self._active[0] = self._active[0].reject(
             Time.from_msg(message.header.stamp).nanoseconds, (point.x, point.y)
         )
-        if candidate is not session:
-            session = candidate
-            viewpoints.clear()
 
-
-def seek() -> None:
-    """Offer a reachable viewpoint until reacquisition or the original deadline."""
-    global session
-    now = node.get_clock().now()
-    session, decision = session.advance(now.nanoseconds, mapped=bool(maps))
-    if decision == "expire":
-        expired.publish(
-            GoalInfo(
-                goal_id=enabled.goal_id,
-                stamp=observations[-1].header.stamp,
-            )
-        )
-        enable(GoalInfo())
-        status.publish(String(data="search expired"))
-    if decision != "viewpoint":
-        return
-    if not viewpoints:
-        history, _, rejected = session.track()
+    @override
+    def seek(self, distance: float, node: Node) -> None:
+        now = node.get_clock().now()
+        maps, locate = self._mapping
         try:
-            robot = buffer.lookup_transform("map", "base_footprint", Time()).transform
-            transform = buffer.lookup_transform("map", "odom", Time()).transform
-            previous = forward(history[0][1], transform)
-            last = forward(history[-1][1], transform)
-            if settled(inverse(previous, robot), inverse(last, robot), distance):
-                return
-            viewpoints.append(
-                search_pose(
-                    maps[-1],
-                    (robot.translation.x, robot.translation.y),
-                    previous,
-                    last,
-                    rejected,
-                )
+            self._active[0], event = self._active[0].advance(
+                now.nanoseconds, distance, locate, mapped=bool(maps)
             )
         except (TransformException, UnreachableError) as error:
             node.get_logger().info(str(error), throttle_duration_sec=2.0)
             return
-        point = viewpoints[-1].pose.position
-        node.get_logger().info(f"Searching from viewpoint ({point.x:.2f}, {point.y:.2f})")
-    pose = viewpoints[-1]
-    pose.header.stamp = now.to_msg()
-    search.publish(pose)
+        if event[0] == "expire":
+            self._reports.expire(event[1], event[2])
+        elif event[0] == "viewpoint":
+            self._reports.publish(now, event[1])
 
 
-def remember(observation: PoseStamped) -> None:
-    """Keep the latest observation received from the camera."""
-    global session
-    stamp = Time.from_msg(observation.header.stamp)
-    if observation.header.frame_id != "odom" or not eligible(stamp.nanoseconds):
-        return
-    if observations:
-        gap = (stamp - Time.from_msg(observations[-1].header.stamp)).nanoseconds
-        if gap <= 0:
-            return
-    observations.append(observation)
-    if slam and any(enabled.goal_id.uuid):
-        viewpoints.clear()
-        point = observation.pose.position
-        session = session.remember(stamp.nanoseconds, (point.x, point.y))
+def reports(node: Node, profile: QoSProfile) -> Reports:
+    """Connect the Follow and Search publishers."""
+    return Reports(
+        ["direct"],
+        (
+            node.create_publisher(
+                String, "/follow/controller", profile
+            ).publish,
+            node.create_publisher(String, "/follow/goal_mode", 10).publish,
+        ),
+        (
+            node.create_publisher(GoalInfo, "/follow/expired", 1).publish,
+            node.create_publisher(String, "/follow/search_status", 1).publish,
+        ),
+        node.create_publisher(PoseStamped, "/follow/search_goal", 1).publish,
+    )
 
 
-def remember_map(message: OccupancyGrid) -> None:
+def remember_map(maps: deque[OccupancyGrid], message: OccupancyGrid) -> None:
     """Keep the latest occupancy grid for frontier selection."""
     maps.append(message)
 
 
-goals = Offered(
-    observations,
-    buffer,
-    Goal(Frontiers(maps, buffer, approach, report) if slam else approach),
-    (output, recent, warn),
-)
-if slam:
+def subscribe(
+    node: Node,
+    profile: QoSProfile,
+    tracking: tuple[Tracking, float],
+    maps: deque[OccupancyGrid],
+) -> None:
+    """Connect the request, viewpoint and search timer callbacks."""
+    track, distance = tracking
     node.create_subscription(
-        GoalInfo,
-        "/follow/enabled",
-        enable,
-        QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        OccupancyGrid, "/map", partial(remember_map, maps), profile
     )
-    node.create_subscription(PoseStamped, "/follow/failed_viewpoint", reject, 1)
-    node.create_timer(0.2, seek)
     node.create_subscription(
-        OccupancyGrid,
-        "/map",
-        remember_map,
-        QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        GoalInfo, "/follow/enabled", track.enable, profile
     )
-node.create_subscription(PoseStamped, "/target/pose", remember, 1)
-node.create_timer(0.1, goals.publish)
-try:
-    rclpy.spin(node)
-except KeyboardInterrupt:
-    pass
-finally:
-    destroy()
-    try_shutdown()
+    node.create_subscription(
+        PoseStamped, "/follow/failed_viewpoint", track.reject, 1
+    )
+    node.create_timer(0.2, partial(track.seek, distance, node))
+
+
+def connect(node: Node, buffer: Buffer, distance: float, timeout: int) -> None:
+    """Wire the planner and its simulated-time inputs."""
+    profile = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    observations: deque[PoseStamped] = deque(maxlen=1)
+    maps: deque[OccupancyGrid] = deque(maxlen=1)
+    output = reports(node, profile)
+    track = Track(
+        [Session(Search(timeout))],
+        (observations, Recent(Timed(node), GOAL_LIMIT)),
+        (maps, Viewpoint(maps, buffer, node.get_logger().info)),
+        output,
+    )
+    approach = partial(track, distance)
+    if slam := node.declare_parameter("slam", value=False).value:
+        subscribe(node, profile, (track, distance), maps)
+    offer(
+        node,
+        buffer,
+        (observations, track),
+        Goal(Frontiers(maps, buffer, approach, output) if slam else approach),
+    )
+
+
+def offer(
+    node: Node,
+    buffer: Buffer,
+    camera: tuple[deque[PoseStamped], Tracking],
+    goal: Goal,
+) -> None:
+    """Publish goals from the latest eligible observation."""
+    logger: Callable[[], RcutilsLogger] = node.get_logger
+    observations, track = camera
+    node.create_subscription(PoseStamped, "/target/pose", track.remember, 1)
+    goals = Offered(
+        observations,
+        buffer,
+        goal,
+        (
+            node.create_publisher(PoseStamped, "/goal_update", 1).publish,
+            Recent(Timed(node)),
+            logger().error,
+        ),
+    )
+    node.create_timer(0.1, goals.publish)
+
+
+def run(node: Node) -> None:
+    """Keep the transform listener alive through the final callback."""
+    buffer = Buffer(node=node)
+    listener = TransformListener(buffer, node)
+    try:
+        connect(node, buffer, *parameters(node))
+        rclpy.spin(node)
+    finally:
+        listener.unregister()
+
+
+def parameters(node: Node) -> tuple[float, int]:
+    """Read the stand-off distance and simulation timeout."""
+    distance = float(node.declare_parameter("distance", 1.0).value)
+    if not math.isfinite(distance) or distance <= 0:
+        error = "Following distance must be finite and positive"
+        raise ValueError(error)
+    timeout = float(node.declare_parameter("search_timeout", 16.0).value)
+    if not math.isfinite(timeout) or timeout <= OBSERVATION[-1] / 1e9:
+        error = "Search timeout must exceed the target freshness interval"
+        raise ValueError(error)
+    return distance, math.ceil(timeout * 1e9)
+
+
+def main() -> None:
+    """Run the planner until the ROS node stops."""
+    rclpy.init()
+    node = rclpy.create_node("approached")
+    with ExitStack() as resources:
+        resources.callback(try_shutdown)
+        resources.callback(node.destroy_node)
+        with suppress(KeyboardInterrupt):
+            run(node)
+
+
+if __name__ == "__main__":
+    main()
