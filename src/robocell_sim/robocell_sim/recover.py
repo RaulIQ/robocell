@@ -5,6 +5,7 @@ import json
 import math
 import time
 from contextlib import suppress
+from typing import TYPE_CHECKING
 
 import rclpy
 from nav_msgs.msg import Odometry
@@ -19,14 +20,15 @@ from std_msgs.msg import String
 from std_srvs.srv import Empty
 
 from robocell_sim.recovery import Motion, Recovery
-from robocell_sim.ros.messages import Buffer, TransformException, TransformListener
+
+if TYPE_CHECKING:
+    from robocell_sim.ros.messages import Transform
 
 
 def recovery(node: Node) -> None:
     """Bind the simulated clock, scan and RTAB-Map services to one attempt."""
     clock = node.get_clock()
-    buffer = Buffer()
-    listener = TransformListener(buffer, node)
+    corrections: dict[int, Transform] = {}
     clients = {
         mode: node.create_client(Empty, f"/rtabmap/set_mode_{mode}")
         for mode in ("mapping", "localization")
@@ -65,6 +67,7 @@ def recovery(node: Node) -> None:
         )
 
     def trigger(**details: object) -> None:
+        corrections.clear()
         report("recovery_triggered", **details)
         status.publish(String(data="recovering"))
 
@@ -94,20 +97,36 @@ def recovery(node: Node) -> None:
     def match(message: Info) -> None:
         nonlocal state
         stamp = Time.from_msg(message.header.stamp).nanoseconds
+        point, rotation = (
+            message.odom_cache.map_to_odom.translation,
+            message.odom_cache.map_to_odom.rotation,
+        )
+        valid = (
+            bool(message.wm_state or message.stats_keys)
+            and math.isclose(
+                math.hypot(rotation.x, rotation.y, rotation.z, rotation.w),
+                1.0,
+                abs_tol=1e-5,
+            )
+            and math.isfinite(math.hypot(point.x, point.y, point.z))
+        )
         previous = state
         state = state.match(
             clock.now().nanoseconds,
             stamp,
-            message.loop_closure_id,
-            message.proximity_detection_id,
+            message.loop_closure_id if valid else 0,
+            message.proximity_detection_id if valid else 0,
             nodes=len(message.wm_state),
         )
+        if state.evidence.stamp != previous.evidence.stamp:
+            corrections[stamp] = message.odom_cache.map_to_odom
         if state.phase == "localization" and not state.survey.impact:
             report(
                 "localization_candidate",
                 stamp=stamp / 1e9,
                 loop=message.loop_closure_id,
                 proximity=message.proximity_detection_id,
+                valid=valid,
                 accepted=state.evidence.stamp != previous.evidence.stamp,
             )
 
@@ -115,23 +134,15 @@ def recovery(node: Node) -> None:
         nonlocal state
         if not state.due(now):
             return
-        try:
-            stamped = buffer.lookup_transform("map", "odom", Time())
-        except TransformException:
-            return
-        stamp = Time.from_msg(stamped.header.stamp).nanoseconds
-        transform = stamped.transform
+        candidate = state.evidence.pending[0]
+        transform = corrections.pop(candidate.stamp)
         rotation = transform.rotation
         heading = math.atan2(
             2 * (rotation.w * rotation.z + rotation.x * rotation.y),
             1 - 2 * (rotation.y**2 + rotation.z**2),
         )
         correction = (transform.translation.x, transform.translation.y, heading)
-        previous = state
-        state = state.confirm(now, stamp, correction)
-        if previous is state:
-            return
-        candidate = previous.evidence.pending[0]
+        state = state.confirm(now, candidate.stamp, correction)
         report(
             "localization_correction",
             correction=list(correction),
@@ -140,7 +151,6 @@ def recovery(node: Node) -> None:
             loop=candidate.loop,
             proximity=candidate.proximity,
             match_stamp=candidate.stamp / 1e9,
-            tf_stamp=stamp / 1e9,
         )
 
     def switch() -> None:
@@ -187,10 +197,7 @@ def recovery(node: Node) -> None:
         )
     node.create_subscription(Info, "/info", match, qos_profile_sensor_data)
     node.create_timer(0.05, switch, clock=Clock(clock_type=ClockType.STEADY_TIME))
-    try:
-        rclpy.spin(node)
-    finally:
-        listener.unregister()
+    rclpy.spin(node)
 
 
 def main() -> None:
