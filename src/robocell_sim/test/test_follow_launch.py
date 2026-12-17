@@ -54,6 +54,25 @@ def test_follow_sends_both_command_sources_through_the_mux() -> None:
     )
 
 
+def test_shutdown_lock_cannot_expire_or_block_manual_stop() -> None:
+    """Keep an unresolved shutdown locked even after the panel exits."""
+    root = Path(__file__).parents[1]
+    config = yaml.safe_load((root / "config/follow.yaml").read_text())
+    mux = config["twist_mux"]["ros__parameters"]
+    lock = mux["locks"]["shutdown"]
+    assert_that(
+        (
+            lock["topic"],
+            lock["timeout"],
+            mux["topics"]["navigation"]["priority"]
+            < lock["priority"]
+            < mux["topics"]["manual"]["priority"],
+        ),
+        equal_to(("/navigation/inhibit", 0.0, True)),
+        "shutdown did not inhibit navigation independently of manual Stop",
+    )
+
+
 def test_follow_drops_previous_goal_updates_when_restarted() -> None:
     """A fresh behavior tree starts with an empty GoalUpdater."""
     assert_that(

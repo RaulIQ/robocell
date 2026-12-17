@@ -8,7 +8,9 @@ from typing import final, override
 from action_msgs.msg import GoalStatus
 from nav2_msgs.action import NavigateToPose
 from rclpy.action.client import ActionClient, ClientGoalHandle
+from rclpy.duration import Duration
 from rclpy.node import Node
+from rclpy.publisher import Publisher
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.task import Future
 
@@ -30,7 +32,12 @@ from robocell_sim.ros.interfaces.navigation import (
     Navigation,
     Status,
 )
-from robocell_sim.ros.messages import Buffer, PoseStamped
+from robocell_sim.ros.messages import Bool, Buffer, PoseStamped
+
+
+def inhibit(node: Node) -> Publisher:
+    """Connect to the mux lock before navigation starts."""
+    return node.create_publisher(Bool, "/navigation/inhibit", 1)
 
 
 @final
@@ -93,13 +100,19 @@ class Commands(Navigation):
         return Status(follow.pursuit, follow.event, trip.state, trip.event)
 
 
-def shutdown(commands: Navigation, dispatch: Callable[[], None]) -> None:
-    """Drain callbacks briefly to cancel goals still awaiting acceptance."""
+def shutdown(
+    commands: Navigation, dispatch: Callable[[], None], lock: Publisher
+) -> None:
+    """Hold Stop until release or leave Nav2 locked at the surviving mux."""
     commands.stop()
     deadline = time.monotonic() + 1.0
     while not commands.released() and time.monotonic() < deadline:
         dispatch()
+        commands.update()
         time.sleep(0.01)
+    if not commands.released():
+        lock.publish(Bool(data=True))
+        lock.wait_for_all_acked(Duration(seconds=0.1))
 
 
 def client(node: Node) -> ActionClient:
