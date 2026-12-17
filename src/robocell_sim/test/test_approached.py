@@ -18,43 +18,48 @@ from rosgraph_msgs.msg import Clock
 from std_msgs.msg import Bool
 
 
-def _replay(node: Node, arrival: int, events: list[tuple[int, str]]) -> None:
+def _replay(
+    node: Node, arrival: int, start: int, events: list[tuple[int, str]]
+) -> None:
     def record(message: String) -> None:
         events.append((clock.now().nanoseconds, message.data))
 
     clock = node.get_clock()
     executor = SingleThreadedExecutor(context=node.context)
     executor.add_node(node)
-    status = node.create_subscription(String, "/follow/search_status", record, 10)
+    status = node.create_subscription(
+        String, "/follow/search_status", record, 10
+    )
     deadline = time.monotonic() + 2.0
     while not status.get_publisher_count():
         if time.monotonic() >= deadline:
             raise TimeoutError("Search status publisher did not appear")
         executor.spin_once(timeout_sec=0.01)
     receive = {item.topic_name: item.callback for item in node.subscriptions}
-    receive["/clock"](Clock(clock=Time(seconds=10).to_msg()))
-    receive["/follow/enabled"](Bool(data=True))
-    receive["/target/pose"](
-        PoseStamped(header=Header(frame_id="odom", stamp=clock.now().to_msg()))
-    )
-    for moment in (10_600, 11_000, 12_400, 12_800):
-        receive["/clock"](Clock(clock=Time(nanoseconds=moment * 1_000_000).to_msg()))
+    sightings = (10_000, 11_234)
+    for moment in sorted((*sightings, start, 10_600, 11_000, 12_400, 12_800)):
+        stamp = Time(nanoseconds=moment * 1_000_000).to_msg()
+        receive["/clock"](Clock(clock=stamp))
+        if moment == start:
+            receive["/follow/enabled"](Bool(data=True))
+        if moment in sightings:
+            receive["/target/pose"](
+                PoseStamped(header=Header(frame_id="odom", stamp=stamp))
+            )
         if moment == arrival:
             receive["/map"](OccupancyGrid())
-        if moment == 11_000:
-            deadline = time.monotonic() + 2.0
-            while not events and time.monotonic() < deadline:
-                executor.spin_once(timeout_sec=0.01)
-            continue
         for _ in range(12):
             executor.spin_once(timeout_sec=0.01)
 
 
 @pytest.mark.parametrize("arrival", [10_600, 12_400])
+@pytest.mark.parametrize("start", [9_937, 10_183, 10_573])
 def test_search_expires_once_regardless_of_the_first_map(
     arrival: int,
+    start: int,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check both callback orders and a later frame after expiry."""
     events: list[tuple[int, str]] = []
     monkeypatch.setenv("ROS_DOMAIN_ID", str(secrets.randbelow(102)))
     monkeypatch.setattr(
@@ -71,7 +76,9 @@ def test_search_expires_once_regardless_of_the_first_map(
             "search_timeout:=1.0",
         ],
     )
-    monkeypatch.setattr(rclpy, "spin", lambda node: _replay(node, arrival, events))
+    monkeypatch.setattr(
+        rclpy, "spin", lambda node: _replay(node, arrival, start, events)
+    )
     runpy.run_module("robocell_sim.approached", run_name="__main__")
     assert_that(
         events,
