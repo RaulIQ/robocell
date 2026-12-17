@@ -4,13 +4,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import final
+from uuid import uuid4
 
-from action_msgs.msg import GoalStatus
 from rclpy.action.client import ClientGoalHandle
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.task import Future
-from std_msgs.msg import Bool
+from rclpy.time import Time
 
 from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
@@ -18,9 +18,39 @@ from robocell_sim.robot.interfaces.pursuing import Event
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.command import navigated
 from robocell_sim.ros.implementations.command.requested import Requested
-from robocell_sim.ros.interfaces.follow_request import Dispatch, FollowRequest, String
+from robocell_sim.ros.interfaces.follow_request import (
+    Dispatch,
+    FollowRequest,
+    String,
+)
 from robocell_sim.ros.interfaces.navigation import Endpoint
-from robocell_sim.ros.messages import PoseStamped
+from robocell_sim.ros.interfaces.topic import Topic
+from robocell_sim.ros.messages import GoalInfo, GoalStatus, Header, PoseStamped
+
+
+@final
+@dataclass(frozen=True)
+class _Expiry:
+    """Match the planner's deadline to the request and its direct sighting."""
+
+    _request: GoalInfo
+    _observed: Header
+    _enabled: Topic
+    _stop: Callable[[], None]
+
+    def __call__(self, message: GoalInfo) -> None:
+        """Rearm a superseded deadline or withdraw the matching request."""
+        if (
+            message.goal_id != self._request.goal_id
+            or not any(message.goal_id.uuid)
+        ):
+            return
+        stamp = Time.from_msg(message.stamp)
+        if stamp >= Time.from_msg(self._observed.stamp):
+            self._stop()
+        elif stamp >= Time.from_msg(self._request.stamp):
+            self._request.stamp = self._observed.stamp
+            self._enabled.publish(self._request)
 
 
 @final
@@ -42,11 +72,12 @@ def follow(
     active: tuple[ClientGoalHandle, ...] = ()
     pending: tuple[Future, ...] = ()
     clock = Timed(node)
-    skew = 10_000_000
-    recent = Recent(clock, 1_000_000_000 - 1, skew)
-    fresh = Recent(clock, _skew=skew)
+    lifetime = 1_000_000_000 - 1
+    recent = Recent(clock, lifetime, 10_000_000)
+    request = GoalInfo()
+    observed = Header()
     enabled = node.create_publisher(
-        Bool,
+        GoalInfo,
         "/follow/enabled",
         QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
     )
@@ -132,18 +163,33 @@ def follow(
         nonlocal state
         candidate = state.offer(message, search=search)
         if candidate is not state and recent(candidate.stamp):
+            if not search:
+                observed.stamp = message.header.stamp
             state = candidate
             transition()
 
     def toggle() -> None:
         nonlocal state
         state = state.toggle()
-        enabled.publish(Bool(data=state.pursuit.requested()))
+        request.goal_id = GoalInfo().goal_id
+        if state.pursuit.requested():
+            request.goal_id.uuid = list(uuid4().bytes)
+            request.stamp = Time(
+                nanoseconds=max(0, clock.now() - lifetime)
+            ).to_msg()
+            if not state.target or not recent(state.stamp):
+                observed.stamp = request.stamp
+        enabled.publish(request)
         transition()
 
-    def stop() -> None:
+    def stop(*, expired: bool = False) -> None:
+        nonlocal state
         if state.pursuit.requested():
+            if expired:
+                state = state.lose("expired")
             toggle()
+            if expired:
+                state = replace(state, event="expired")
 
     def status(message: String) -> None:
         nonlocal state
@@ -153,15 +199,6 @@ def follow(
                 transition()
             elif not state.pursuit.requested():
                 state = replace(state, event="detected")
-        elif message.data == "search expired":
-            if (
-                state.pursuit.searching()
-                or not state.target
-                or not fresh(state.stamp)
-            ):
-                state = state.lose("expired")
-                stop()
-                state = replace(state, event="expired")
         elif message.data == "stale":
             update()
         elif not state.pursuit.searching():
@@ -186,5 +223,12 @@ def follow(
         1,
     )
     node.create_subscription(String, "/target/status", dispatch(status), 1)
-    node.create_subscription(String, "/follow/search_status", dispatch(status), 1)
+    node.create_subscription(
+        GoalInfo,
+        "/follow/expired",
+        dispatch(
+            _Expiry(request, observed, enabled, partial(stop, expired=True))
+        ),
+        1,
+    )
     return _Follow(toggle, stop, update, lambda: state)

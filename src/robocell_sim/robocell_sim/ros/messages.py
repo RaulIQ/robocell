@@ -1,5 +1,6 @@
 """Generated ROS messages and TF bindings used at the camera boundary."""
 
+from action_msgs.msg import GoalInfo, GoalStatus
 from geometry_msgs.msg import (  # type: ignore[import-untyped]  # ROS generates message modules without types
     Point,
     PoseStamped,
@@ -27,6 +28,8 @@ __all__ = [
     "Buffer",
     "CameraInfo",
     "ExtrapolationException",
+    "GoalInfo",
+    "GoalStatus",
     "Header",
     "Image",
     "Point",

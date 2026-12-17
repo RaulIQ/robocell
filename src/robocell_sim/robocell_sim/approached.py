@@ -11,7 +11,7 @@ from rclpy.impl.rcutils_logger import RcutilsLogger
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
 from rclpy.utilities import try_shutdown
-from std_msgs.msg import Bool, String
+from std_msgs.msg import String
 
 from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.robot.implementations.following.approached import Approached, route
@@ -25,6 +25,7 @@ from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
 from robocell_sim.ros.implementations.pose.viewpoint import search_pose
 from robocell_sim.ros.messages import (
     Buffer,
+    GoalInfo,
     PoseStamped,
     TransformException,
     TransformListener,
@@ -54,6 +55,7 @@ output: Callable[[PoseStamped], None] = node.create_publisher(
 
 viewpoints: deque[PoseStamped] = deque(maxlen=1)
 search = node.create_publisher(PoseStamped, "/follow/search_goal", 1)
+expired = node.create_publisher(GoalInfo, "/follow/expired", 1)
 status = node.create_publisher(String, "/follow/search_status", 1)
 timeout = float(node.declare_parameter("search_timeout", 16.0).value)
 if not math.isfinite(timeout) or timeout <= 0.5:
@@ -61,7 +63,7 @@ if not math.isfinite(timeout) or timeout <= 0.5:
 
 
 session = Search(math.ceil(timeout * 1e9))
-enabled = False
+enabled = GoalInfo()
 controllers = node.create_publisher(
     String, "/follow/controller", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 )
@@ -89,18 +91,25 @@ def approach(target: tuple[float, float], robot: tuple[float, float]) -> tuple[f
     return points[0] if points else Approached(distance, session.history)(target, robot)
 
 
-def enable(message: Bool) -> None:
-    """Start the deadline from the observation available to Follow."""
+def enable(message: GoalInfo) -> None:
+    """Start a distinct request from the earliest eligible cached sighting."""
     global enabled, session
-    if enabled == message.data:
-        return
-    enabled = message.data
-    if not enabled:
+    if message.goal_id != enabled.goal_id:
         select("direct")
-        session = session.stop()
         viewpoints.clear()
-    elif observations:
-        remember(observations.pop())
+        track = session.stop()
+        if (
+            any(message.goal_id.uuid)
+            and observations
+            and Time.from_msg(observations[-1].header.stamp)
+            >= Time.from_msg(message.stamp)
+        ):
+            point = observations[-1].pose.position
+            track = track.remember(
+                Time.from_msg(observations[-1].header.stamp).nanoseconds,
+                (point.x, point.y),
+            )
+        enabled, session = message, track
 
 
 def reject(message: PoseStamped) -> None:
@@ -122,7 +131,13 @@ def seek() -> None:
     now = node.get_clock().now()
     session, decision = session.advance(now.nanoseconds, mapped=bool(maps))
     if decision == "expire":
-        enable(Bool(data=False))
+        expired.publish(
+            GoalInfo(
+                goal_id=enabled.goal_id,
+                stamp=observations[-1].header.stamp,
+            )
+        )
+        enable(GoalInfo())
         status.publish(String(data="search expired"))
     if decision != "viewpoint":
         return
@@ -159,7 +174,7 @@ def remember(observation: PoseStamped) -> None:
         if gap <= 0:
             return
     observations.append(observation)
-    if slam and enabled:
+    if slam and any(enabled.goal_id.uuid):
         viewpoints.clear()
         point = observation.pose.position
         session = session.remember(stamp.nanoseconds, (point.x, point.y))
@@ -179,7 +194,10 @@ goals = Offered(
 )
 if slam:
     node.create_subscription(
-        Bool, "/follow/enabled", enable, QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        GoalInfo,
+        "/follow/enabled",
+        enable,
+        QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
     )
     node.create_subscription(PoseStamped, "/follow/failed_viewpoint", reject, 1)
     node.create_timer(0.2, seek)

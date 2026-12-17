@@ -14,6 +14,8 @@ from robocell_sim.ros.implementations.command.follow import follow
 from robocell_sim.ros.interfaces.follow_request import String
 from robocell_sim.ros.messages import PoseStamped
 
+from test.expiry import expiry
+
 
 @pytest.mark.parametrize("deferred", [True, False])
 def test_both_clients_receive_search_and_release_navigation_on_expiry(
@@ -22,7 +24,11 @@ def test_both_clients_receive_search_and_release_navigation_on_expiry(
 ) -> None:
     context = Context()
     context.init(domain_id=secrets.SystemRandom().randint(0, 101))
-    node = Node(f"follow{secrets.token_hex(4)}", context=context)
+    node = Node(
+        f"follow{secrets.token_hex(4)}",
+        context=context,
+        cli_args=["--ros-args", "-r", "/follow/enabled:=~/enabled"],
+    )
     events = Deferred(queue.SimpleQueue())
     request = follow(
         node,
@@ -37,7 +43,7 @@ def test_both_clients_receive_search_and_release_navigation_on_expiry(
     callbacks["/goal_update"](pose)
     callbacks["/target/status"](String(data="lost"))
     callbacks["/follow/search_goal"](pose)
-    callbacks["/follow/search_status"](String(data="search expired"))
+    callbacks["/follow/expired"](expiry(node, pose))
     events.dispatch()
     assert_that(
         (request.status().pursuit.released(), request.status().event),

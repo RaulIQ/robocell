@@ -35,6 +35,7 @@ from robocell_sim.ros.interfaces.follow_request import String
 from robocell_sim.ros.interfaces.navigation import Endpoint, Navigation
 from robocell_sim.ros.messages import Bool, Buffer, PoseStamped
 
+from test.expiry import expiry, session
 from test.mapped import mapped
 
 
@@ -107,7 +108,17 @@ Session = tuple[
 def _node() -> Node:
     context = Context()
     context.init(domain_id=secrets.SystemRandom().randint(0, 101))
-    return Node(f"navigation{secrets.token_hex(4)}", context=context)
+    return Node(
+        f"navigation{secrets.token_hex(4)}",
+        context=context,
+        cli_args=["--ros-args", "-r", "/follow/enabled:=~/enabled"],
+    )
+
+
+@pytest.fixture
+def robot() -> Node:
+    """Provide an isolated node for observing the client's request."""
+    return _node()
 
 
 def _map(node: Node) -> Buffer:
@@ -117,22 +128,28 @@ def _map(node: Node) -> Buffer:
 
 
 def _session(
-    *, deferred: bool, stop: Callable[[], None] = lambda: None
+    *,
+    deferred: bool,
+    stop: Callable[[], None] = lambda: None,
+    create: Callable[[], Node] = _node,
 ) -> Session:
     return simulation(
-        _node(), [], Deferred(queue.SimpleQueue()), deferred=deferred, stop=stop
+        (create(), Deferred(queue.SimpleQueue())),
+        [],
+        deferred=deferred,
+        stop=stop,
     )
 
 
 def simulation(
-    node: Node,
+    context: tuple[Node, Deferred],
     positions: list[float],
-    events: Deferred,
     *,
     deferred: bool,
     stop: Callable[[], None] = lambda: None,
 ) -> Session:
     """Track submitted positions and ROS messages on one simulated clock."""
+    node, events = context
     node.set_parameters([Parameter("use_sim_time", value=True)])
     node.get_clock().set_ros_time_override(Time(seconds=13))
     buffer = _map(node)
@@ -164,10 +181,10 @@ def _accept(run: Session) -> Goal:
     return goal
 
 
-def _follow(run: Session) -> None:
+def _follow(run: Session, tick: int = 0) -> None:
     commands, _, callbacks, _, _ = run
     commands.toggle("follow")
-    callbacks["/goal_update"](_pose(0))
+    callbacks["/goal_update"](_pose(tick))
     _tick(run)
 
 
@@ -613,7 +630,7 @@ def test_home_cannot_retry_early_or_after_completion(
 def test_a_replayed_refusal_cannot_overlap_a_home_retry() -> None:
     """Reject duplicate responses for an earlier cancellation attempt."""
     callbacks: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
-    run = simulation(_node(), [], Deferred(callbacks), deferred=True)
+    run = simulation((_node(), Deferred(callbacks)), [], deferred=True)
     goal = stopped(run)
     refusal = callbacks.get_nowait()
     refusal()
@@ -725,11 +742,14 @@ def test_completed_search_waits_for_a_different_viewpoint(status: int) -> None:
 
 
 @pytest.mark.parametrize("deferred", [True, False])
-def test_expired_search_cannot_restart_from_a_delayed_viewpoint(*, deferred: bool) -> None:
-    run = _session(deferred=deferred)
+def test_expired_search_cannot_restart_from_a_delayed_viewpoint(
+    robot: Node, *, deferred: bool
+) -> None:
+    run = _session(deferred=deferred, create=lambda: robot)
     commands, endpoint, callbacks, _, _ = run
     search = _search(run)
-    callbacks["/follow/search_status"](String(data="search expired"))
+    callbacks["/follow/search_goal"](_pose(2))
+    callbacks["/follow/expired"](expiry(robot, _pose(0)))
     callbacks["/follow/search_goal"](_pose(4))
     _tick(run)
     _finish(search)
@@ -877,7 +897,8 @@ def test_rejection_reports_the_viewpoint_and_waits_for_a_replacement(
         PoseStamped, "/follow/failed_viewpoint", reports.append, 1
     )
     positions: list[float] = []
-    replace(simulation(node, positions, Deferred(queue.SimpleQueue()), deferred=deferred))
+    events = Deferred(queue.SimpleQueue())
+    replace(simulation((node, events), positions, deferred=deferred))
     _spin(node, reports)
     assert_that(
         (reports, positions),
@@ -903,15 +924,15 @@ def replace(run: Session) -> None:
 @pytest.mark.parametrize("deferred", [False, True])
 @pytest.mark.parametrize("age", [500_000_000, -10_000_000])
 def test_search_expiry_cannot_interrupt_a_fresh_reacquisition(
-    age: int, *, deferred: bool
+    age: int, robot: Node, *, deferred: bool
 ) -> None:
-    run = _session(deferred=deferred)
+    run = _session(deferred=deferred, create=lambda: robot)
     commands, endpoint, callbacks, _, _ = run
     search = _search(run)
     sighting = PoseStamped()
     sighting.header.stamp = Time(nanoseconds=13_000_000_000 - age).to_msg()
     callbacks["/goal_update"](sighting)
-    callbacks["/follow/search_status"](String(data="search expired"))
+    callbacks["/follow/expired"](expiry(robot, _pose(0)))
     _tick(run)
     _finish(search)
     _tick(run)
@@ -925,18 +946,18 @@ def test_search_expiry_cannot_interrupt_a_fresh_reacquisition(
 @pytest.mark.parametrize("deferred", [False, True])
 @pytest.mark.parametrize("tick", [0, 4], ids=["1s", "0.8s"])
 def test_expiry_before_the_first_map_cannot_leave_follow_requested(
-    tick: int, *, deferred: bool
+    tick: int, robot: Node, *, deferred: bool
 ) -> None:
-    run = _session(deferred=deferred)
+    run = _session(deferred=deferred, create=lambda: robot)
     commands, _, callbacks, _, _ = run
-    commands.toggle("follow")
-    callbacks["/goal_update"](_pose(tick))
-    _tick(run)
+    _follow(run, tick)
     pursuit = _accept(run)
     callbacks["/clock"](
         SimpleNamespace(clock=Time(seconds=13, nanoseconds=50_000_000).to_msg())
     )
-    callbacks["/follow/search_status"](String(data="search expired"))
+    event = expiry(robot, _pose(tick))
+    callbacks["/follow/expired"](event)
+    callbacks["/follow/expired"](event)
     _tick(run)
     _finish(pursuit)
     _tick(run)
@@ -995,4 +1016,78 @@ def test_a_refused_cancellation_retries_on_update_without_new_sightings(
         (immediate, len(previous.cancellations), current.cancellations),
         equal_to((1, 2, [])),
         "Follow did not retry once against the expired goal alone",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("restart", [False, True])
+def test_old_expiry_cannot_interrupt_a_later_sighting(
+    robot: Node, *, deferred: bool, restart: bool
+) -> None:
+    """Deliver the old expiry 600 ms after a newer direct sighting."""
+    run = _session(deferred=deferred, create=lambda: robot)
+    commands, _, callbacks, _, _ = run
+    tick = 7 if restart else 0
+    _follow(run, tick)
+    delayed = expiry(robot, _pose(tick))
+    goal = replacement(run, restart=restart)
+    callbacks["/follow/expired"](delayed)
+    _tick(run)
+    assert_that(
+        (commands.status().pursuit.requested(), goal.cancellations),
+        equal_to((True, [])),
+        "Follow did not preserve the newer goal after delayed expiry",
+    )
+
+
+def replacement(run: Session, *, restart: bool) -> Goal:
+    """Start a direct goal in the same or a new Follow request."""
+    commands, _, callbacks, _, _ = run
+    if restart:
+        commands.stop()
+        commands.toggle("follow")
+    callbacks["/goal_update"](_pose(7))
+    goal = _accept(run)
+    if restart:
+        _finish(goal)
+        _tick(run)
+        return _accept(run)
+    return goal
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_expiry_without_a_direct_goal_releases_follow(
+    robot: Node, *, deferred: bool
+) -> None:
+    """Accept the planner's evidence even before a map permits a goal."""
+    run = _session(deferred=deferred, create=lambda: robot)
+    commands, _, callbacks, _, _ = run
+    commands.toggle("follow")
+    callbacks["/follow/expired"](expiry(robot, _pose(8)))
+    _tick(run)
+    assert_that(
+        (commands.released(), commands.status().target),
+        equal_to((True, "expired")),
+        "Follow did not release the request without a map",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_superseded_expiry_rearms_the_current_deadline(
+    robot: Node, *, deferred: bool
+) -> None:
+    """Restart the planner from the newer sighting in the same request."""
+    run = _session(deferred=deferred, create=lambda: robot)
+    _, _, callbacks, _, _ = run
+    _follow(run)
+    newer = expiry(robot, _pose(7))
+    delayed = expiry(robot, _pose(0))
+    for tick in (7, 8):
+        callbacks["/goal_update"](_pose(tick))
+        callbacks["/follow/expired"](delayed)
+        _tick(run)
+    assert_that(
+        session(robot),
+        equal_to(newer),
+        "Follow did not rearm the planner for the new observation",
     )
