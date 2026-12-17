@@ -63,6 +63,22 @@ cyan sphere shows the estimate, and the orange cube shows simulated
 ground truth. Keep the cube in reachable space, as it can pass through
 objects.
 
+## Target timestamps
+
+The camera, detection status, approach planner and Search use the RGB
+capture timestamp. An observation is fresh from 10 ms ahead of the
+simulation clock through 500 ms behind it, including both endpoints.
+Pausing simulation pauses aging. Transforming or republishing a pose
+preserves the original timestamp.
+
+The planner only publishes new direct goals from fresh observations.
+Follow can still use a previously published goal until its age reaches
+one second. The planner accepts observations into its cache for that same
+interval so Search can start from a cached sighting. Both allow 10 ms
+of clock skew. Search expires at `search_timeout` seconds after the last
+capture, independently of the goal lifetime. Search viewpoints carry
+their own publication times and cannot extend that deadline.
+
 ## Acceptance
 
 The limits are fixed in `scenarios.py` before the run:

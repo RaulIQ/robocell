@@ -1,5 +1,6 @@
 """Viewpoint selection and expiry on the simulation clock."""
 
+import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.robot.implementations.following.search import Search
 
@@ -92,4 +93,23 @@ def test_distant_history_expires_while_a_short_step_preserves_the_trail() -> Non
         (recent.history, recent.trail),
         equal_to((((4_600_000_001, (0.36, 1.79)),), ((0.32, 1.77),))),
         "Search did not trim old history or skip a short trail step",
+    )
+
+
+@pytest.mark.parametrize(
+    ("age", "action"),
+    [
+        (-10_000_001, "wait"),
+        (-10_000_000, "follow"),
+        (500_000_000, "follow"),
+        (500_000_001, "viewpoint"),
+    ],
+)
+def test_search_follows_only_fresh_observations(age: int, action: str) -> None:
+    """A future observation beyond clock skew cannot trigger navigation."""
+    seen = Search(2_170_000_000).remember(3_141_000_000, (-0.37, 1.98))
+    assert_that(
+        seen.advance(3_141_000_000 + age, mapped=True)[1],
+        equal_to(action),
+        "Search did not respect the observation age limits",
     )

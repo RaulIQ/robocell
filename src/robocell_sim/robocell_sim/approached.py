@@ -13,7 +13,11 @@ from rclpy.time import Time
 from rclpy.utilities import try_shutdown
 from std_msgs.msg import Bool, String
 
-from robocell_sim.robot.implementations.detection.recent import Recent
+from robocell_sim.robot.implementations.detection.recent import (
+    GOAL_LIMIT,
+    OBSERVATION,
+    Recent,
+)
 from robocell_sim.robot.implementations.following.approached import Approached, route
 from robocell_sim.robot.implementations.following.search import Search
 from robocell_sim.robot.implementations.following.viewpoint import settled
@@ -32,7 +36,9 @@ from robocell_sim.ros.messages import (
 
 rclpy.init()
 node = rclpy.create_node("approached")
-recent = Recent(Timed(node))
+clock = Timed(node)
+recent = Recent(clock)
+eligible = Recent(clock, GOAL_LIMIT)
 node_logger: Callable[[], RcutilsLogger] = node.get_logger
 warn: Callable[[str], None] = node_logger().error
 destroy: Callable[[], None] = node.destroy_node
@@ -54,8 +60,9 @@ viewpoints: deque[PoseStamped] = deque(maxlen=1)
 search = node.create_publisher(PoseStamped, "/follow/search_goal", 1)
 status = node.create_publisher(String, "/follow/search_status", 1)
 timeout = float(node.declare_parameter("search_timeout", 16.0).value)
-if not math.isfinite(timeout) or timeout <= 0.5:
-    raise ValueError("Search timeout must exceed the target freshness interval")
+if not math.isfinite(timeout) or timeout <= OBSERVATION[-1] / 1e9:
+    error = "Search timeout must exceed the target freshness interval"
+    raise ValueError(error)
 
 
 session = Search(math.ceil(timeout * 1e9))
@@ -147,7 +154,7 @@ def remember(observation: PoseStamped) -> None:
     """Keep the latest observation received from the camera."""
     global session
     stamp = Time.from_msg(observation.header.stamp)
-    if observation.header.frame_id != "odom":
+    if observation.header.frame_id != "odom" or not eligible(stamp.nanoseconds):
         return
     if observations:
         gap = (stamp - Time.from_msg(observations[-1].header.stamp)).nanoseconds

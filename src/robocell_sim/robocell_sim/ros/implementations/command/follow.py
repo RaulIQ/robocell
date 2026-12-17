@@ -12,7 +12,10 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.task import Future
 from std_msgs.msg import Bool
 
-from robocell_sim.robot.implementations.detection.recent import Recent
+from robocell_sim.robot.implementations.detection.recent import (
+    GOAL_LIMIT,
+    Recent,
+)
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.robot.interfaces.pursuing import Event
 from robocell_sim.ros.implementations.clock.timed import Timed
@@ -42,9 +45,8 @@ def follow(
     active: tuple[ClientGoalHandle, ...] = ()
     pending: tuple[Future, ...] = ()
     clock = Timed(node)
-    skew = 10_000_000
-    recent = Recent(clock, 1_000_000_000 - 1, skew)
-    fresh = Recent(clock, _skew=skew)
+    recent = Recent(clock, GOAL_LIMIT)
+    fresh = Recent(clock)
     enabled = node.create_publisher(
         Bool,
         "/follow/enabled",

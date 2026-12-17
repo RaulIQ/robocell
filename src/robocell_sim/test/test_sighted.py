@@ -1,5 +1,6 @@
 """Tests for target availability across intermittent camera failures."""
 
+import pytest
 from hamcrest import assert_that, empty, equal_to
 from robocell_sim.ros.implementations.pose.sighted import Sighted, String
 
@@ -46,4 +47,31 @@ def test_loss_is_reported_without_publishing_a_marker_to_an_empty_topic() -> Non
     assert_that(
         messages, equal_to([String(data="lost")]),
         "missing marker subscribers altered the loss report",
+    )
+
+
+@pytest.mark.parametrize(
+    ("age", "status"),
+    [
+        (-10_000_001, "stale"),
+        (-10_000_000, "detected"),
+        (500_000_000, "detected"),
+        (500_000_001, "stale"),
+    ],
+)
+def test_detection_expires_outside_the_capture_window(
+    age: int, status: str
+) -> None:
+    """A clock correction can move a sighting too far into the future."""
+    state = [("detected", 8_230_000_000 - age)]
+    Sighted(
+        Instant(8.23),
+        (Kept([]), Kept([]), Kept([])),
+        (13, lambda _: None, lambda _: None),
+        state,
+    ).expire()
+    assert_that(
+        state[0][0],
+        equal_to(status),
+        "The reported detection did not reflect the capture age",
     )

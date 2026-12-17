@@ -39,7 +39,7 @@ _MARKERS = 50
 
 rclpy.init()
 node = rclpy.create_node("aruco")
-recent = Recent(Timed(node), _skew=10_000_000)
+recent = Recent(Timed(node))
 node_logger: Callable[[], RcutilsLogger] = node.get_logger
 logger = node_logger()
 info: Callable[[str], None] = logger.info
