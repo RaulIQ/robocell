@@ -265,12 +265,21 @@ class Recovery:
     def confirm(
         self, now: int, stamp: int, correction: tuple[float, float, float],
     ) -> "Recovery":
-        if not self.due(now):
+        """Attribute a correction to the latest observation it can cover."""
+        candidates = tuple(
+            item for item in self.evidence.pending if item.stamp <= stamp
+        )
+        if (
+            not candidates
+            or now < candidates[-1].deadline
+            or stamp <= self.evidence.transform
+            or not all(map(isfinite, correction))
+        ):
             return self
-        candidate = self.evidence.pending[0]
-        if stamp < candidate.stamp or stamp <= self.evidence.transform:
-            return self
-        return self.observe(Match(candidate.loop, candidate.proximity, correction), stamp)
+        candidate = candidates[-1]
+        return self.observe(
+            Match(candidate.loop, candidate.proximity, correction), stamp
+        )
 
     def observe(self, observation: Match, stamp: int = 0) -> "Recovery":
         if self.phase != "localization" or self.failed or self.survey.impact:
@@ -281,7 +290,12 @@ class Recovery:
             phase="leaving" if consistent else "localization",
             evidence=replace(
                 self.evidence,
-                pending=() if consistent else self.evidence.pending[1:],
+                stamp=max(self.evidence.stamp, stamp),
+                pending=tuple(
+                    item
+                    for item in self.evidence.pending
+                    if not consistent and item.stamp > stamp
+                ),
                 confirmations=(retained(observation, self.confirmations),),
                 transform=stamp,
             ),

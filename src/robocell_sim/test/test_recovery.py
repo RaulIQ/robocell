@@ -299,8 +299,8 @@ def test_one_transform_cannot_confirm_two_queued_references() -> None:
     active = Recovery().trigger(9_000_000_000).acknowledge()
     first = active.match(10_000_000_000, 10_000_000_000, 41, 0)
     second = first.match(10_100_000_000, 10_100_000_000, 0, 29)
-    one = second.confirm(10_250_000_000, 10_120_000_000, (0.32, 0.04, 0.02))
-    duplicate = one.confirm(10_300_000_000, 10_120_000_000, (0.32, 0.04, 0.02))
+    one = second.confirm(10_250_000_000, 10_090_000_000, (0.32, 0.04, 0.02))
+    duplicate = one.confirm(10_300_000_000, 10_090_000_000, (0.32, 0.04, 0.02))
     fresh = duplicate.confirm(10_350_000_000, 10_310_000_000, (0.33, 0.05, 0.01))
     assert_that(
         (duplicate.phase, fresh.phase),
@@ -326,10 +326,10 @@ def test_an_inconsistent_correction_cannot_be_reused_for_another_reference() -> 
     first = active.match(10_000_000_000, 10_000_000_000, 41, 0)
     second = first.match(10_100_000_000, 10_100_000_000, 0, 29)
     third = second.match(10_200_000_000, 10_200_000_000, 0, 27)
-    one = third.confirm(10_250_000_000, 10_120_000_000, (0.32, 0.04, 0.02))
-    two = one.confirm(10_300_000_000, 10_240_000_000, (0.54, 0.04, 0.02))
+    one = third.confirm(10_250_000_000, 10_090_000_000, (0.32, 0.04, 0.02))
+    two = one.confirm(10_300_000_000, 10_190_000_000, (0.54, 0.04, 0.02))
     assert_that(
-        two.confirm(10_350_000_000, 10_240_000_000, (0.54, 0.04, 0.02)),
+        two.confirm(10_350_000_000, 10_190_000_000, (0.54, 0.04, 0.02)),
         equal_to(two),
         "Recovery did not keep the pending match after a repeated transform",
     )
@@ -349,4 +349,65 @@ def test_an_old_scan_cannot_discard_the_slip_baseline(stamp: int) -> None:
         delayed.scan(2_050_000_000, 2_050_000_000, ranges).phase,
         equal_to("entering"),
         "Recovery did not preserve the baseline across delayed scans",
+    )
+
+
+def test_rebroadcasts_cannot_confirm_superseded_references() -> None:
+    """Wait for independent evidence before requesting mapping."""
+    active = Recovery().trigger(9_000_000_000).acknowledge()
+    first = active.match(10_000_000_000, 10_000_000_000, 41, 0)
+    second = first.match(10_250_000_000, 10_250_000_000, 0, 29)
+    correction = (0.32, 0.04, 0.02)
+    one = second.confirm(10_400_000_000, 10_400_000_000, correction)
+    replay = one.confirm(10_450_000_000, 10_450_000_000, correction)
+    third = replay.match(10_500_000_000, 10_500_000_000, 53, 0)
+    two = third.confirm(10_650_000_000, 10_540_000_000, (0.33, 0.05, 0.01))
+    assert_that(
+        (
+            replay.confirmations,
+            replay.phase,
+            two.phase,
+            two.acknowledge().mode,
+        ),
+        equal_to(
+            ((Match(0, 29, correction),), "localization", "leaving", "mapping")
+        ),
+        "Recovery did not associate each correction with its own observation",
+    )
+
+
+def test_a_later_match_cannot_borrow_the_first_settling_deadline() -> None:
+    """Keep ambiguous evidence pending until its own reference settles."""
+    active = Recovery().trigger(9_000_000_000).acknowledge()
+    first = active.match(10_000_000_000, 10_000_000_000, 41, 0)
+    second = first.match(10_100_000_000, 10_100_000_000, 0, 29)
+    assert_that(
+        second.confirm(10_249_999_999, 10_120_000_000, (0.32, 0.04, 0.02)),
+        equal_to(second),
+        "Recovery did not wait for the later observation to settle",
+    )
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("nan")])
+def test_invalid_corrections_cannot_consume_a_reference(value: float) -> None:
+    """Reject invalid evidence before recording the observation."""
+    active = Recovery().trigger(9_000_000_000).acknowledge()
+    first = active.match(10_000_000_000, 10_000_000_000, 41, 0)
+    assert_that(
+        first.confirm(10_250_000_000, 10_000_000_000, (0.32, 0.04, value)),
+        equal_to(first),
+        "Recovery did not reject a nonfinite correction",
+    )
+
+
+def test_a_buffered_reference_cannot_reuse_an_earlier_correction() -> None:
+    """Discard a late observation covered by an existing correction."""
+    active = Recovery().trigger(9_000_000_000).acknowledge()
+    first = active.match(10_000_000_000, 10_000_000_000, 41, 0)
+    one = first.confirm(10_400_000_000, 10_400_000_000, (0.32, 0.04, 0.02))
+    buffered = one.match(10_450_000_000, 10_250_000_000, 0, 29)
+    assert_that(
+        buffered.confirm(10_600_000_000, 10_600_000_000, (0.32, 0.04, 0.02)),
+        equal_to(one),
+        "Recovery did not reject a delayed reference",
     )
