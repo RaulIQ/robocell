@@ -4,33 +4,35 @@
 import json
 import math
 import time
-from collections import deque
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Literal, Protocol, final, override
 
 import rclpy
-from nav_msgs.msg import Odometry
-from rclpy.clock import Clock, ClockType
+from rclpy.clock import Clock
+from rclpy.clock_type import ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
+from rclpy.utilities import try_shutdown
 from rtabmap_msgs.msg import Info
-from sensor_msgs.msg import LaserScan
-from std_msgs.msg import String
 from std_srvs.srv import Empty
 
-from robocell_sim.recovery import Motion, Recovery
+from robocell_sim.recovery import Recovery
+from robocell_sim.reference_frame import ReferenceFrame
 from robocell_sim.ros.implementations.clock.timed import Timed
+from robocell_sim.ros.implementations.latest import Latest
+from robocell_sim.ros.messages import LaserScan, Odometry, String
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from rclpy.client import Client
+    from rclpy.impl.rcutils_logger import RcutilsLogger
 
-    from robocell_sim.recovery import Correction
+    from robocell_sim.references import Correction
     from robocell_sim.ros.interfaces.topic import Topic
 
 _TIMEOUT = 5
@@ -82,8 +84,8 @@ class _Switching(Protocol):
 class _Modes(_Switching):
     """Allow one outstanding service request at a time."""
 
-    _clients: dict[str, "Client"]
-    _pending: deque[tuple[Pending, "Callable[[], None]"]]
+    _clients: "Mapping[str,Client]"
+    _pending: Latest[tuple[Pending, "Callable[[], None]"]]
     _warn: "Callable[[str], None]"
 
     @override
@@ -91,13 +93,13 @@ class _Modes(_Switching):
         self, state: Recovery, acknowledge: "Callable[[], None]"
     ) -> None:
         """Send a mode request or retire the previous one."""
-        mode = state.requested
+        current, mode = state.status().modes()
         client = self._clients[mode]
-        if self._pending:
+        if self._pending.read():
             self.poll(mode, acknowledge)
-        elif state.mode != mode and client.service_is_ready():
+        elif current != mode and client.service_is_ready():
             future = client.call_async(Empty.Request())
-            self._pending.append(
+            self._pending.write(
                 (
                     Pending(future, time.monotonic()),
                     partial(client.remove_pending_request, future),
@@ -107,7 +109,7 @@ class _Modes(_Switching):
     @override
     def poll(self, mode: str, acknowledge: "Callable[[], None]") -> None:
         """Retire the pending call on completion or timeout."""
-        request, remove = self._pending[0]
+        request, remove = self._pending.read()[0]
         match request(time.monotonic()):
             case "pending":
                 return
@@ -156,20 +158,22 @@ class _Events(_Reporting):
     @override
     def timeout(self, state: Recovery, now: int) -> None:
         """Report an expired attempt once."""
+        started, stamp = state.status().timing()
         self.report(
             "recovery_timeout",
-            elapsed_s=(now - state.started) / 1e9,
-            last_match=state.evidence.stamp / 1e9,
+            elapsed_s=(now - started) / 1e9,
+            last_match=stamp / 1e9,
         )
         self._status.publish(String(data="failed"))
 
     @override
     def switched(self, state: Recovery) -> None:
         """Release Home only after a successful return to mapping."""
-        if state.mode == "mapping" and not state.failed:
+        mode, _ = state.status().modes()
+        if mode == "mapping" and not state.status().stage()[1]:
             self._status.publish(String(data="ready"))
-        self._info(f"RTAB-Map switched to {state.mode}")
-        self.report("recovery_mode", mode=state.mode)
+        self._info(f"RTAB-Map switched to {mode}")
+        self.report("recovery_mode", mode=mode)
 
 
 class _Listening(Protocol):
@@ -190,19 +194,21 @@ class _Inputs(_Listening):
     """Freeze ROS observations before returning to the executor."""
 
     _clock: Timed
-    _state: deque[Recovery]
+    _state: Latest[Recovery]
     _events: _Reporting
 
     @override
     def receive(self, message: Odometry) -> None:
         """Record wheel motion at acquisition time."""
         point = message.pose.pose.position
-        self._state[0] = self._state[0].receive(
-            Motion(
-                Time.from_msg(message.header.stamp).nanoseconds,
-                message.twist.twist.linear.x,
-                message.twist.twist.angular.z,
-                (point.x, point.y),
+        self._state.write(
+            self._state.read()[0].receive(
+                (
+                    Time.from_msg(message.header.stamp).nanoseconds,
+                    message.twist.twist.linear.x,
+                    message.twist.twist.angular.z,
+                    (point.x, point.y),
+                )
             )
         )
 
@@ -211,28 +217,26 @@ class _Inputs(_Listening):
         self, _: Empty.Request, response: Empty.Response
     ) -> Empty.Response:
         """Handle a manual recovery request."""
-        previous = self._state[0]
-        self._state[0] = previous.request(self._clock.now())
-        if self._state[0] is not previous:
+        previous = self._state.read()[0]
+        state = previous.control().trigger(self._clock.now(), manual=True)
+        self._state.write(state)
+        if state is not previous:
             self._events.trigger(source="request")
         return response
 
     @override
     def observe(self, message: LaserScan) -> None:
         """Report the start of recovery after wheel slip."""
-        previous = self._state[0]
-        self._state[0] = previous.scan(
+        previous = self._state.read()[0]
+        state, travel = previous.scan(
             self._clock.now(),
             Time.from_msg(message.header.stamp).nanoseconds,
             tuple(message.ranges),
         )
-        if previous.phase != self._state[0].phase:
-            motion = previous.survey.motion
+        self._state.write(state)
+        if travel:
             self._events.trigger(
-                travel_m=math.dist(
-                    previous.survey.baseline[0].position, motion.position
-                ),
-                angular_speed_rad_s=motion.angular,
+                travel_m=travel[0], angular_speed_rad_s=travel[1]
             )
 
     @override
@@ -261,24 +265,28 @@ class _Inputs(_Listening):
         """Queue each accepted reference with its own map correction."""
         stamp = Time.from_msg(message.header.stamp).nanoseconds
         correction = self.correction(message)
-        previous = self._state[0]
-        state = previous.match(
+        previous = self._state.read()[0]
+        state = previous.localization().match(
             self._clock.now(),
-            stamp,
-            message.loop_closure_id if correction else 0,
-            message.proximity_detection_id if correction else 0,
+            ReferenceFrame(
+                stamp,
+                (message.loop_closure_id, message.proximity_detection_id)
+                if correction
+                else (0, 0),
+            ),
             nodes=len(message.wm_state),
             correction=correction,
         )
-        self._state[0] = state
-        if state.phase == "localization" and not state.survey.impact:
+        self._state.write(state)
+        if state.localization().ready():
             self._events.report(
                 "localization_candidate",
                 stamp=stamp / 1e9,
                 loop=message.loop_closure_id,
                 proximity=message.proximity_detection_id,
                 valid=bool(correction),
-                accepted=state.evidence.stamp != previous.evidence.stamp,
+                accepted=state.status().timing()[1]
+                != previous.status().timing()[1],
             )
 
 
@@ -296,7 +304,7 @@ class _Cycle(_Updating):
     """Coordinate simulated deadlines with the mode service."""
 
     _clock: Timed
-    _state: deque[Recovery]
+    _state: Latest[Recovery]
     _events: _Reporting
     _modes: _Switching
 
@@ -304,99 +312,119 @@ class _Cycle(_Updating):
     def __call__(self) -> None:
         """Check timeouts before consuming one reference and a service reply."""
         now = self._clock.now()
-        previous = self._state[0]
-        self._state[0] = previous.advance(now)
-        if self._state[0].failed and not previous.failed:
-            self._events.timeout(self._state[0], now)
+        previous = self._state.read()[0]
+        state = previous.control().advance(now)
+        self._state.write(state)
+        if state.status().stage()[1] and not previous.status().stage()[1]:
+            self._events.timeout(state, now)
         self.confirm(now)
-        self._modes.switch(self._state[0], partial(self.acknowledge, now))
+        self._modes.switch(
+            self._state.read()[0], partial(self.acknowledge, now)
+        )
 
     @override
     def confirm(self, now: int) -> None:
         """Consume the oldest settled source once."""
-        state = self._state[0]
-        if not state.due(now):
+        localization = self._state.read()[0].localization()
+        due = localization.oldest(now)
+        if not due:
             return
-        candidate = state.evidence.pending[0]
-        settled = candidate.settle(now)
-        if not settled:
+        state, matches = localization.confirm(now, due[0])
+        if not matches:
             return
-        (match,) = settled
-        self._state[0] = state.observe(match, candidate.stamp)
+        self._state.write(state)
+        loop, proximity, correction = matches[0]
         self._events.report(
             "localization_correction",
-            correction=list(match.correction),
-            confirmations=len(self._state[0].confirmations),
-            consistent=self._state[0].phase == "leaving",
-            loop=match.loop,
-            proximity=match.proximity,
-            match_stamp=candidate.stamp / 1e9,
+            correction=list(correction),
+            confirmations=len(state.localization().history()[1]),
+            consistent=state.status().stage()[0] == "leaving",
+            loop=loop,
+            proximity=proximity,
+            match_stamp=due[0] / 1e9,
         )
 
     @override
     def acknowledge(self, now: int) -> None:
         """Apply a successful service reply at the current simulation time."""
-        self._state[0] = self._state[0].acknowledge(now)
-        self._events.switched(self._state[0])
+        state = self._state.read()[0].control().acknowledge(now)
+        self._state.write(state)
+        self._events.switched(state)
 
 
-def subscribe(node: Node, inputs: _Listening, cycle: _Updating) -> None:
-    """Connect recovery requests, configured sensors and the steady timer."""
-    node.create_service(Empty, "/localization/recover", inputs.request)
-    node.create_subscription(
-        Odometry, "/odometry/filtered", inputs.receive, qos_profile_sensor_data
-    )
-    if node.declare_parameter("detect_slip", value=True).value:
+class _Wiring(Protocol):
+    """Register the ROS inputs and steady timer."""
+
+    def subscribe(self, inputs: _Listening, cycle: _Updating) -> None: ...
+
+
+@final
+@dataclass(frozen=True)
+class _Session(_Wiring):
+    """Connect the simulated clock, scan and RTAB-Map services."""
+
+    _node: Node
+
+    @override
+    def subscribe(self, inputs: _Listening, cycle: _Updating) -> None:
+        """Connect requests, sensors and the steady timer."""
+        node = self._node
+        node.create_service(Empty, "/localization/recover", inputs.request)
         node.create_subscription(
-            LaserScan, "/scan/slam", inputs.observe, qos_profile_sensor_data
+            Odometry,
+            "/odometry/filtered",
+            inputs.receive,
+            qos_profile_sensor_data,
         )
-    node.create_subscription(
-        Info, "/info", inputs.match, qos_profile_sensor_data
-    )
-    node.create_timer(
-        0.05, cycle, clock=Clock(clock_type=ClockType.STEADY_TIME)
-    )
+        if node.declare_parameter("detect_slip", value=True).value:
+            node.create_subscription(
+                LaserScan, "/scan/slam", inputs.observe, qos_profile_sensor_data
+            )
+        node.create_subscription(
+            Info, "/info", inputs.match, qos_profile_sensor_data
+        )
+        node.create_timer(
+            0.05, cycle, clock=Clock(clock_type=ClockType.STEADY_TIME)
+        )
 
-
-def recovery(node: Node) -> None:
-    """Bind the simulated clock, scan and RTAB-Map services to one session."""
-    clock = Timed(node)
-    clients = {
-        mode: node.create_client(Empty, f"/rtabmap/set_mode_{mode}")
-        for mode in ("mapping", "localization")
-    }
-    status = node.create_publisher(
-        String,
-        "/localization/recovery",
-        QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
-    )
-    status.publish(String(data="ready"))
-    state = deque([Recovery()], maxlen=1)
-    logger = node.get_logger()
-    events = _Events(clock, status, logger.info)
-    subscribe(
-        node,
-        _Inputs(clock, state, events),
-        _Cycle(
-            clock,
-            state,
-            events,
-            _Modes(clients, deque(maxlen=1), logger.warning),
-        ),
-    )
-    rclpy.spin(node)
+    def __call__(self) -> None:
+        """Bind the clock, scan and RTAB-Map services to one session."""
+        clock = Timed(self._node)
+        clients = {
+            mode: self._node.create_client(Empty, f"/rtabmap/set_mode_{mode}")
+            for mode in ("mapping", "localization")
+        }
+        profile: Callable[..., QoSProfile] = QoSProfile
+        status = self._node.create_publisher(
+            String,
+            "/localization/recovery",
+            profile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
+        status.publish(String(data="ready"))
+        state = Latest((Recovery(),))
+        logger: Callable[[], RcutilsLogger] = self._node.get_logger
+        events = _Events(clock, status, logger().info)
+        self.subscribe(
+            _Inputs(clock, state, events),
+            _Cycle(
+                clock,
+                state,
+                events,
+                _Modes(clients, Latest(), logger().warning),
+            ),
+        )
 
 
 def main() -> None:
     """Release the recovery node on shutdown."""
     rclpy.init()
     node = Node("mapping_recovery")
-    try:
+    with ExitStack() as resources:
+        resources.callback(try_shutdown)
+        resources.callback(node.destroy_node)
         with suppress(KeyboardInterrupt, ExternalShutdownException):
-            recovery(node)
-    finally:
-        node.destroy_node()
-        rclpy.try_shutdown()
+            _Session(node)()
+            rclpy.spin(node)
 
 
 if __name__ == "__main__":

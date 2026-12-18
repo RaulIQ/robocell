@@ -26,7 +26,7 @@ def test_tracked_publishes_the_true_position_of_the_body() -> None:
         secrets.SystemRandom().uniform(-math.pi, math.pi),
     ).state()
     messages: list[Any] = []
-    Tracked(data, "base_link", Kept(messages)).publish()
+    Tracked(data, "base_link", Kept(messages.append)).publish()
     assert_that(
         math.dist(
             (
@@ -53,7 +53,7 @@ def test_tracked_publishes_the_true_orientation_of_the_body() -> None:
         secrets.SystemRandom().uniform(-math.pi, math.pi),
     ).state()
     messages: list[Any] = []
-    Tracked(data, "base_link", Kept(messages)).publish()
+    Tracked(data, "base_link", Kept(messages.append)).publish()
     assert_that(
         math.dist(
             (
@@ -81,7 +81,7 @@ def test_tracked_publishes_the_forward_speed_in_the_body_frame() -> None:
         secrets.SystemRandom().uniform(-math.pi, math.pi),
     ).state()
     messages: list[Any] = []
-    Tracked(data, "base_link", Kept(messages)).publish()
+    Tracked(data, "base_link", Kept(messages.append)).publish()
     assert_that(
         messages[-1].twist.twist.linear.x,
         close_to(linear, linear * 0.1),
@@ -103,7 +103,7 @@ def test_tracked_publishes_the_yaw_rate_of_the_body() -> None:
         secrets.SystemRandom().uniform(-math.pi, math.pi),
     ).state()
     messages: list[Any] = []
-    Tracked(data, "base_link", Kept(messages)).publish()
+    Tracked(data, "base_link", Kept(messages.append)).publish()
     assert_that(
         messages[-1].twist.twist.angular.z,
         close_to(angular, angular * 0.1),
@@ -120,7 +120,7 @@ def test_tracked_stamps_the_pose_with_the_time_of_the_simulation() -> None:
     messages: list[Any] = []
     count = secrets.SystemRandom().randint(2, 900)
     mujoco.mj_step(model, data, nstep=count)
-    Tracked(data, "base_link", Kept(messages)).publish()
+    Tracked(data, "base_link", Kept(messages.append)).publish()
     assert_that(
         messages[-1].header.stamp.sec
         + messages[-1].header.stamp.nanosec * 1e-9,
@@ -137,7 +137,7 @@ def test_tracked_names_the_body_as_the_child_frame() -> None:
     data = mujoco.MjData(model)
     messages: list[Any] = []
     body = secrets.choice(("base_link", "wheel_left_link", "wheel_right_link"))
-    Tracked(data, body, Kept(messages)).publish()
+    Tracked(data, body, Kept(messages.append)).publish()
     assert_that(
         messages[-1].child_frame_id,
         equal_to(body),

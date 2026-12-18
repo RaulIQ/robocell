@@ -21,7 +21,7 @@ def test_anchored_links_the_body_to_the_header_frame() -> None:
         Parked(Differential(0.033, 0.288), 4096, (0.0, 0.0, 0.0)),
         Header(frame_id="odom"),
         child,
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         (
@@ -45,7 +45,7 @@ def test_anchored_moves_the_body_to_the_reckoned_position() -> None:
         Parked(Differential(0.033, 0.288), 4096, pose),
         Header(frame_id="odom"),
         "base_footprint",
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         (
@@ -66,7 +66,7 @@ def test_anchored_turns_the_body_to_the_heading() -> None:
         Parked(Differential(0.033, 0.288), 4096, (0.0, 0.0, heading)),
         Header(frame_id="odom"),
         "base_footprint",
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         2

@@ -1,17 +1,29 @@
 """Deadlines checked once per display frame."""
 
-from collections.abc import Callable
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, final
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    import mujoco
 
 
-def scheduled(period: float) -> Callable[[float], bool]:
-    """Consume one deadline per check, starting at simulation time zero."""
-    deadline = 0.0
+@final
+@dataclass(frozen=True)
+class Scheduled:
+    """Periodic samples starting at simulation time zero."""
 
-    def due(moment: float) -> bool:
-        nonlocal deadline
-        if moment < deadline:
-            return False
-        deadline += period
-        return True
+    _data: mujoco.MjData
+    _period: float
 
-    return due
+    def __iter__(self) -> Iterator[bool]:
+        """Consume at most one overdue sample on each frame."""
+        deadline = 0.0
+        while True:
+            due = self._data.time >= deadline
+            if due:
+                deadline += self._period
+            yield due

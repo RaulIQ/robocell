@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import final, override
 
-from sensor_msgs.msg import Imu  # type: ignore[import-untyped]  # ROS generates message modules without types
+from sensor_msgs.msg import Imu
 
 from robocell_sim.hardware.interfaces.report import Report
 from robocell_sim.robot.interfaces.zero import Zero

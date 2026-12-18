@@ -15,8 +15,10 @@ def test_home_waits_until_the_previous_goal_finishes(stage: Stage) -> None:
     home = Return().event("request")
     assert_that(
         (
-            home.decision(released=pursuit.released()),
-            home.decision(released=pursuit.goal("idle").released()),
+            home.decision(released=pursuit.status().released()),
+            home.decision(
+                released=pursuit.response().goal("idle").status().released()
+            ),
         ),
         equal_to(("wait", "start")),
         "Home did not wait for Follow or Search to relinquish navigation",
@@ -107,5 +109,5 @@ def test_interrupted_queued_home_cannot_resume_after_stop_or_failure(
     assert_that(
         home.busy(),
         equal_to(obj=False),
-        "a cancelled Home request retained navigation during recovery",
+        "the cancelled Home request did not release navigation",
     )

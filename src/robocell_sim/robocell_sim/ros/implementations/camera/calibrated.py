@@ -5,7 +5,7 @@ from typing import final, override
 
 import mujoco
 from rclpy.time import Time
-from sensor_msgs.msg import CameraInfo  # type: ignore[import-untyped]  # ROS generates message modules without types
+from sensor_msgs.msg import CameraInfo
 
 from robocell_sim.hardware.interfaces.intrinsics import Intrinsics
 from robocell_sim.hardware.interfaces.report import Report

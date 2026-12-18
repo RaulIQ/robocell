@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from itertools import pairwise
 from types import SimpleNamespace
-from typing import final, override
+from typing import Protocol, final, override
 
 import pytest
 from action_msgs.msg import GoalStatus
@@ -22,91 +22,123 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.task import Future
 from rclpy.time import Time
+from rclpy.wait_for_message import wait_for_message
 from robocell_sim.display.implementations.control.deferred import Deferred
 from robocell_sim.ros.implementations.command.navigation import (
     Controls,
+    Nav2,
+    Shutdown,
     Trace,
-    client,
-    inhibit,
-    navigation,
-    shutdown,
 )
 from robocell_sim.ros.interfaces.follow_request import String
 from robocell_sim.ros.interfaces.navigation import Endpoint, Navigation
-from robocell_sim.ros.messages import Bool, Buffer, PoseStamped
+from robocell_sim.ros.messages import Bool, Buffer, Clock, GoalInfo, PoseStamped
 
-from test.expiry import expiry, session
 from test.held import Held
-from test.mapped import mapped
+from test.navigation_session import Goal, Session
+from test.test_homed import mapped
 
 
-@final
-@dataclass(frozen=True)
-class Goal:
-    """Hold the result until the simulated robot finishes moving."""
+def session(node: Node) -> GoalInfo:
+    """Read the session actually published by the client."""
+    topic = node.resolve_topic_name("/follow/enabled")
+    wait: Callable[..., tuple[bool, GoalInfo]] = wait_for_message
+    received, session = wait(
+        GoalInfo,
+        node,
+        topic,
+        qos_profile=next(
+            p.qos_profile for p in node.publishers if p.topic_name == topic
+        ),
+        time_to_wait=2.0,
+    )
+    if not received:
+        error = "Follow did not publish its session"
+        raise TimeoutError(error)
+    return session
 
-    result: Future
-    cancellations: list[Future]
 
-
-def _finish(goal: Goal, status: int = GoalStatus.STATUS_CANCELED) -> None:
-    goal.result.set_result(
-        NavigateToPose.Impl.GetResultService.Response(
-            status=status
-        )
+def expiry(node: Node, observation: PoseStamped) -> GoalInfo:
+    """Echo the original request and the planner's sighting."""
+    return GoalInfo(
+        goal_id=session(node).goal_id,
+        stamp=observation.header.stamp,
     )
 
 
+def simulated(node: Node, seconds: int) -> None:
+    """Deliver a clock tick to the simulation time source."""
+    callbacks = {item.topic_name: item.callback for item in node.subscriptions}
+    callbacks["/clock"](Clock(clock=Time(seconds=seconds).to_msg()))
+
+
+def finish_goal(goal: Goal, status: int = GoalStatus.STATUS_CANCELED) -> None:
+    """Finish goal."""
+    goal[0].set_result(
+        NavigateToPose.Impl.GetResultService.Response(status=status)
+    )
+
+
+class _Controlled(Endpoint, Protocol):
+    """Expose manual goal replies to a navigation fixture."""
+
+    def goals(self) -> list[str]: ...
+    def reply(self, reply: object) -> None: ...
+
+
 @final
 @dataclass(frozen=True)
-class _Nav2(Endpoint):
+class Nav2Stub(_Controlled):
     """Keep goal acceptance independent of result and cancellation timing."""
 
-    goals: list[str]
-    pending: list[Future]
+    _goals: list[str]
+    _pending: list[Future]
     _positions: list[float] = field(default_factory=list)
+
+    @override
+    def goals(self) -> list[str]:
+        """Capture the behavior trees submitted so far."""
+        return self._goals.copy()
+
+    @override
+    def reply(self, reply: object) -> None:
+        """Resolve the oldest pending action request."""
+        self._pending.pop(0).set_result(reply)
 
     @override
     def server_is_ready(self) -> bool:
         """Advertise availability without accepting overlapping goals."""
-        return not self.pending
+        return not self._pending
 
     @override
     def send_goal_async(self, goal: NavigateToPose.Goal) -> Future:
         """Record the selected behavior tree."""
-        self.goals.append(goal.behavior_tree.split("/")[-1])
+        self._goals.append(goal.behavior_tree.split("/")[-1])
         self._positions.append(goal.pose.pose.position.x)
-        self.pending.append(Future())
-        return self.pending[-1]
+        self._pending.append(Future())
+        return self._pending[-1]
 
 
-def _acknowledge(endpoint: _Nav2) -> Goal:
-    goal = Goal(Future(), [])
+def acknowledge(endpoint: Nav2Stub) -> Goal:
+    """Accept the pending goal and record cancellation requests."""
+    goal: Goal = Future(), []
 
     def cancel() -> Future:
-        goal.cancellations.append(Future())
-        return goal.cancellations[-1]
+        goal[1].append(Future())
+        return goal[1][-1]
 
-    endpoint.pending.pop(0).set_result(
+    endpoint.reply(
         SimpleNamespace(
             accepted=True,
-            get_result_async=lambda: goal.result,
+            get_result_async=lambda: goal[0],
             cancel_goal_async=cancel,
         )
     )
     return goal
 
 
-Session = tuple[
-    Navigation,
-    _Nav2,
-    dict[str, Callable[..., None]],
-    Deferred,
-    Buffer,
-]
-
-
-def _node() -> Node:
+def created_node() -> Node:
+    """Create an isolated navigation node."""
     context = Context()
     context.init(domain_id=secrets.SystemRandom().randint(0, 101))
     return Node(
@@ -119,21 +151,23 @@ def _node() -> Node:
 @pytest.fixture
 def robot() -> Node:
     """Provide an isolated node for observing the client's request."""
-    return _node()
+    return created_node()
 
 
-def _map(node: Node) -> Buffer:
+def mapped_buffer(node: Node) -> Buffer:
+    """Map the current simulation time."""
     buffer = Buffer()
     buffer.set_transform(mapped(node.get_clock().now().nanoseconds), "test")
     return buffer
 
 
-def _session(
+def started_session(
     *,
     deferred: bool,
     stop: Callable[[], None] = lambda: None,
-    create: Callable[[], Node] = _node,
+    create: Callable[[], Node] = created_node,
 ) -> Session:
+    """Start an isolated navigation session."""
     return simulation(
         (create(), Deferred(queue.SimpleQueue())),
         [],
@@ -152,77 +186,87 @@ def simulation(
     """Track submitted positions and ROS messages on one simulated clock."""
     node, events = context
     node.set_parameters([Parameter("use_sim_time", value=True)])
-    node.get_clock().set_ros_time_override(Time(seconds=13))
-    buffer = _map(node)
-    endpoint = _Nav2([], [], positions)
-    commands = navigation(
-        node,
+    simulated(node, 13)
+    buffer = mapped_buffer(node)
+    endpoint = Nav2Stub([], [], positions)
+    commands = Nav2(node).navigation(
         endpoint,
         Controls(
             stop,
             events.callback if deferred else lambda callback: callback,
         ),
-        mapping=buffer,
+        mapping=(buffer,),
     )
     commands.update()
     callbacks = {item.topic_name: item.callback for item in node.subscriptions}
     return commands, endpoint, callbacks, events, buffer
 
 
-def _tick(run: Session) -> None:
+def advance_clock(run: Session) -> None:
+    """Advance clock."""
     commands, _, _, events, _ = run
     events.dispatch()
     commands.update()
 
 
-def _accept(run: Session) -> Goal:
+def accept_goal(run: Session) -> Goal:
+    """Accept goal."""
     _, endpoint, _, _, _ = run
-    goal = _acknowledge(endpoint)
-    _tick(run)
+    goal = acknowledge(endpoint)
+    advance_clock(run)
     return goal
 
 
-def _follow(run: Session, tick: int = 0) -> None:
+def complete(run: Session, goal: Goal) -> None:
+    """Deliver pending observations and then a terminal goal result."""
+    advance_clock(run)
+    finish_goal(goal)
+    advance_clock(run)
+
+
+def begin_follow(run: Session, tick: int = 0) -> None:
+    """Begin follow."""
     commands, _, callbacks, _, _ = run
     commands.toggle("follow")
-    callbacks["/goal_update"](_pose(tick))
-    _tick(run)
+    callbacks["/goal_update"](stamped_pose(tick))
+    advance_clock(run)
 
 
 def seek(run: Session) -> None:
     """Leave a viewpoint awaiting acceptance after losing the target."""
     _, endpoint, callbacks, _, _ = run
-    _follow(run)
-    pursuit = _acknowledge(endpoint)
-    _tick(run)
+    begin_follow(run)
+    pursuit = acknowledge(endpoint)
+    advance_clock(run)
     callbacks["/target/status"](String(data="lost"))
-    callbacks["/follow/search_goal"](_pose(0))
-    _tick(run)
-    _finish(pursuit)
-    _tick(run)
+    callbacks["/follow/search_goal"](stamped_pose(0))
+    complete(run, pursuit)
 
 
-def _search(run: Session) -> Goal:
+def begin_search(run: Session) -> Goal:
+    """Begin search."""
     seek(run)
-    return _acknowledge(run[1])
+    return acknowledge(run[1])
 
 
 def reject(run: Session) -> None:
     """Decline the pending goal before acceptance."""
-    run[1].pending.pop().set_result(SimpleNamespace(accepted=False))
-    _tick(run)
+    run[1].reply(SimpleNamespace(accepted=False))
+    advance_clock(run)
 
 
-def _interrupt(run: Session) -> Goal:
+def interrupt_search(run: Session) -> Goal:
+    """Interrupt search."""
     commands, _, callbacks, _, _ = run
     commands.toggle("home")
-    goal = _accept(run)
+    goal = accept_goal(run)
     callbacks["/localization/recovery"](String(data="recovering"))
-    _tick(run)
+    advance_clock(run)
     return goal
 
 
-def _resume(run: Session, outcome: str) -> None:
+def resume(run: Session, outcome: str) -> None:
+    """Apply the chosen outcome before resuming the interrupted trip."""
     commands, _, callbacks, _, buffer = run
     if outcome == "stop":
         commands.stop()
@@ -240,23 +284,17 @@ def test_stop_holds_zero_until_a_pending_follow_goal_releases_nav2(
 ) -> None:
     """Keep Stop in effect across both acceptance and cancellation delays."""
     stops: list[float] = []
-    run = _session(deferred=deferred, stop=lambda: stops.append(time.monotonic()))
-    commands, endpoint, callbacks, _, _ = run
-    _follow(run)
-    stops.clear()
-    commands.stop()
-    immediate = bool(stops)
-    goal = _accept(run)
-    stops.clear()
-    commands.update()
-    held = bool(stops)
-    _finish(goal)
-    callbacks["/goal_update"](_pose(0))
-    _tick(run)
-    stops.clear()
-    commands.update()
+    run = started_session(
+        deferred=deferred, stop=lambda: stops.append(time.monotonic())
+    )
+    immediate, goal = withdraw_pending(run, stops)
+    held = held_stop(run, stops)
+    finish_goal(goal)
+    run[2]["/goal_update"](stamped_pose(0))
+    advance_clock(run)
+    held_stop(run, stops)
     assert_that(
-        (immediate, held, stops, len(goal.cancellations), endpoint.goals),
+        (immediate, held, stops, len(goal[1]), run[1].goals()),
         equal_to((True, True, [], 1, [""])),
         "Stop did not hold zero for the lifetime of the canceled Follow goal",
     )
@@ -267,18 +305,16 @@ def test_an_old_viewpoint_cannot_replace_the_reacquired_cube(
     *, deferred: bool
 ) -> None:
     """Receive a delayed Search message after the new camera observation."""
-    run = _session(deferred=deferred)
+    run = started_session(deferred=deferred)
     _, endpoint, callbacks, _, _ = run
-    search = _search(run)
-    callbacks["/goal_update"](_pose(13))
-    callbacks["/follow/search_goal"](_pose(12))
-    _tick(run)
-    _finish(search)
-    _tick(run)
+    search = begin_search(run)
+    callbacks["/goal_update"](stamped_pose(13))
+    callbacks["/follow/search_goal"](stamped_pose(12))
+    complete(run, search)
     assert_that(
-        (len(search.cancellations), endpoint.goals),
+        (len(search[1]), endpoint.goals()),
         equal_to((1, ["", "search.xml", ""])),
-        "a late viewpoint displaced the newer Follow goal",
+        "the newer Follow goal did not survive a late viewpoint",
     )
 
 
@@ -287,16 +323,16 @@ def test_home_waits_for_follow_acceptance_and_completion(
     *, deferred: bool
 ) -> None:
     """Hand off only after the delayed Follow goal has ended."""
-    run = _session(deferred=deferred)
+    run = started_session(deferred=deferred)
     commands, endpoint, _, _, _ = run
-    _follow(run)
+    begin_follow(run)
     commands.toggle("home")
-    goal = _accept(run)
-    waiting = list(endpoint.goals)
-    _finish(goal)
-    _tick(run)
+    goal = accept_goal(run)
+    waiting = list(endpoint.goals())
+    finish_goal(goal)
+    advance_clock(run)
     assert_that(
-        (waiting, len(goal.cancellations), endpoint.goals),
+        (waiting, len(goal[1]), endpoint.goals()),
         equal_to(([""], 1, ["", "home.xml"])),
         "Home did not wait for Follow to end",
     )
@@ -308,15 +344,19 @@ def test_only_successful_recovery_repeats_home(
     outcome: str, *, deferred: bool
 ) -> None:
     """Resume once unless the map or request became invalid."""
-    run = _session(deferred=deferred)
+    run = started_session(deferred=deferred)
     commands, endpoint, _, _, _ = run
-    goal = _interrupt(run)
-    _resume(run, outcome)
-    _finish(goal)
-    _tick(run)
-    _tick(run)
+    goal = interrupt_search(run)
+    resume(run, outcome)
+    finish_goal(goal)
+    advance_clock(run)
+    advance_clock(run)
     assert_that(
-        (len(goal.cancellations), endpoint.goals, commands.released()),
+        (
+            len(goal[1]),
+            endpoint.goals(),
+            commands.status().released(),
+        ),
         equal_to(
             (
                 1,
@@ -333,16 +373,20 @@ def test_stop_during_home_acceptance_cancels_the_late_goal(
     *, deferred: bool
 ) -> None:
     """Keep the operator's Stop in effect across a delayed acceptance."""
-    run = _session(deferred=deferred)
+    run = started_session(deferred=deferred)
     commands, endpoint, callbacks, _, _ = run
     commands.toggle("home")
     commands.stop()
-    goal = _accept(run)
-    _finish(goal)
-    callbacks["/goal_update"](_pose(0))
-    _tick(run)
+    goal = accept_goal(run)
+    finish_goal(goal)
+    callbacks["/goal_update"](stamped_pose(0))
+    advance_clock(run)
     assert_that(
-        (len(goal.cancellations), endpoint.goals, commands.released()),
+        (
+            len(goal[1]),
+            endpoint.goals(),
+            commands.status().released(),
+        ),
         equal_to((1, ["home.xml"], True)),
         "Stop did not cancel pending Home or a late sighting restarted motion",
     )
@@ -353,16 +397,16 @@ def test_home_cancels_the_search_viewpoint_before_taking_over(
     *, deferred: bool
 ) -> None:
     """Wait for the Search result before starting Home."""
-    run = _session(deferred=deferred)
+    run = started_session(deferred=deferred)
     commands, endpoint, _, _, _ = run
-    search = _search(run)
-    _tick(run)
+    search = begin_search(run)
+    advance_clock(run)
     commands.toggle("home")
-    waiting = list(endpoint.goals)
-    _finish(search)
-    _tick(run)
+    waiting = list(endpoint.goals())
+    finish_goal(search)
+    advance_clock(run)
     assert_that(
-        (waiting, len(search.cancellations), endpoint.goals),
+        (waiting, len(search[1]), endpoint.goals()),
         equal_to((["", "search.xml"], 1, ["", "search.xml", "home.xml"])),
         "Home did not wait for the Search viewpoint to finish",
     )
@@ -370,27 +414,27 @@ def test_home_cancels_the_search_viewpoint_before_taking_over(
 
 def test_follow_cannot_interrupt_home() -> None:
     """Keep target sightings from taking back control during Home."""
-    run = _session(deferred=False)
+    run = started_session(deferred=False)
     commands, endpoint, _, _, _ = run
     commands.toggle("home")
-    goal = _acknowledge(endpoint)
-    _follow(run)
+    goal = acknowledge(endpoint)
+    begin_follow(run)
     assert_that(
-        (len(goal.cancellations), endpoint.goals),
+        (len(goal[1]), endpoint.goals()),
         equal_to((0, ["home.xml"])),
-        "Follow interrupted an active Home goal",
+        "Follow did not wait for Home to finish",
     )
 
 
 def test_shutdown_catches_acceptance_already_queued_on_the_panel() -> None:
     """Process acceptance while the panel closes."""
-    commands, endpoint, _, events, _ = _session(deferred=True)
+    commands, endpoint, _, events, _ = started_session(deferred=True)
     commands.toggle("home")
-    goal = _acknowledge(endpoint)
-    _finish(goal)
-    shutdown(commands, events.dispatch, inhibit(_node()))
+    goal = acknowledge(endpoint)
+    finish_goal(goal)
+    Shutdown(commands, events.dispatch, Nav2(created_node()).inhibit())()
     assert_that(
-        (len(goal.cancellations), commands.released()),
+        (len(goal[1]), commands.status().released()),
         equal_to((1, True)),
         "closing the panel did not cancel its pending goal",
     )
@@ -402,23 +446,29 @@ def test_shutdown_holds_stop_through_late_follow_acceptance_and_result(
 ) -> None:
     """Keep refreshing zero on both sides of late acceptance."""
     stops: list[float] = []
-    run = _session(
+    run = started_session(
         deferred=deferred, stop=lambda: stops.append(time.monotonic())
     )
     commands, endpoint, _, events, _ = run
-    _follow(run)
-    goal = _acknowledge(endpoint)
+    begin_follow(run)
+    goal = acknowledge(endpoint)
     pause = [lambda: None] * 31
     ticks: list[Callable[[], None]] = [
-        *pause, events.dispatch, *pause, partial(_finish, goal), events.dispatch
+        *pause,
+        events.dispatch,
+        *pause,
+        partial(finish_goal, goal),
+        events.dispatch,
     ]
-    shutdown(
-        commands, partial(next, (tick() for tick in ticks)), inhibit(_node())
-    )
+    Shutdown(
+        commands,
+        partial(next, (tick() for tick in ticks)),
+        Nav2(created_node()).inhibit(),
+    )()
     assert_that(
         (
-            len(goal.cancellations),
-            commands.released(),
+            len(goal[1]),
+            commands.status().released(),
             max(
                 end - start
                 for start, end in pairwise((*stops, time.monotonic()))
@@ -432,17 +482,17 @@ def test_shutdown_holds_stop_through_late_follow_acceptance_and_result(
 def test_shutdown_cannot_wait_forever_for_a_missing_home_result() -> None:
     """Hold manual priority until the deadline even with no Home result."""
     stops: list[float] = []
-    commands, endpoint, _, events, _ = _session(
+    commands, endpoint, _, events, _ = started_session(
         deferred=False, stop=lambda: stops.append(time.monotonic())
     )
     commands.toggle("home")
-    _acknowledge(endpoint)
+    acknowledge(endpoint)
     stops.clear()
-    shutdown(commands, events.dispatch, inhibit(_node()))
+    Shutdown(commands, events.dispatch, Nav2(created_node()).inhibit())()
     stops.append(time.monotonic())
     assert_that(
         (
-            commands.released(),
+            commands.status().released(),
             stops[-1] - stops[0],
             max(end - start for start, end in pairwise(stops)),
         ),
@@ -453,13 +503,13 @@ def test_shutdown_cannot_wait_forever_for_a_missing_home_result() -> None:
 
 def test_shutdown_locks_nav2_if_acceptance_never_arrives() -> None:
     """Leave a non-expiring inhibit at the mux when the panel exits."""
-    node = _node()
+    node = created_node()
     locks: list[Bool] = []
     node.create_subscription(Bool, "/navigation/inhibit", locks.append, 1)
-    commands, _, _, events, _ = _session(deferred=True)
+    commands, _, _, events, _ = started_session(deferred=True)
     commands.toggle("home")
-    shutdown(commands, events.dispatch, inhibit(node))
-    _spin(node, locks)
+    Shutdown(commands, events.dispatch, Nav2(node).inhibit())()
+    spin(node, locks)
     assert_that(
         locks,
         equal_to([Bool(data=True)]),
@@ -467,7 +517,9 @@ def test_shutdown_locks_nav2_if_acceptance_never_arrives() -> None:
     )
 
 
-def _server(node: Node, frames: list[str]) -> ActionServer:
+def serve(node: Node, frames: list[str]) -> ActionServer:
+    """Complete each navigation goal and record its requested frame."""
+
     def execute(goal: ServerGoalHandle) -> NavigateToPose.Result:
         frames.append(goal.request.pose.header.frame_id)
         goal.succeed()
@@ -476,24 +528,25 @@ def _server(node: Node, frames: list[str]) -> ActionServer:
     return ActionServer(node, NavigateToPose, "/navigate_to_pose", execute)
 
 
-def _home(node: Node, outcomes: list[int]) -> Navigation:
-    action = client(node)
+def begin_home(node: Node, outcomes: list[int]) -> Navigation:
+    """Send a Home request to the test action server."""
+    action = Nav2(node).client()
     action.wait_for_server(timeout_sec=2.0)
-    commands = navigation(
-        node,
+    commands = Nav2(node).navigation(
         action,
         Controls(
             lambda: None,
             lambda callback: callback,
-            Trace(completed=outcomes.append),
+            Trace(_completed=(outcomes.append,)),
         ),
-        mapping=_map(node),
+        mapping=(mapped_buffer(node),),
     )
     commands.toggle("home")
     return commands
 
 
-def _spin(node: Node, outcomes: Sequence[object]) -> None:
+def spin(node: Node, outcomes: Sequence[object]) -> None:
+    """Process callbacks until the first outcome or the deadline."""
     executor = SingleThreadedExecutor(context=node.context)
     executor.add_node(node)
     deadline = time.monotonic() + 3.0
@@ -503,15 +556,15 @@ def _spin(node: Node, outcomes: Sequence[object]) -> None:
 
 def test_home_reaches_a_ros_action_server_without_the_panel() -> None:
     """Exercise a complete action over ROS with a bounded wait."""
-    node = _node()
+    node = created_node()
     outcomes: list[int] = []
     frames: list[str] = []
-    server = _server(node, frames)
-    commands = _home(node, outcomes)
-    _spin(node, outcomes)
+    server = serve(node, frames)
+    commands = begin_home(node, outcomes)
+    spin(node, outcomes)
     server.destroy()
     assert_that(
-        (frames, outcomes, commands.released()),
+        (frames, outcomes, commands.status().released()),
         equal_to((["map"], [GoalStatus.STATUS_SUCCEEDED], True)),
         "Home did not finish through the ROS action endpoint",
     )
@@ -519,44 +572,30 @@ def test_home_reaches_a_ros_action_server_without_the_panel() -> None:
 
 def test_invalid_recovery_status_cannot_impersonate_an_action_result() -> None:
     """Treat an unknown localization state as failed recovery."""
-    commands, endpoint, callbacks, _, _ = _session(deferred=False)
+    commands, endpoint, callbacks, _, _ = started_session(deferred=False)
     commands.toggle("home")
-    goal = _acknowledge(endpoint)
+    goal = acknowledge(endpoint)
     callbacks["/localization/recovery"](String(data="finished"))
     assert_that(
-        (commands.released(), len(goal.cancellations)),
+        (commands.status().released(), len(goal[1])),
         equal_to((False, 1)),
-        "an invalid recovery status released an active Home goal",
+        "Home did not retain control after an invalid status",
     )
 
 
 @pytest.mark.parametrize("response", ["acceptance", "result"])
-def test_a_replayed_home_callback_cannot_release_another_trip(response: str) -> None:
-    node = _node()
+def test_a_replayed_home_callback_cannot_release_another_trip(
+    response: str,
+) -> None:
+    """A replayed home callback cannot release another trip."""
     callbacks: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
     events = Deferred(callbacks)
-    endpoint = _Nav2([], [])
-    commands = navigation(
-        node, endpoint, Controls(lambda: None, events.callback), mapping=_map(node)
-    )
-    commands.toggle("home")
-    first = _acknowledge(endpoint)
-    acceptance = callbacks.get_nowait()
-    acceptance()
-    _finish(first)
-    result = callbacks.get_nowait()
-    result()
-    commands.toggle("home")
-    second = _acknowledge(endpoint)
-    events.dispatch()
-    if response == "acceptance":
-        acceptance()
-    else:
-        result()
-    events.dispatch()
-    commands.stop()
+    endpoint = Nav2Stub([], [])
+    commands = home_client(endpoint, events)
+    first, repeat = record_home(commands, endpoint, callbacks, response)
+    second = replay_home(commands, endpoint, events, repeat)
     assert_that(
-        (len(first.cancellations), len(second.cancellations)),
+        (len(first[1]), len(second[1])),
         equal_to((0, 1)),
         "a repeated Home callback did not leave the current goal intact",
     )
@@ -564,14 +603,14 @@ def test_a_replayed_home_callback_cannot_release_another_trip(response: str) -> 
 
 def refuse(goal: Goal) -> None:
     """Deny the last request to cancel this goal."""
-    goal.cancellations[-1].set_result(CancelGoal.Response())
+    goal[1][-1].set_result(CancelGoal.Response())
 
 
 def cancel(run: Session) -> Goal:
     """Stop an active Home goal before receiving a response."""
     commands, *_ = run
     commands.toggle("home")
-    goal = _accept(run)
+    goal = accept_goal(run)
     commands.stop()
     return goal
 
@@ -588,7 +627,7 @@ def advance(run: Session, elapsed: int) -> None:
     _, _, callbacks, _, _ = run
     stamp = Time(seconds=13, nanoseconds=elapsed).to_msg()
     callbacks["/clock"](SimpleNamespace(clock=stamp))
-    _tick(run)
+    advance_clock(run)
 
 
 def late(run: Session) -> Goal:
@@ -597,7 +636,7 @@ def late(run: Session) -> Goal:
     commands.toggle("home")
     commands.stop()
     commands.stop()
-    return _accept(run)
+    return accept_goal(run)
 
 
 @pytest.mark.parametrize("deferred", [False, True])
@@ -605,15 +644,15 @@ def test_each_refusal_delays_the_next_attempt_after_late_acceptance(
     *, deferred: bool
 ) -> None:
     """Measure each retry from the preceding cancellation attempt."""
-    run = _session(deferred=deferred)
+    run = started_session(deferred=deferred)
     goal = late(run)
     counts = []
     for start in (0, 250):
         refuse(goal)
         advance(run, (start + 249) * 1_000_000)
-        counts.append(len(goal.cancellations))
+        counts.append(len(goal[1]))
         advance(run, (start + 250) * 1_000_000)
-        counts.append(len(goal.cancellations))
+        counts.append(len(goal[1]))
     assert_that(
         counts,
         equal_to([1, 2, 2, 3]),
@@ -626,16 +665,16 @@ def test_an_old_refusal_cannot_interrupt_a_new_cancellation(
     *, deferred: bool
 ) -> None:
     """Finish one trip while its cancellation is still pending."""
-    run = _session(deferred=deferred)
+    run = started_session(deferred=deferred)
     commands, *_ = run
     first = cancel(run)
-    _finish(first)
-    _tick(run)
+    finish_goal(first)
+    advance_clock(run)
     second = cancel(run)
     refuse(first)
     advance(run, 250_000_000)
     assert_that(
-        (len(second.cancellations), commands.status().trip),
+        (len(second[1]), commands.status().returning()[1]),
         equal_to((1, "canceling")),
         "an earlier refusal did not leave the current cancellation intact",
     )
@@ -647,17 +686,17 @@ def test_home_retries_a_refused_stop_while_holding_zero(
 ) -> None:
     """Retain Stop through refusal, retry and a delayed response."""
     stops: list[float] = []
-    run = _session(
+    run = started_session(
         deferred=deferred, stop=lambda: stops.append(time.monotonic())
     )
     goal = stopped(run)
     stops.clear()
     advance(run, 249_999_999)
-    waiting = len(goal.cancellations)
+    waiting = len(goal[1])
     advance(run, 250_000_000)
     advance(run, 500_000_000)
     assert_that(
-        (waiting, len(goal.cancellations), len(stops)),
+        (waiting, len(goal[1]), len(stops)),
         equal_to((1, 2, 3)),
         "Home did not retry once while holding zero for every update",
     )
@@ -669,16 +708,16 @@ def test_home_cannot_retry_early_or_after_completion(
     event: str, *, deferred: bool
 ) -> None:
     """Keep the deadline even when Stop is repeated or the map is lost."""
-    run = _session(deferred=deferred)
+    run = started_session(deferred=deferred)
     commands, _, _, events, _ = run
     goal = stopped(run)
     events.dispatch()
-    _resume(run, event)
-    _tick(run)
-    _finish(goal)
+    resume(run, event)
+    advance_clock(run)
+    finish_goal(goal)
     advance(run, 500_000_000)
     assert_that(
-        (len(goal.cancellations), commands.released()),
+        (len(goal[1]), commands.status().released()),
         equal_to((1, True)),
         "Home did not respect the retry delay or release the completed goal",
     )
@@ -687,7 +726,7 @@ def test_home_cannot_retry_early_or_after_completion(
 def test_a_replayed_refusal_cannot_overlap_a_home_retry() -> None:
     """Reject duplicate responses for an earlier cancellation attempt."""
     callbacks: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
-    run = simulation((_node(), Deferred(callbacks)), [], deferred=True)
+    run = simulation((created_node(), Deferred(callbacks)), [], deferred=True)
     goal = stopped(run)
     refusal = callbacks.get_nowait()
     refusal()
@@ -695,7 +734,7 @@ def test_a_replayed_refusal_cannot_overlap_a_home_retry() -> None:
     refusal()
     advance(run, 500_000_000)
     assert_that(
-        len(goal.cancellations),
+        len(goal[1]),
         equal_to(2),
         "Home did not keep one cancellation in flight after a replay",
     )
@@ -706,16 +745,20 @@ def test_a_late_cancel_response_cannot_interrupt_the_resumed_goal(
     *, deferred: bool
 ) -> None:
     """Ignore a rejected cancellation for an old goal."""
-    run = _session(deferred=deferred)
-    first = _interrupt(run)
-    _finish(first)
-    _resume(run, "ready")
-    _tick(run)
-    second = _accept(run)
+    run = started_session(deferred=deferred)
+    first = interrupt_search(run)
+    finish_goal(first)
+    resume(run, "ready")
+    advance_clock(run)
+    second = accept_goal(run)
     refuse(first)
     advance(run, 500_000_000)
     assert_that(
-        (len(second.cancellations), run[0].released(), run[0].status().trip),
+        (
+            len(second[1]),
+            run[0].status().released(),
+            run[0].status().returning()[1],
+        ),
         equal_to((0, False, "returning")),
         "Home did not keep the resumed goal active after a late refusal",
     )
@@ -724,11 +767,11 @@ def test_a_late_cancel_response_cannot_interrupt_the_resumed_goal(
 def test_stopping_home_keeps_manual_zero_until_nav2_releases_the_goal() -> None:
     """Hold zero until the robot acknowledges the stop."""
     stops: list[float] = []
-    commands, endpoint, _, _, _ = _session(
+    commands, endpoint, _, _, _ = started_session(
         deferred=False, stop=lambda: stops.append(time.monotonic())
     )
     commands.toggle("home")
-    _acknowledge(endpoint)
+    acknowledge(endpoint)
     commands.stop()
     stops.clear()
     commands.update()
@@ -739,9 +782,19 @@ def test_stopping_home_keeps_manual_zero_until_nav2_releases_the_goal() -> None:
     )
 
 
-def _pose(tick: int) -> PoseStamped:
+def viewpoint(tick: int, position: float) -> PoseStamped:
+    """Choose a different viewpoint at the given simulation tick."""
+    pose = stamped_pose(tick)
+    pose.pose.position.x = position
+    return pose
+
+
+def stamped_pose(tick: int) -> PoseStamped:
+    """Stamp a pose at the given simulation tick."""
     pose = PoseStamped()
-    pose.header.stamp = Time(seconds=12, nanoseconds=(tick + 1) * 50_000_000).to_msg()
+    pose.header.stamp = Time(
+        seconds=12, nanoseconds=(tick + 1) * 50_000_000
+    ).to_msg()
     return pose
 
 
@@ -749,52 +802,51 @@ def _pose(tick: int) -> PoseStamped:
 def test_an_old_goal_cannot_cancel_search_before_a_fresh_sighting(
     *, deferred: bool
 ) -> None:
-    run = _session(deferred=deferred)
+    """An old goal cannot cancel search before a fresh sighting."""
+    run = started_session(deferred=deferred)
     _, endpoint, callbacks, _, _ = run
-    search = _search(run)
-    callbacks["/follow/search_goal"](_pose(11))
-    callbacks["/goal_update"](_pose(9))
-    _tick(run)
-    delayed = len(search.cancellations)
-    callbacks["/goal_update"](_pose(12))
-    _tick(run)
-    _finish(search)
-    _tick(run)
+    search = begin_search(run)
+    replay(run)
+    delayed = len(search[1])
+    callbacks["/goal_update"](stamped_pose(12))
+    complete(run, search)
     assert_that(
-        (delayed, len(search.cancellations), endpoint.goals),
+        (delayed, len(search[1]), endpoint.goals()),
         equal_to((0, 1, ["", "search.xml", ""])),
-        "a delayed goal canceled Search or the new sighting did not resume Follow",
+        "Search did not wait for a fresh target before resuming Follow",
     )
 
 
 def test_home_status_is_available_without_a_panel() -> None:
-    commands, _, _, _, _ = _session(deferred=False)
+    """Home status is available without a panel."""
+    commands, _, _, _, _ = started_session(deferred=False)
     commands.toggle("home")
     status = commands.status()
     assert_that(
-        (status.home.busy(), status.pursuit.requested()),
+        (status.returning()[0].busy(), status.follow()[0].requested()),
         equal_to((True, False)),
         "navigation did not expose the active Home request",
     )
 
 
-@pytest.mark.parametrize("status", [GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_SUCCEEDED])
+@pytest.mark.parametrize(
+    "status", [GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_SUCCEEDED]
+)
 def test_completed_search_waits_for_a_different_viewpoint(status: int) -> None:
-    run = _session(deferred=False)
+    """Completed search waits for a different viewpoint."""
+    run = started_session(deferred=False)
     _, endpoint, callbacks, _, _ = run
-    search = _search(run)
-    callbacks["/follow/search_goal"](_pose(1))
-    _finish(search, status)
-    callbacks["/follow/search_goal"](_pose(0))
-    callbacks["/follow/search_goal"](_pose(2))
-    waiting = list(endpoint.goals)
-    alternate = _pose(3)
-    alternate.pose.position.x = 0.4
-    callbacks["/follow/search_goal"](alternate)
+    search = begin_search(run)
+    callbacks["/follow/search_goal"](stamped_pose(1))
+    finish_goal(search, status)
+    for tick in (0, 2):
+        callbacks["/follow/search_goal"](stamped_pose(tick))
+    waiting = endpoint.goals()
+    callbacks["/follow/search_goal"](viewpoint(3, 0.4))
     assert_that(
-        (waiting, endpoint.goals),
+        (waiting, endpoint.goals()),
         equal_to((["", "search.xml"], ["", "search.xml", "search.xml"])),
-        "navigation repeated a failed viewpoint or ignored its replacement",
+        "navigation did not replace the failed viewpoint",
     )
 
 
@@ -802,60 +854,55 @@ def test_completed_search_waits_for_a_different_viewpoint(status: int) -> None:
 def test_expired_search_cannot_restart_from_a_delayed_viewpoint(
     robot: Node, *, deferred: bool
 ) -> None:
-    run = _session(deferred=deferred, create=lambda: robot)
+    """Expired search cannot restart from a delayed viewpoint."""
+    run = started_session(deferred=deferred, create=lambda: robot)
     commands, endpoint, callbacks, _, _ = run
-    search = _search(run)
-    callbacks["/follow/search_goal"](_pose(2))
-    callbacks["/follow/expired"](expiry(robot, _pose(0)))
-    callbacks["/follow/search_goal"](_pose(4))
-    _tick(run)
-    _finish(search)
-    _tick(run)
+    search = begin_search(run)
+    callbacks["/follow/search_goal"](stamped_pose(2))
+    callbacks["/follow/expired"](expiry(robot, stamped_pose(0)))
+    callbacks["/follow/search_goal"](stamped_pose(4))
+    complete(run, search)
     assert_that(
-        (commands.released(), len(search.cancellations), endpoint.goals),
+        (
+            commands.status().released(),
+            len(search[1]),
+            endpoint.goals(),
+        ),
         equal_to((True, 1, ["", "search.xml"])),
-        "a delayed viewpoint relaunched an expired search",
+        "the expired search did not ignore a late viewpoint",
     )
 
 
 @pytest.mark.parametrize("deferred", [False, True])
-def test_a_delayed_stale_status_cannot_cancel_a_fresh_goal(*, deferred: bool) -> None:
-    run = _session(deferred=deferred)
-    commands, endpoint, callbacks, _, _ = run
-    callbacks["/clock"](SimpleNamespace(clock=_pose(17).header.stamp))
-    commands.toggle("follow")
-    callbacks["/goal_update"](_pose(17))
-    _tick(run)
-    goal = _accept(run)
-    callbacks["/clock"](SimpleNamespace(clock=Time(seconds=13).to_msg()))
-    callbacks["/target/status"](String(data="stale"))
-    callbacks["/target/status"](String(data="stale"))
-    _tick(run)
-    paused = len(goal.cancellations)
-    callbacks["/clock"](SimpleNamespace(clock=Time(seconds=14).to_msg()))
-    _tick(run)
-    _tick(run)
-    _finish(goal)
-    callbacks["/goal_update"](_pose(17))
-    _tick(run)
+def test_a_delayed_stale_status_cannot_cancel_a_fresh_goal(
+    *, deferred: bool
+) -> None:
+    """A delayed stale status cannot cancel a fresh goal."""
+    run = started_session(deferred=deferred)
+    goal = stale(run)
+    paused = len(goal[1])
+    expire_goal(run, goal)
     assert_that(
-        (paused, len(goal.cancellations), endpoint.goals),
+        (paused, len(goal[1]), run[1].goals()),
         equal_to((0, 1, [""])),
         "Follow did not cancel exactly once after the observation expired",
     )
 
 
 @pytest.mark.parametrize("deferred", [False, True])
-def test_stale_status_cancels_an_expired_goal_without_polling(*, deferred: bool) -> None:
-    run = _session(deferred=deferred)
+def test_stale_status_cancels_an_expired_goal_without_polling(
+    *, deferred: bool
+) -> None:
+    """Stale status cancels an expired goal without polling."""
+    run = started_session(deferred=deferred)
     _, _, callbacks, events, _ = run
-    _follow(run)
-    goal = _accept(run)
+    begin_follow(run)
+    goal = accept_goal(run)
     callbacks["/clock"](SimpleNamespace(clock=Time(seconds=14).to_msg()))
     callbacks["/target/status"](String(data="stale"))
     events.dispatch()
     assert_that(
-        len(goal.cancellations),
+        len(goal[1]),
         equal_to(1),
         "a stale diagnostic did not cancel an expired observation",
     )
@@ -865,16 +912,15 @@ def test_stale_status_cancels_an_expired_goal_without_polling(*, deferred: bool)
 def test_a_late_result_cannot_block_the_replacement_viewpoint(
     *, deferred: bool
 ) -> None:
-    run = _session(deferred=deferred)
+    """A late result cannot block the replacement viewpoint."""
+    run = started_session(deferred=deferred)
     _, endpoint, callbacks, _, _ = run
-    search = _search(run)
-    alternate = _pose(7)
-    alternate.pose.position.x = 0.57
-    callbacks["/follow/search_goal"](alternate)
-    _finish(search, GoalStatus.STATUS_ABORTED)
-    _tick(run)
+    search = begin_search(run)
+    callbacks["/follow/search_goal"](viewpoint(7, 0.57))
+    finish_goal(search, GoalStatus.STATUS_ABORTED)
+    advance_clock(run)
     assert_that(
-        endpoint.goals,
+        endpoint.goals(),
         equal_to(["", "search.xml", "search.xml"]),
         "Search did not start the replacement after the old result",
     )
@@ -884,22 +930,22 @@ def test_a_late_result_cannot_block_the_replacement_viewpoint(
 def test_follow_restart_waits_for_the_withdrawn_goal_to_finish(
     *, deferred: bool
 ) -> None:
-    run = _session(deferred=deferred)
-    commands, endpoint, callbacks, _, _ = run
-    _follow(run)
-    commands.stop()
-    commands.toggle("follow")
-    callbacks["/goal_update"](_pose(15))
-    _tick(run)
-    previous = _accept(run)
-    waiting = list(endpoint.goals)
-    _finish(previous)
-    _tick(run)
-    current = _accept(run)
-    previous.cancellations[0].set_result(CancelGoal.Response())
-    _tick(run)
+    """Follow restart waits for the withdrawn goal to finish."""
+    run = started_session(deferred=deferred)
+    previous = restart_follow(run)
+    waiting = run[1].goals()
+    finish_goal(previous)
+    advance_clock(run)
+    current = accept_goal(run)
+    previous[1][0].set_result(CancelGoal.Response())
+    advance_clock(run)
     assert_that(
-        (waiting, len(previous.cancellations), endpoint.goals, current.cancellations),
+        (
+            waiting,
+            len(previous[1]),
+            run[1].goals(),
+            current[1],
+        ),
         equal_to(([""], 1, ["", ""], [])),
         "Follow did not wait for the previous goal or keep its replacement",
     )
@@ -909,13 +955,14 @@ def test_follow_restart_waits_for_the_withdrawn_goal_to_finish(
 def test_rejection_cannot_resubmit_the_same_request_immediately(
     *, deferred: bool
 ) -> None:
-    run = _session(deferred=deferred)
+    """Rejection cannot resubmit the same request immediately."""
+    run = started_session(deferred=deferred)
     commands, endpoint, _, _, _ = run
-    _follow(run)
+    begin_follow(run)
     reject(run)
     commands.stop()
     assert_that(
-        (endpoint.goals, commands.released()),
+        (endpoint.goals(), commands.status().released()),
         equal_to(([""], True)),
         "Follow did not release a rejected request without retrying",
     )
@@ -924,20 +971,13 @@ def test_rejection_cannot_resubmit_the_same_request_immediately(
 @pytest.mark.parametrize("deferred", [False, True])
 def test_rejection_cannot_block_a_newer_viewpoint(*, deferred: bool) -> None:
     """Continue with the different position already waiting for Nav2."""
-    run = _session(deferred=deferred)
+    run = started_session(deferred=deferred)
     _, endpoint, callbacks, _, _ = run
-    _follow(run)
-    pursuit = _accept(run)
-    callbacks["/follow/search_goal"](_pose(2))
-    _tick(run)
-    _finish(pursuit)
-    _tick(run)
-    alternative = _pose(7)
-    alternative.pose.position.x = 0.53
-    callbacks["/follow/search_goal"](alternative)
+    pending_viewpoint(run)
+    callbacks["/follow/search_goal"](viewpoint(7, 0.53))
     reject(run)
     assert_that(
-        endpoint.goals,
+        endpoint.goals(),
         equal_to(["", "search.xml", "search.xml"]),
         "Search did not start the replacement after rejection",
     )
@@ -948,7 +988,7 @@ def test_rejection_reports_the_viewpoint_and_waits_for_a_replacement(
     *, deferred: bool
 ) -> None:
     """Notify the planner before it can offer a different position."""
-    node = _node()
+    node = created_node()
     reports: list[PoseStamped] = []
     node.create_subscription(
         PoseStamped, "/follow/failed_viewpoint", reports.append, 1
@@ -956,10 +996,10 @@ def test_rejection_reports_the_viewpoint_and_waits_for_a_replacement(
     positions: list[float] = []
     events = Deferred(queue.SimpleQueue())
     replace(simulation((node, events), positions, deferred=deferred))
-    _spin(node, reports)
+    spin(node, reports)
     assert_that(
         (reports, positions),
-        equal_to(([_pose(0)], [0.0, 0.0, 0.53])),
+        equal_to(([stamped_pose(0)], [0.0, 0.0, 0.53])),
         "Search did not report the failed pose or wait for its replacement",
     )
 
@@ -970,12 +1010,10 @@ def replace(run: Session) -> None:
     reject(run)
     offer = run[2]["/follow/search_goal"]
     for tick in range(1, 16):
-        offer(_pose(tick))
-        _tick(run)
-    alternative = _pose(16)
-    alternative.pose.position.x = 0.53
-    offer(alternative)
-    _tick(run)
+        offer(stamped_pose(tick))
+        advance_clock(run)
+    offer(viewpoint(16, 0.53))
+    advance_clock(run)
 
 
 @pytest.mark.parametrize("deferred", [False, True])
@@ -983,20 +1021,19 @@ def replace(run: Session) -> None:
 def test_search_expiry_cannot_interrupt_a_fresh_reacquisition(
     age: int, robot: Node, *, deferred: bool
 ) -> None:
-    run = _session(deferred=deferred, create=lambda: robot)
+    """Search expiry cannot interrupt a fresh reacquisition."""
+    run = started_session(deferred=deferred, create=lambda: robot)
     commands, endpoint, callbacks, _, _ = run
-    search = _search(run)
+    search = begin_search(run)
     sighting = PoseStamped()
     sighting.header.stamp = Time(nanoseconds=13_000_000_000 - age).to_msg()
     callbacks["/goal_update"](sighting)
-    callbacks["/follow/expired"](expiry(robot, _pose(0)))
-    _tick(run)
-    _finish(search)
-    _tick(run)
+    callbacks["/follow/expired"](expiry(robot, stamped_pose(0)))
+    complete(run, search)
     assert_that(
-        (commands.status().pursuit.requested(), endpoint.goals),
+        (commands.status().follow()[0].requested(), endpoint.goals()),
         equal_to((True, ["", "search.xml", ""])),
-        "Follow did not resume after a fresh sighting and a delayed Search expiry",
+        "Follow did not ignore the late expiry after reacquisition",
     )
 
 
@@ -1005,21 +1042,12 @@ def test_search_expiry_cannot_interrupt_a_fresh_reacquisition(
 def test_expiry_before_the_first_map_cannot_leave_follow_requested(
     tick: int, robot: Node, *, deferred: bool
 ) -> None:
-    run = _session(deferred=deferred, create=lambda: robot)
-    commands, _, callbacks, _, _ = run
-    _follow(run, tick)
-    pursuit = _accept(run)
-    callbacks["/clock"](
-        SimpleNamespace(clock=Time(seconds=13, nanoseconds=50_000_000).to_msg())
-    )
-    event = expiry(robot, _pose(tick))
-    callbacks["/follow/expired"](event)
-    callbacks["/follow/expired"](event)
-    _tick(run)
-    _finish(pursuit)
-    _tick(run)
+    """Expiry before the first map cannot leave follow requested."""
+    run = started_session(deferred=deferred, create=lambda: robot)
+    pursuit = early_expiry(run, robot, tick)
+    complete(run, pursuit)
     assert_that(
-        (commands.released(), len(pursuit.cancellations)),
+        (run[0].status().released(), len(pursuit[1])),
         equal_to((True, 1)),
         "Follow did not honor Search expiry before its next clock update",
     )
@@ -1028,21 +1056,29 @@ def test_expiry_before_the_first_map_cannot_leave_follow_requested(
 @pytest.mark.parametrize("deferred", [False, True])
 @pytest.mark.parametrize(
     ("status", "event"),
-    [(GoalStatus.STATUS_SUCCEEDED, "inspected"), (GoalStatus.STATUS_ABORTED, "blocked")],
+    [
+        (GoalStatus.STATUS_SUCCEEDED, "inspected"),
+        (GoalStatus.STATUS_ABORTED, "blocked"),
+    ],
 )
 def test_a_viewpoint_completed_during_cancellation_cannot_restart(
     status: int, event: str, *, deferred: bool
 ) -> None:
-    run = _session(deferred=deferred)
+    """A viewpoint completed during cancellation cannot restart."""
+    run = started_session(deferred=deferred)
     commands, endpoint, callbacks, _, _ = run
-    search = _search(run)
+    search = begin_search(run)
     callbacks["/target/status"](String(data="detected"))
-    callbacks["/follow/search_goal"](_pose(7))
-    _tick(run)
-    _finish(search, status)
-    _tick(run)
+    callbacks["/follow/search_goal"](stamped_pose(7))
+    advance_clock(run)
+    finish_goal(search, status)
+    advance_clock(run)
     assert_that(
-        (len(search.cancellations), commands.status().target, endpoint.goals),
+        (
+            len(search[1]),
+            commands.status().follow()[1],
+            endpoint.goals(),
+        ),
         equal_to((1, event, ["", "search.xml"])),
         "Search did not report the completed viewpoint exactly once",
     )
@@ -1052,25 +1088,15 @@ def test_a_viewpoint_completed_during_cancellation_cannot_restart(
 def test_a_refused_cancellation_retries_on_update_without_new_sightings(
     *, deferred: bool
 ) -> None:
-    run = _session(deferred=deferred)
-    _, _, callbacks, events, _ = run
-    _follow(run)
-    previous = _accept(run)
-    callbacks["/clock"](SimpleNamespace(clock=Time(seconds=14).to_msg()))
-    _tick(run)
-    previous.cancellations[0].set_result(CancelGoal.Response())
-    events.dispatch()
-    immediate = len(previous.cancellations)
-    _tick(run)
-    _tick(run)
-    _finish(previous)
-    callbacks["/goal_update"](_pose(39))
-    _tick(run)
-    current = _accept(run)
-    previous.cancellations[-1].set_result(CancelGoal.Response())
-    _tick(run)
+    """A refused cancellation retries on update without new sightings."""
+    run = started_session(deferred=deferred)
+    previous = denied(run)
+    immediate = len(previous[1])
+    current = renew(run, previous)
+    previous[1][-1].set_result(CancelGoal.Response())
+    advance_clock(run)
     assert_that(
-        (immediate, len(previous.cancellations), current.cancellations),
+        (immediate, len(previous[1]), current[1]),
         equal_to((1, 2, [])),
         "Follow did not retry once against the expired goal alone",
     )
@@ -1082,16 +1108,16 @@ def test_old_expiry_cannot_interrupt_a_later_sighting(
     robot: Node, *, deferred: bool, restart: bool
 ) -> None:
     """Deliver the old expiry 600 ms after a newer direct sighting."""
-    run = _session(deferred=deferred, create=lambda: robot)
+    run = started_session(deferred=deferred, create=lambda: robot)
     commands, _, callbacks, _, _ = run
     tick = 7 if restart else 0
-    _follow(run, tick)
-    delayed = expiry(robot, _pose(tick))
+    begin_follow(run, tick)
+    delayed = expiry(robot, stamped_pose(tick))
     goal = replacement(run, restart=restart)
     callbacks["/follow/expired"](delayed)
-    _tick(run)
+    advance_clock(run)
     assert_that(
-        (commands.status().pursuit.requested(), goal.cancellations),
+        (commands.status().follow()[0].requested(), goal[1]),
         equal_to((True, [])),
         "Follow did not preserve the newer goal after delayed expiry",
     )
@@ -1103,12 +1129,12 @@ def replacement(run: Session, *, restart: bool) -> Goal:
     if restart:
         commands.stop()
         commands.toggle("follow")
-    callbacks["/goal_update"](_pose(7))
-    goal = _accept(run)
+    callbacks["/goal_update"](stamped_pose(7))
+    goal = accept_goal(run)
     if restart:
-        _finish(goal)
-        _tick(run)
-        return _accept(run)
+        finish_goal(goal)
+        advance_clock(run)
+        return accept_goal(run)
     return goal
 
 
@@ -1117,13 +1143,13 @@ def test_expiry_without_a_direct_goal_releases_follow(
     robot: Node, *, deferred: bool
 ) -> None:
     """Accept the planner's evidence even before a map permits a goal."""
-    run = _session(deferred=deferred, create=lambda: robot)
+    run = started_session(deferred=deferred, create=lambda: robot)
     commands, _, callbacks, _, _ = run
     commands.toggle("follow")
-    callbacks["/follow/expired"](expiry(robot, _pose(8)))
-    _tick(run)
+    callbacks["/follow/expired"](expiry(robot, stamped_pose(8)))
+    advance_clock(run)
     assert_that(
-        (commands.released(), commands.status().target),
+        (commands.status().released(), commands.status().follow()[1]),
         equal_to((True, "expired")),
         "Follow did not release the request without a map",
     )
@@ -1134,15 +1160,15 @@ def test_superseded_expiry_rearms_the_current_deadline(
     robot: Node, *, deferred: bool
 ) -> None:
     """Restart the planner from the newer sighting in the same request."""
-    run = _session(deferred=deferred, create=lambda: robot)
+    run = started_session(deferred=deferred, create=lambda: robot)
     _, _, callbacks, _, _ = run
-    _follow(run)
-    newer = expiry(robot, _pose(7))
-    delayed = expiry(robot, _pose(0))
+    begin_follow(run)
+    newer = expiry(robot, stamped_pose(7))
+    delayed = expiry(robot, stamped_pose(0))
     for tick in (7, 8):
-        callbacks["/goal_update"](_pose(tick))
+        callbacks["/goal_update"](stamped_pose(tick))
         callbacks["/follow/expired"](delayed)
-        _tick(run)
+        advance_clock(run)
     assert_that(
         session(robot),
         equal_to(newer),
@@ -1158,9 +1184,11 @@ def test_navigation_obeys_the_decision_and_reports_the_same_status(
         "robocell_sim.ros.implementations.command.navigation.Trip", Held
     )
     stops: list[bool] = []
-    commands, *_ = _session(deferred=False, stop=lambda: stops.append(True))
+    commands, *_ = started_session(
+        deferred=False, stop=lambda: stops.append(True)
+    )
     assert_that(
-        (bool(stops), commands.status().trip, commands.available()),
+        (bool(stops), commands.status().returning()[1], commands.available()),
         equal_to((True, "paused", True)),
         "Navigation did not hold and report the assigned pause",
     )
@@ -1180,15 +1208,156 @@ def test_follow_uses_the_goal_lifetime_at_dispatch(
     age: int, goals: list[str], *, deferred: bool
 ) -> None:
     """An existing goal remains eligible for less than one second."""
-    run = _session(deferred=deferred)
+    run = started_session(deferred=deferred)
     commands, endpoint, callbacks, _, _ = run
     commands.toggle("follow")
     sighting = PoseStamped()
     sighting.header.stamp = Time(nanoseconds=13_000_000_000 - age).to_msg()
     callbacks["/goal_update"](sighting)
-    _tick(run)
+    advance_clock(run)
     assert_that(
-        endpoint.goals,
+        endpoint.goals(),
         equal_to(goals),
         "Follow did not apply the clock skew and goal lifetime",
     )
+
+
+def pending_viewpoint(run: Session) -> None:
+    """Offer a viewpoint while the first pursuit completes."""
+    begin_follow(run)
+    pursuit = accept_goal(run)
+    run[2]["/follow/search_goal"](stamped_pose(2))
+    complete(run, pursuit)
+
+
+def withdraw_pending(run: Session, stops: list[float]) -> tuple[bool, Goal]:
+    """Withdraw Follow before acceptance and observe immediate braking."""
+    begin_follow(run)
+    stops.clear()
+    run[0].stop()
+    immediate = bool(stops)
+    return immediate, accept_goal(run)
+
+
+def held_stop(run: Session, stops: list[float]) -> bool:
+    """Measure braking on a single update."""
+    stops.clear()
+    run[0].update()
+    return bool(stops)
+
+
+def home_client(endpoint: Nav2Stub, events: Deferred) -> Navigation:
+    """Connect Home to a queue with explicit callback delivery."""
+    node = created_node()
+    return Nav2(node).navigation(
+        endpoint,
+        Controls(lambda: None, events.callback),
+        mapping=(mapped_buffer(node),),
+    )
+
+
+def record_home(
+    commands: Navigation,
+    endpoint: Nav2Stub,
+    callbacks: queue.SimpleQueue[Callable[[], None]],
+    response: str,
+) -> tuple[Goal, Callable[[], None]]:
+    """Record the first Home goal's acceptance and completion callbacks."""
+    commands.toggle("home")
+    first = acknowledge(endpoint)
+    acceptance = callbacks.get_nowait()
+    acceptance()
+    finish_goal(first)
+    result = callbacks.get_nowait()
+    result()
+    return first, acceptance if response == "acceptance" else result
+
+
+def replay_home(
+    commands: Navigation,
+    endpoint: Nav2Stub,
+    events: Deferred,
+    repeat: Callable[[], None],
+) -> Goal:
+    """Deliver an old callback while the second Home goal owns motion."""
+    commands.toggle("home")
+    second = acknowledge(endpoint)
+    events.dispatch()
+    repeat()
+    events.dispatch()
+    commands.stop()
+    return second
+
+
+def replay(run: Session) -> None:
+    """Replay a sighting captured before the current viewpoint."""
+    run[2]["/follow/search_goal"](stamped_pose(11))
+    run[2]["/goal_update"](stamped_pose(9))
+    advance_clock(run)
+
+
+def stale(run: Session) -> Goal:
+    """Deliver two delayed diagnostics during a fresh pursuit."""
+    callbacks = run[2]
+    callbacks["/clock"](SimpleNamespace(clock=stamped_pose(17).header.stamp))
+    begin_follow(run, 17)
+    goal = accept_goal(run)
+    callbacks["/clock"](SimpleNamespace(clock=Time(seconds=13).to_msg()))
+    callbacks["/target/status"](String(data="stale"))
+    callbacks["/target/status"](String(data="stale"))
+    advance_clock(run)
+    return goal
+
+
+def expire_goal(run: Session, goal: Goal) -> None:
+    """Expire the target and replay the old sighting after cancellation."""
+    run[2]["/clock"](SimpleNamespace(clock=Time(seconds=14).to_msg()))
+    advance_clock(run)
+    advance_clock(run)
+    finish_goal(goal)
+    run[2]["/goal_update"](stamped_pose(17))
+    advance_clock(run)
+
+
+def restart_follow(run: Session) -> Goal:
+    """Withdraw and restart Follow before the initial acceptance."""
+    begin_follow(run)
+    run[0].stop()
+    run[0].toggle("follow")
+    run[2]["/goal_update"](stamped_pose(15))
+    advance_clock(run)
+    return accept_goal(run)
+
+
+def early_expiry(run: Session, robot: Node, tick: int) -> Goal:
+    """Repeat the expiry before the first map arrives."""
+    begin_follow(run, tick)
+    pursuit = accept_goal(run)
+    run[2]["/clock"](
+        SimpleNamespace(clock=Time(seconds=13, nanoseconds=50_000_000).to_msg())
+    )
+    event = expiry(robot, stamped_pose(tick))
+    run[2]["/follow/expired"](event)
+    run[2]["/follow/expired"](event)
+    return pursuit
+
+
+def denied(run: Session) -> Goal:
+    """Reject cancellation of a stale pursuit before the next update."""
+    begin_follow(run)
+    previous = accept_goal(run)
+    run[2]["/clock"](SimpleNamespace(clock=Time(seconds=14).to_msg()))
+    advance_clock(run)
+    previous[1][0].set_result(CancelGoal.Response())
+    run[3].dispatch()
+    return previous
+
+
+def renew(run: Session, previous: Goal) -> Goal:
+    """Accept the next goal after the retry."""
+    advance_clock(run)
+    advance_clock(run)
+    finish_goal(previous)
+    run[2]["/goal_update"](stamped_pose(39))
+    advance_clock(run)
+    return accept_goal(run)

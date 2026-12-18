@@ -1,32 +1,51 @@
 """Follow requests shared by interactive and headless clients."""
 
 import queue
-import secrets
 from collections.abc import Callable
 
 import pytest
 from hamcrest import assert_that, equal_to
 from nav2_msgs.action import NavigateToPose
 from rclpy.action.client import ActionClient
-from rclpy.context import Context
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from robocell_sim.display.implementations.control.deferred import Deferred
-from robocell_sim.ros.implementations.command.follow import follow
-from robocell_sim.ros.interfaces.follow_request import String
+from robocell_sim.ros.implementations.command.follow import Follow
+from robocell_sim.ros.interfaces.follow_request import FollowRequest, String
 from robocell_sim.ros.messages import PoseStamped
 
-from test.expiry import expiry
+from test.navigation_session import Goal, Session
 from test.test_navigation import (
-    Goal,
-    Session,
-    _accept,
-    _finish,
-    _follow,
-    _node,
-    _pose,
-    _tick,
+    accept_goal,
+    advance_clock,
+    begin_follow,
+    created_node,
+    expiry,
+    finish_goal,
+    simulated,
     simulation,
+    stamped_pose,
 )
+
+
+def tracking(
+    node: Node, *, deferred: bool
+) -> tuple[FollowRequest, dict[str, Callable[..., None]], Deferred]:
+    """Start an isolated request and its ROS callbacks."""
+    events = Deferred(queue.SimpleQueue())
+    request = Follow(
+        node, ActionClient(node, NavigateToPose, "/navigate_to_pose")
+    )(lambda: None, events.callback if deferred else lambda callback: callback)
+    callbacks = {item.topic_name: item.callback for item in node.subscriptions}
+    request.toggle()
+    return request, callbacks, events
+
+
+def observation(node: Node) -> PoseStamped:
+    """Capture a sighting at the node's current time."""
+    message = PoseStamped()
+    message.header.stamp = node.get_clock().now().to_msg()
+    return message
 
 
 @pytest.mark.parametrize("deferred", [True, False])
@@ -34,96 +53,84 @@ def test_both_clients_receive_search_and_release_navigation_on_expiry(
     *,
     deferred: bool,
 ) -> None:
-    context = Context()
-    context.init(domain_id=secrets.SystemRandom().randint(0, 101))
-    node = Node(
-        f"follow{secrets.token_hex(4)}",
-        context=context,
-        cli_args=["--ros-args", "-r", "/follow/enabled:=~/enabled"],
-    )
-    events = Deferred(queue.SimpleQueue())
-    request = follow(
-        node,
-        ActionClient(node, NavigateToPose, "/navigate_to_pose"),
-        lambda: None,
-        events.callback if deferred else lambda callback: callback,
-    )
-    callbacks = {item.topic_name: item.callback for item in node.subscriptions}
-    request.toggle()
-    pose = PoseStamped()
-    pose.header.stamp = node.get_clock().now().to_msg()
+    """Both clients receive search and release navigation on expiry."""
+    node = created_node()
+    request, callbacks, events = tracking(node, deferred=deferred)
+    pose = observation(node)
     callbacks["/goal_update"](pose)
     callbacks["/target/status"](String(data="lost"))
     callbacks["/follow/search_goal"](pose)
     callbacks["/follow/expired"](expiry(node, pose))
     events.dispatch()
     assert_that(
-        (request.status().pursuit.released(), request.status().event),
+        (
+            request.status().snapshot()[0].status().released(),
+            request.status().snapshot()[1],
+        ),
         equal_to((True, "expired")),
         "expired search did not release the shared Follow session",
     )
 
 
-def test_follow_ages_observations_on_the_simulation_clock() -> None:
-    from rclpy.parameter import Parameter
-    from rclpy.time import Time
-
-    context = Context()
-    context.init(domain_id=secrets.randbelow(102))
-    node = Node(
-        f"follow{secrets.token_hex(4)}",
-        context=context,
-        parameter_overrides=[Parameter("use_sim_time", value=True)],
-    )
-    clock = node.get_clock()
-    clock.set_ros_time_override(Time(seconds=17))
-    request = follow(
-        node,
-        ActionClient(node, NavigateToPose, "/navigate_to_pose"),
-        lambda: None,
-        lambda callback: callback,
-    )
-    message = PoseStamped()
-    message.header.stamp = clock.now().to_msg()
-    receive = {item.topic_name: item.callback for item in node.subscriptions}
-    request.toggle()
+def decision(
+    request: FollowRequest,
+    receive: dict[str, Callable[..., None]],
+    message: PoseStamped,
+) -> str:
+    """Deliver a fresh observation before advancing the clock."""
     receive["/goal_update"](message)
     request.update()
-    paused = request.status().pursuit.decision()
-    clock.set_ros_time_override(Time(seconds=19))
+    return request.status().snapshot()[0].status().decision()
+
+
+def simulated_node() -> Node:
+    """Start an isolated node on the simulation clock."""
+    node = created_node()
+    node.set_parameters([Parameter("use_sim_time", value=True)])
+    simulated(node, 17)
+    return node
+
+
+def test_follow_ages_observations_on_the_simulation_clock() -> None:
+    """Follow ages observations on the simulation clock."""
+    node = simulated_node()
+    request, receive, _ = tracking(node, deferred=False)
+    message = observation(node)
+    paused = decision(request, receive, message)
+    simulated(node, 19)
     request.update()
     receive["/goal_update"](message)
     assert_that(
-        (paused, request.status().pursuit.decision()),
+        (paused, request.status().snapshot()[0].status().decision()),
         equal_to(("start", "wait")),
-        "Follow expired during a pause or accepted an expired observation again",
+        "Follow did not respect the original observation deadline",
     )
 
 
 def withdraw(run: Session, node: Node) -> Goal:
     """Start a new request before the old expiry arrives."""
-    _follow(run)
-    delayed = expiry(node, _pose(0))
+    begin_follow(run)
+    delayed = expiry(node, stamped_pose(0))
     run[0].stop()
-    first = _accept(run)
-    _finish(first)
-    _tick(run)
+    first = accept_goal(run)
+    finish_goal(first)
+    advance_clock(run)
     run[0].toggle("follow")
     run[2]["/follow/expired"](delayed)
-    _tick(run)
+    advance_clock(run)
     return first
 
 
 def expire(run: Session, node: Node) -> Goal:
     """Repeat the expiry and deliver a direct sighting after cancellation."""
-    second = _accept(run)
-    event = expiry(node, _pose(0))
+    second = accept_goal(run)
+    event = expiry(node, stamped_pose(0))
     run[2]["/follow/expired"](event)
     run[2]["/follow/expired"](event)
-    _tick(run)
-    _finish(second)
-    run[2]["/goal_update"](_pose(7))
-    _tick(run)
+    advance_clock(run)
+    finish_goal(second)
+    run[2]["/goal_update"](stamped_pose(7))
+    advance_clock(run)
     return second
 
 
@@ -132,7 +139,7 @@ def test_expiry_cannot_restart_a_cached_follow_request(
     *, deferred: bool
 ) -> None:
     """Expire the new request after replaying the old request's deadline."""
-    node = _node()
+    node = created_node()
     run = simulation(
         (node, Deferred(queue.SimpleQueue())), [], deferred=deferred
     )
@@ -140,10 +147,10 @@ def test_expiry_cannot_restart_a_cached_follow_request(
     second = expire(run, node)
     assert_that(
         (
-            len(first.cancellations),
-            len(second.cancellations),
-            run[1].goals,
-            run[0].released(),
+            len(first[1]),
+            len(second[1]),
+            run[1].goals(),
+            run[0].status().released(),
         ),
         equal_to((1, 1, ["", ""], True)),
         "Stop or expiry did not release its own goal exactly once",
@@ -153,10 +160,10 @@ def test_expiry_cannot_restart_a_cached_follow_request(
 def completion() -> tuple[Session, Callable[[], None]]:
     """Record the dispatched completion of a canceled goal."""
     events: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
-    run = simulation((_node(), Deferred(events)), [], deferred=True)
-    _follow(run)
+    run = simulation((created_node(), Deferred(events)), [], deferred=True)
+    begin_follow(run)
     run[0].stop()
-    _finish(_accept(run))
+    finish_goal(accept_goal(run))
     result = events.get_nowait()
     result()
     return run, result
@@ -166,11 +173,11 @@ def test_a_replayed_result_cannot_release_another_follow_goal() -> None:
     """Deliver an old result again after the new goal is accepted."""
     run, result = completion()
     run[0].toggle("follow")
-    second = _accept(run)
+    second = accept_goal(run)
     result()
     run[0].stop()
     assert_that(
-        len(second.cancellations),
+        len(second[1]),
         equal_to(1),
         "a late completion did not preserve the new goal for Stop",
     )

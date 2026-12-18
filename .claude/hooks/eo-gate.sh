@@ -6,7 +6,7 @@ set -u
 
 payload=$(cat)
 root="${CLAUDE_PROJECT_DIR:-$PWD}"
-cd "$root" || exit 0
+cd "$root" || exit 1
 python="python3"
 
 field() {
@@ -25,7 +25,7 @@ if [ "$event" = "PostToolUse" ]; then
     *apply_patch) ;;
     *)
       case "$(field tool_input.file_path)" in
-        *.py|*.toml|*.ini|*.cfg) ;;
+        *.py|*.pyi|*.toml|*.ini|*.cfg) ;;
         *) exit 0 ;;
       esac
       ;;
@@ -33,19 +33,19 @@ if [ "$event" = "PostToolUse" ]; then
 fi
 
 if [ ! -x .venv-eo/bin/python ]; then
-  echo "Install the host EO environment using the setup steps in README.md" >&2
+  echo "Install the host EO environment as described in docs/development.md" >&2
   exit 1
 fi
 
 report=$(
   MYPYPATH="$root/typings${MYPYPATH:+:$MYPYPATH}" \
-    .venv-eo/bin/python -m pytest --eo -o python_files= -q --tb=short 2>&1
+    .venv-eo/bin/python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 \
+      -o python_files= -q --tb=short 2>&1
 )
 if [ $? -eq 0 ]; then
   exit 0
 fi
 
-findings=$(printf '%s\n' "$report" | tail -n 120)
 summary=$(printf '%s\n' "$report" | tail -n 1)
 
 if [ "$event" = "Stop" ] && [ "$(field stop_hook_active)" = "True" ]; then
@@ -54,9 +54,26 @@ if [ "$event" = "Stop" ] && [ "$(field stop_hook_active)" = "True" ]; then
   exit 0
 fi
 
+changed() {
+  git diff --name-only HEAD -- '*.py'
+  git ls-files --others --exclude-standard -- '*.py'
+}
+
+findings=$(grep -Ff <(changed | sed 's/$/:/') <<< "$report")
+if [ -z "$findings" ]; then
+  findings=$(grep -F '[flake8:' <<< "$report")
+fi
+
 {
-  echo "pytest --eo is red; fix every finding below, never suppress it without a reason"
-  printf '%s\n' "$findings"
-  echo "$summary"
+  echo "pytest --eo failed, see docs/development.md for the full check"
+  if [ -n "$findings" ]; then
+    {
+      grep -F '[flake8:' <<< "$findings"
+      grep -Fv '[flake8:' <<< "$findings"
+    } | head -n 120
+    echo "$summary"
+  else
+    tail -n 120 <<< "$report"
+  fi
 } >&2
 exit 2

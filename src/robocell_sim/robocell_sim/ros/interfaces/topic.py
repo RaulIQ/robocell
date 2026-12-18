@@ -1,5 +1,6 @@
 """Topic of ROS 2."""
 
+from collections.abc import Callable
 from typing import Protocol
 
 
@@ -11,9 +12,4 @@ class Topic(Protocol):
         ...
 
 
-class Diagnostic(Topic, Protocol):
-    """A topic whose messages are only needed while someone is listening."""
-
-    def get_subscription_count(self) -> int:
-        """Count the current subscribers."""
-        ...
+Diagnostic = tuple[Topic, Callable[[], int]]

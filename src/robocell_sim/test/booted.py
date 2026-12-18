@@ -10,7 +10,9 @@ import os
 import runpy
 import secrets
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import final, override
@@ -54,46 +56,32 @@ class Booted(Boot):
         queues: list[multiprocessing.queues.Queue[object]],
     ) -> None:
         """Record allocated queues while keeping their real storage."""
-        origin = context.Queue
-
-        def allocate(maxsize: int = 0) -> multiprocessing.queues.Queue[object]:
-            """Keep real queues visible to the test without consuming them."""
-            queue = origin(maxsize)
-            queues.append(queue)
-            return queue
-
-        self._patch.setattr(context, "Queue", allocate)
+        self._patch.setattr(
+            context, "Queue", _Allocated(context.Queue, queues.append)
+        )
 
     @override
     def processes(self, starts: list[bool]) -> None:
         """Observe GUI forks at the process boundary."""
-        initialize = rclpy.init
         self._patch.setattr(
-            multiprocessing.process.BaseProcess,
-            "start",
-            lambda _process: starts.append(get_default_context().ok()),
+            multiprocessing.process.BaseProcess, "start", _Start(starts.append)
         )
         self._patch.setattr(
-            rclpy,
-            "init",
-            lambda **options: initialize(
-                domain_id=secrets.SystemRandom().randint(0, 101), **options
-            ),
+            rclpy, "init", partial(rclpy.init, domain_id=secrets.randbelow(102))
         )
 
     @override
     def viewer(self) -> None:
         """Supply a real scene with a single frame and no GUI."""
-        steps = iter((True, False))
         self._patch.setattr(
             mujoco.viewer,
             "launch_passive",
             lambda model, _data, **_keywords: contextlib.nullcontext(
                 SimpleNamespace(
                     user_scn=mujoco.MjvScene(model, 1000),
-                    is_running=lambda: next(steps),
+                    is_running=iter((True, False)).__next__,
                     lock=contextlib.nullcontext,
-                    sync=lambda state_only=False: None,
+                    sync={}.update,
                 )
             ),
         )
@@ -120,3 +108,32 @@ class Booted(Boot):
                 *self._flags,
             ],
         )
+
+
+@final
+@dataclass(frozen=True)
+class _Allocated:
+    """Real window queues recorded at allocation time."""
+
+    _origin: Callable[[int], multiprocessing.queues.Queue[object]]
+    _record: Callable[[multiprocessing.queues.Queue[object]], None]
+
+    def __call__(
+        self, maxsize: int = 0
+    ) -> multiprocessing.queues.Queue[object]:
+        """Keep the original queue available for observation."""
+        queue = self._origin(maxsize)
+        self._record(queue)
+        return queue
+
+
+@final
+@dataclass(frozen=True)
+class _Start:
+    """ROS initialization state at the point of each window fork."""
+
+    _record: Callable[[bool], None]
+
+    def __call__(self) -> None:
+        """Observe the start without launching a GUI."""
+        self._record(get_default_context().ok())

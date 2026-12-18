@@ -24,7 +24,7 @@ def test_joined_publishes_every_report_in_order() -> None:
             model, state, nstep=secrets.SystemRandom().randint(1, 99)
         )
     times: list[float] = []
-    Joined(tuple(Noted(times, state) for state in states)).publish()
+    Joined(tuple(Noted(times.append, state) for state in states)).publish()
     assert_that(
         times,
         equal_to([state.time for state in states]),

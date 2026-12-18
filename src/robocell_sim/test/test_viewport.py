@@ -10,20 +10,20 @@ import mujoco
 import mujoco.viewer
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.display.implementations.viewport import viewport
+from robocell_sim.display.implementations.viewport import Viewport
 
 
 def test_headless_refresh_leaves_the_simulation_running() -> None:
     """A headless simulation can advance without an open display."""
     data = mujoco.MjData(mujoco.MjModel.from_xml_string("<mujoco/>"))
     options = Namespace(headless="true", interactive_rgbd="true")
-    with viewport(data, options, threading.Event()) as (opened, refresh):
-        refresh(0.137)
-        assert_that(
-            opened(),
-            equal_to(obj=True),
-            "a headless refresh requested simulation shutdown",
-        )
+    with Viewport(data, options, threading.Event())([(0.137, 0.021)]) as frames:
+        elapsed = list(frames)
+    assert_that(
+        elapsed,
+        equal_to([0.021]),
+        "a headless refresh did not keep the simulation running",
+    )
 
 
 def test_the_viewer_pauses_and_resumes_with_space(
@@ -45,15 +45,17 @@ def test_the_viewer_pauses_and_resumes_with_space(
         return contextlib.nullcontext(SimpleNamespace(is_running=lambda: True))
 
     monkeypatch.setattr(mujoco.viewer, "launch_passive", launch)
-    data = mujoco.MjData(mujoco.MjModel.from_xml_string("<mujoco/>"))
-    with viewport(
-        data, Namespace(headless="false", interactive_rgbd="false"), pause
-    ):
-        assert_that(
-            states,
-            equal_to([True, False]),
-            "the viewer did not pause and resume",
-        )
+    with Viewport(
+        mujoco.MjData(mujoco.MjModel.from_xml_string("<mujoco/>")),
+        Namespace(headless="false", interactive_rgbd="false"),
+        pause,
+    )(()):
+        pass
+    assert_that(
+        states,
+        equal_to([True, False]),
+        "the viewer did not pause and resume",
+    )
 
 
 @pytest.mark.parametrize(
@@ -77,9 +79,10 @@ def test_a_delayed_viewer_refresh_cannot_trigger_a_burst(
         lambda *_args, **_kwargs: contextlib.nullcontext(viewer),
     )
     options = Namespace(headless="false", interactive_rgbd=mode)
-    with viewport(data, options, threading.Event()) as (_, refresh):
-        for moment in (0.0, 0.016, 0.107, 0.113):
-            refresh(moment)
+    with Viewport(data, options, threading.Event())(
+        (moment, 0.01) for moment in (0.0, 0.016, 0.107, 0.113)
+    ) as frames:
+        list(frames)
     assert_that(
         calls,
         equal_to(expected),

@@ -101,27 +101,28 @@ def test_rendered_uses_full_hd_color_and_hd_depth() -> None:
     )
 
 
+def frame(
+    name: str,
+) -> tuple[npt.NDArray[np.uint8], npt.NDArray[np.float32]]:
+    """Capture the workshop from the foot of the staircase."""
+    root = Path(__file__).parents[1] / "models" / "waffle_pi"
+    model = mujoco.MjModel.from_xml_path(str(root / name))
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
+    data.qpos[:3] = (0.0, 0.0, 0.01)
+    mujoco.mj_forward(model, data)
+    with (
+        mujoco.Renderer(model, 120, 160) as renderer,
+        mujoco.Renderer(model, 120, 160) as sensor,
+    ):
+        color, depth = Paired(
+            Rendered(renderer, data, "camera_rgb"), sensor, data
+        ).frame()
+        return color.copy(), depth.copy()
+
+
 def test_landmarks_change_both_rgb_and_depth() -> None:
     """The northern staircase is visible to both camera modalities."""
-    root = Path(__file__).parents[1] / "models" / "waffle_pi"
-
-    def frame(
-        name: str,
-    ) -> tuple[npt.NDArray[np.uint8], npt.NDArray[np.float32]]:
-        model = mujoco.MjModel.from_xml_path(str(root / name))
-        data = mujoco.MjData(model)
-        mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
-        data.qpos[:3] = (0.0, 0.0, 0.01)
-        mujoco.mj_forward(model, data)
-        with (
-            mujoco.Renderer(model, 120, 160) as renderer,
-            mujoco.Renderer(model, 120, 160) as sensor,
-        ):
-            color, depth = Paired(
-                Rendered(renderer, data, "camera_rgb"), sensor, data
-            ).frame()
-            return color.copy(), depth.copy()
-
     color, depth = frame("workshop.xml")
     marked_color, marked_depth = frame("workshop_landmarks.xml")
     assert_that(

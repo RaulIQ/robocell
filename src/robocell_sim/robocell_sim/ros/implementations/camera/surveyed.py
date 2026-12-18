@@ -18,18 +18,6 @@ from robocell_sim.ros.interfaces.topic import Diagnostic
 from robocell_sim.ros.messages import CameraInfo, Image, Point, PoseStamped
 
 
-def pose(
-    image: Image, source: str, position: tuple[float, float, float]
-) -> PoseStamped:
-    """Build the marker pose in the original camera frame."""
-    goal = PoseStamped()
-    goal.header.stamp = image.header.stamp
-    goal.header.frame_id = source
-    goal.pose.position = Point(x=position[0], y=position[1], z=position[2])
-    goal.pose.orientation.w = 1.0
-    return goal
-
-
 @final
 @dataclass(frozen=True)
 class Surveyed(Preview):
@@ -65,19 +53,29 @@ class Surveyed(Preview):
     @override
     def reject(self, image: Image, reason: str) -> None:
         self._output[1](reason)
-        if self._preview[1].get_subscription_count():
-            self._preview[1].publish(image)
+        if self._preview[1][1]():
+            self._preview[1][0].publish(image)
 
     @override
-    def show(
-        self, image: Image, reading: Reading, render: Rendering
-    ) -> None:
+    def show(self, image: Image, reading: Reading, render: Rendering) -> None:
         position, source, _, valid = reading
         if not valid:
             self.reject(image, "lost")
             return
-        self._output[0](pose(image, source, position))
-        if self._preview[1].get_subscription_count():
+        self._output[0](self.pose(image, source, position))
+        if self._preview[1][1]():
             frame = self._preview[0].cv2_to_imgmsg(render(), "rgb8")
             frame.header = image.header
-            self._preview[1].publish(frame)
+            self._preview[1][0].publish(frame)
+
+    @override
+    def pose(
+        self, image: Image, source: str, position: tuple[float, float, float]
+    ) -> PoseStamped:
+        """Build the marker pose in the original camera frame."""
+        goal = PoseStamped()
+        goal.header.stamp = image.header.stamp
+        goal.header.frame_id = source
+        goal.pose.position = Point(x=position[0], y=position[1], z=position[2])
+        goal.pose.orientation.w = 1.0
+        return goal

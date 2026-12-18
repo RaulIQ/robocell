@@ -30,14 +30,12 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.subscription import Subscription
 from rclpy.time import Time
 from rclpy.utilities import try_shutdown
-from robocell_sim.recovery import accepted
+from robocell_sim.reference_frame import ReferenceFrame
 from robocell_sim.ros.implementations.command.navigation import (
     Controls,
     Trace,
-    client,
-    inhibit,
-    navigation,
-    shutdown,
+    Nav2,
+    Shutdown,
 )
 from robocell_sim.ros.messages import (
     Buffer,
@@ -526,9 +524,9 @@ def observe(
     def match(message: Info) -> None:
         nonlocal last_match
         moment = Time.from_msg(message.header.stamp).nanoseconds
-        recognized = accepted(
-            moment, last_match, message.loop_closure_id, message.proximity_detection_id
-        )
+        recognized = ReferenceFrame(
+            moment, (message.loop_closure_id, message.proximity_detection_id)
+        ).accepted(last_match)
         correction = (
             map_correction(home_buffer) if home_buffer is not None else None
         )
@@ -631,7 +629,7 @@ def observe(
             "goal": [pose.pose.position.x, pose.pose.position.y],
         })
 
-    return subscriptions, Trace(sent_home, completed_home, rejected_home)
+    return subscriptions, Trace((sent_home,), (completed_home,), (rejected_home,))
 
 
 def execute(
@@ -688,8 +686,9 @@ def execute(
         node.create_publisher(Twist, "/obstacle/cmd_vel", 1),
         node.create_publisher(Twist, "/cmd_vel_manual", 1),
     )
-    action = client(node)
-    lock = inhibit(node)
+    navigation = Nav2(node)
+    action = navigation.client()
+    lock = navigation.inhibit()
 
     home_buffer = (
         Buffer(node=node)
@@ -725,8 +724,9 @@ def execute(
         node.create_subscription(LaserScan, "/scan/navigation", scanned, 10),
         node.create_subscription(JointState, "/joint_states", ready, 10),
     ])
-    requested = navigation(
-        node, action, Controls(stop, lambda callback: callback, trace), mapping=home_buffer
+    requested = navigation.navigation(
+        action, Controls(stop, lambda callback: callback, trace),
+        mapping=(home_buffer,) if home_buffer is not None else (),
     )
     completed = False
     home_cancelled = False
@@ -830,9 +830,9 @@ def execute(
             rclpy.spin_once(node, timeout_sec=0.05)
         finally:
             if node.context.ok():
-                shutdown(
+                Shutdown(
                     requested, lambda: rclpy.spin_once(node, timeout_sec=0.01), lock
-                )
+                )()
             home_listeners.clear()
             for subscription in subscriptions:
                 node.destroy_subscription(subscription)

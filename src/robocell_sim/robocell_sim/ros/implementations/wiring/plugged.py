@@ -5,7 +5,7 @@ from typing import final, override
 
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import Imu  # type: ignore[import-untyped]  # ROS generates message modules without types
+from sensor_msgs.msg import Imu
 
 from robocell_sim.ros.interfaces.outlet import Outlet
 from robocell_sim.ros.interfaces.topic import Topic

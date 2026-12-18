@@ -16,7 +16,7 @@ def test_motor_reported_preserves_acquisition_and_measured_wheel_values() -> (
     Reported(
         (12345678901, (-0.713, 2.371), (-1.937, 0.719)),
         ("left_custom", "right_custom"),
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         (

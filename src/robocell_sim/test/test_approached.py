@@ -9,13 +9,18 @@ from collections.abc import Callable
 import pytest
 import rclpy
 from hamcrest import assert_that, equal_to
-from nav_msgs.msg import OccupancyGrid
+from rclpy.clock import Clock as Simulation
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.time import Time
 from robocell_sim.ros.interfaces.follow_request import String
-from robocell_sim.ros.messages import GoalInfo, Header, PoseStamped
-from rosgraph_msgs.msg import Clock
+from robocell_sim.ros.messages import (
+    Clock,
+    GoalInfo,
+    Header,
+    OccupancyGrid,
+    PoseStamped,
+)
 
 
 def observe(receive: Callable[[PoseStamped], None], now: Time) -> None:
@@ -25,13 +30,57 @@ def observe(receive: Callable[[PoseStamped], None], now: Time) -> None:
         receive(PoseStamped(header=header))
 
 
-def _replay(
+def replay(
     node: Node,
     timing: tuple[int, int],
     results: tuple[list[tuple[int, str]], list[GoalInfo]],
     request: GoalInfo,
 ) -> None:
+    """Deliver map and camera events on the simulated clock."""
+    executor = listening(node, results)
+    receive = {item.topic_name: item.callback for item in node.subscriptions}
     arrival, start = timing
+    for moment in sorted(
+        {10_000, 11_234, start, 10_600, 11_000, 12_400, 12_800}
+    ):
+        stamp = Time(nanoseconds=moment * 1_000_000).to_msg()
+        receive["/clock"](Clock(clock=stamp))
+        deliver(receive, (moment, start), request, node.get_clock())
+        if moment == arrival:
+            receive["/map"](OccupancyGrid())
+        for _ in range(12):
+            executor.spin_once(timeout_sec=0.01)
+
+
+def previous() -> GoalInfo:
+    """Simulate a distinct request before the missed Stop."""
+    request = GoalInfo()
+    request.goal_id.uuid = list(secrets.token_bytes(16))
+    return request
+
+
+def deliver(
+    receive: dict[str, Callable[..., None]],
+    timing: tuple[int, int],
+    request: GoalInfo,
+    clock: Simulation,
+) -> None:
+    """Replay the missed stop and both camera events."""
+    moment, start = timing
+    sightings = (10_000, 11_234)
+    late = 11_000
+    if moment == sightings[0] and start == late:
+        receive["/follow/enabled"](previous())
+    if moment == start:
+        receive["/follow/enabled"](request)
+    if moment in sightings:
+        observe(receive["/target/pose"], clock.now())
+
+
+def listening(
+    node: Node, results: tuple[list[tuple[int, str]], list[GoalInfo]]
+) -> SingleThreadedExecutor:
+    """Wait for both search topics before replay."""
     events, expiries = results
 
     def record(message: String) -> None:
@@ -46,28 +95,22 @@ def _replay(
     expired = node.create_subscription(
         GoalInfo, "/follow/expired", expiries.append, 10
     )
+    wait(executor, status.get_publisher_count, expired.get_publisher_count)
+    return executor
+
+
+def wait(
+    executor: SingleThreadedExecutor,
+    status: Callable[[], int],
+    expired: Callable[[], int],
+) -> None:
+    """Wait for both publishers."""
     deadline = time.monotonic() + 2.0
-    while not (status.get_publisher_count() and expired.get_publisher_count()):
+    while not (status() and expired()):
         if time.monotonic() >= deadline:
-            raise TimeoutError("Search status publisher did not appear")
+            error = "Search status publisher did not appear"
+            raise TimeoutError(error)
         executor.spin_once(timeout_sec=0.01)
-    receive = {item.topic_name: item.callback for item in node.subscriptions}
-    sightings = (10_000, 11_234)
-    for moment in sorted({*sightings, start, 10_600, 11_000, 12_400, 12_800}):
-        stamp = Time(nanoseconds=moment * 1_000_000).to_msg()
-        receive["/clock"](Clock(clock=stamp))
-        if moment == sightings[0] and start == 11_000:
-            previous = GoalInfo()
-            previous.goal_id.uuid = list(secrets.token_bytes(16))
-            receive["/follow/enabled"](previous)
-        if moment == start:
-            receive["/follow/enabled"](request)
-        if moment in sightings:
-            observe(receive["/target/pose"], clock.now())
-        if moment == arrival:
-            receive["/map"](OccupancyGrid())
-        for _ in range(12):
-            executor.spin_once(timeout_sec=0.01)
 
 
 @pytest.mark.parametrize("arrival", [10_600, 12_400])
@@ -77,7 +120,7 @@ def test_search_expires_once_regardless_of_the_first_map(
     start: int,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Check both callback orders, a missed Stop and a later frame after expiry."""
+    """Check callback order and a frame after expiry."""
     events: list[tuple[int, str]] = []
     expiries: list[GoalInfo] = []
     request = GoalInfo(stamp=Time(seconds=9, nanoseconds=550_000_001).to_msg())
@@ -100,7 +143,7 @@ def test_search_expires_once_regardless_of_the_first_map(
     monkeypatch.setattr(
         rclpy,
         "spin",
-        lambda node: _replay(
+        lambda node: replay(
             node, (arrival, start), (events, expiries), request
         ),
     )

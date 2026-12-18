@@ -35,7 +35,7 @@ def test_follow_uses_the_waiting_tree() -> None:
 
 
 def test_follow_holds_the_same_pose_as_the_controller() -> None:
-    """A completed path stays idle within the controller's position and yaw tolerances."""
+    """Stop inside the position and yaw tolerances."""
     config = Path(__file__).parents[1] / "config"
     tree = ElementTree.parse(config / "follow.xml")
     guard = tree.findall(".//KeepRunningUntilFailure/Fallback/AtFollowPose")[0]
@@ -49,13 +49,21 @@ def test_follow_holds_the_same_pose_as_the_controller() -> None:
     )
 
 
-def test_follow_uses_the_selected_controller_and_defaults_to_camera_steering() -> None:
+def test_follow_uses_the_selected_controller_with_camera_by_default() -> None:
+    """Follow uses the selected controller and defaults to camera steering."""
     tree = ElementTree.parse(Path(__file__).parents[1] / "config/follow.xml")
     selection = tree.findall(".//ControllerSelector")
     assert_that(
-        [(node.get("topic_name"), node.get("default_controller"),
-          node.get("selected_controller") == tree.findall(".//FollowPath")[0].get("controller_id"))
-         for node in selection],
+        [
+            (
+                node.get("topic_name"),
+                node.get("default_controller"),
+                node.get("selected_controller")
+                == tree.findall(".//FollowPath")[0].get("controller_id"),
+            )
+            for node in selection
+        ],
         equal_to([("/follow/controller", "FollowPath", True)]),
-        "Follow did not route bend and straight goals to the selected controller",
+        "Follow did not route bend and straight goals to the selected "
+        "controller",
     )

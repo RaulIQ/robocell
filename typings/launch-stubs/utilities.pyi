@@ -1,0 +1,9 @@
+from launch import LaunchContext, LaunchDescription, Substitution
+
+def perform_substitutions(
+    context: LaunchContext, subs: list[Substitution]
+) -> str: ...
+def normalize_to_list_of_substitutions(subs: object) -> list[Substitution]: ...
+def visit_all_entities_and_collect_futures(
+    entity: LaunchDescription, context: LaunchContext
+) -> list[tuple[object, object]]: ...

@@ -1,19 +1,31 @@
 """Tests for returning to the initial pose through the current SLAM map."""
 
+from concurrent.futures import Future
+
 import pytest
-from geometry_msgs.msg import TransformStamped  # type: ignore[import-untyped]
+from geometry_msgs.msg import TransformStamped
 from hamcrest import assert_that, equal_to
 from rclpy.time import Time
 from robocell_sim.robot.implementations.detection.recent import Recent
-from robocell_sim.ros.implementations.command.homed import Homed, goal
+from robocell_sim.ros.implementations.command.homed import Homed
+from robocell_sim.ros.implementations.command.navigated import Goal
 from robocell_sim.ros.messages import Buffer, Header, PoseStamped
 
 from test.instant import Instant
-from test.mapped import mapped
 
 
-def test_homed_keeps_the_goal_anchored_in_the_slam_map() -> None:
-    """Keep the spawn pose from before the localization correction."""
+def mapped(stamp: int) -> TransformStamped:
+    """Create a map correction at an explicit ROS timestamp."""
+    transform = TransformStamped(
+        header=Header(stamp=Time(nanoseconds=stamp).to_msg(), frame_id="map"),
+        child_frame_id="odom",
+    )
+    transform.transform.rotation.w = 1.0
+    return transform
+
+
+def origin() -> tuple[Buffer, TransformStamped]:
+    """Place the odometry origin in the initial map."""
     buffer = Buffer()
     transform = TransformStamped(
         header=Header(frame_id="map"), child_frame_id="odom"
@@ -22,11 +34,21 @@ def test_homed_keeps_the_goal_anchored_in_the_slam_map() -> None:
     transform.transform.translation.y = 2.0
     transform.transform.rotation.w = 1.0
     buffer.set_transform_static(transform, "test")
+    return buffer, transform
+
+
+def test_homed_keeps_the_goal_anchored_in_the_slam_map() -> None:
+    """Keep the spawn pose from before the localization correction."""
+    buffer, transform = origin()
     poses: list[PoseStamped] = []
-    home = Homed(buffer, poses.append, [], Recent(Instant(0.0), 3_000_000_000))
+    home = Homed(
+        buffer, poses.append, Future(), Recent(Instant(0.0), 3_000_000_000)
+    )
     home.observe()
-    transform.transform.translation.x = -3.2
-    transform.transform.translation.y = 5.4
+    transform.transform.translation.x, transform.transform.translation.y = (
+        -3.2,
+        5.4,
+    )
     buffer.set_transform_static(transform, "test")
     home.observe()
     home.home()
@@ -44,13 +66,14 @@ def test_homed_keeps_the_goal_anchored_in_the_slam_map() -> None:
 def test_home_sends_the_map_pose_with_its_own_navigation_tree(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Home sends the map pose with its own navigation tree."""
     monkeypatch.setenv("ROS_PYTHON_CHECK_FIELDS", "1")
     pose = PoseStamped(header=Header(frame_id="map"))
-    message = goal(pose)
+    message = Goal(pose)("home")
     assert_that(
         (message.pose, message.behavior_tree.endswith("/config/home.xml")),
         equal_to((pose, True)),
-        "the Home action did not retain the map pose and independent navigation tree",
+        "Home did not keep its map pose and navigation tree",
     )
 
 
@@ -58,7 +81,10 @@ def test_homed_waits_for_a_map_transform() -> None:
     """A map-less robot cannot be given a misleading home goal."""
     poses: list[PoseStamped] = []
     Homed(
-        Buffer(), poses.append, [], Recent(Instant(0.0), 3_000_000_000),
+        Buffer(),
+        poses.append,
+        Future(),
+        Recent(Instant(0.0), 3_000_000_000),
     ).home()
     assert_that(
         poses,
@@ -72,7 +98,9 @@ def test_homed_rejects_a_stale_map_transform() -> None:
     buffer = Buffer()
     buffer.set_transform(mapped(12_000_000_000), "test")
     poses: list[PoseStamped] = []
-    home = Homed(buffer, poses.append, [], Recent(Instant(12.5), 400_000_000))
+    home = Homed(
+        buffer, poses.append, Future(), Recent(Instant(12.5), 400_000_000)
+    )
     home.observe()
     home.home()
     assert_that(
@@ -90,7 +118,7 @@ def test_homed_accepts_a_map_transform_within_clock_skew() -> None:
     home = Homed(
         buffer,
         poses.append,
-        [],
+        Future(),
         Recent(Instant(12.5), 400_000_000, 200_000_000),
     )
     home.observe()
@@ -107,8 +135,9 @@ def test_homed_accepts_a_fresh_map_transform_after_a_stale_one() -> None:
     buffer = Buffer()
     transform = mapped(12_000_000_000)
     buffer.set_transform(transform, "test")
-    poses: list[PoseStamped] = []
-    home = Homed(buffer, poses.append, [], Recent(Instant(12.5), 400_000_000))
+    home = Homed(
+        buffer, lambda _: None, Future(), Recent(Instant(12.5), 400_000_000)
+    )
     home.observe()
     stale = home.available()
     transform.header.stamp = Time(nanoseconds=12_200_000_000).to_msg()

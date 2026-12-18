@@ -1,5 +1,6 @@
 """Report that notes when it was published."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import final, override
 
@@ -17,9 +18,9 @@ class Noted(Report):
     sees when a ROS 2 subscriber would have heard from the simulation.
     """
 
-    _times: list[float]
+    _times: Callable[[float], None]
     _data: mujoco.MjData
 
     @override
     def publish(self) -> None:
-        self._times.append(self._data.time)
+        self._times(self._data.time)

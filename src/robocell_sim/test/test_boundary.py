@@ -1,5 +1,6 @@
 """Tests for a known-space approach toward an unknown target."""
 
+import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.robot.implementations.following.boundary import Boundary
 
@@ -45,7 +46,7 @@ def test_boundary_cannot_offer_a_known_goal_across_a_wall() -> None:
     assert_that(
         Boundary((0, 99, 0), 3).choose((0, 0), (2, 0)),
         equal_to(()),
-        "the disconnected approach was offered",
+        "the boundary did not reject a disconnected approach",
     )
 
 
@@ -54,5 +55,21 @@ def test_boundary_cannot_offer_an_unknown_robot_cell() -> None:
     assert_that(
         Boundary((-1, -1), 2).choose((0, 0), (1, 0)),
         equal_to(()),
-        "the unknown robot cell was offered as a free frontier",
+        "the boundary did not reject an unknown starting cell",
     )
+
+
+def test_equally_close_frontiers_keep_the_walk_order() -> None:
+    """Both free side cells touch unknown space at the same distance."""
+    assert_that(
+        Boundary((0, 0, 0, -1, 99, -1), 3).choose((1, 0), (1, 2)),
+        equal_to(((0, 0),)),
+        "The boundary did not preserve the first equally close cell",
+    )
+
+
+@pytest.mark.parametrize("width", [0, -3, 2])
+def test_a_malformed_map_cannot_supply_a_frontier(width: int) -> None:
+    """A search requires a positive width and complete rows."""
+    with pytest.raises(ValueError, match="rectangular"):
+        Boundary((0, -1, 0), width).choose((0, 0), (1, 0))

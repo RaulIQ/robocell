@@ -4,10 +4,10 @@ import queue
 from dataclasses import dataclass
 from typing import Literal, final, override
 
-from geometry_msgs.msg import Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
+from geometry_msgs.msg import Twist
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import CameraInfo, Image, JointState  # type: ignore[import-untyped]  # ROS generates message modules without types
+from sensor_msgs.msg import CameraInfo, Image, JointState
 
 from robocell_sim.ros.interfaces.harness import Harness
 from robocell_sim.ros.interfaces.topic import Topic
@@ -51,7 +51,16 @@ class Wired(Harness):
 
     @override
     def listen(self, inbox: queue.SimpleQueue[tuple[float, float]]) -> None:
-        def receive(message: Twist) -> None:
-            inbox.put((message.linear.x, message.angular.z))
+        self._node.create_subscription(Twist, "/cmd_vel", _Receive(inbox), 10)
 
-        self._node.create_subscription(Twist, "/cmd_vel", receive, 10)
+
+@final
+@dataclass(frozen=True)
+class _Receive:
+    """Deliver incoming messages to the instrument queue."""
+
+    _inbox: queue.SimpleQueue[tuple[float, float]]
+
+    def __call__(self, message: Twist) -> None:
+        """Queue the next reading."""
+        self._inbox.put((message.linear.x, message.angular.z))

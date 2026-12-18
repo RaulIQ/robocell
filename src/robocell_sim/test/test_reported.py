@@ -19,7 +19,9 @@ def test_reported_steps_the_world_every_time() -> None:
     data = mujoco.MjData(model)
     count = secrets.SystemRandom().randint(50, 900)
     for _ in range(count):
-        Reported(Physical(model, data), Noted([], data)).take()
+        Reported(
+            Physical(model, data), Noted(list[float]().append, data)
+        ).take()
     assert_that(
         data.time,
         close_to(count * model.opt.timestep, 1e-9),
@@ -36,7 +38,7 @@ def test_reported_publishes_after_the_step() -> None:
     mujoco.mj_step(model, data, nstep=secrets.SystemRandom().randint(0, 99))
     start = data.time
     times: list[float] = []
-    Reported(Physical(model, data), Noted(times, data)).take()
+    Reported(Physical(model, data), Noted(times.append, data)).take()
     assert_that(
         times[-1],
         close_to(start + model.opt.timestep, 1e-9),

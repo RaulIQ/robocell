@@ -1,7 +1,7 @@
 """Home ownership independent of action handles, transforms and clocks."""
 
 from dataclasses import dataclass, replace
-from typing import Literal, final, override
+from typing import Literal, Protocol, final, override
 
 from robocell_sim.robot.interfaces.returning import Action, Event, Returning
 
@@ -28,38 +28,9 @@ class Return(Returning):
             case "stop":
                 state = replace(self, _intent="stop")
             case "ready" | "failed" | "recovering":
-                state = self._localize(event)
+                state = _Transition(self, self._intent).localize(event)
             case _:
-                state = self._action(event, now)
-        return state
-
-    def _localize(
-        self, status: Literal["ready", "failed", "recovering"]
-    ) -> "Return":
-        intent = self._intent
-        if status == "failed":
-            intent = "stop"
-        elif status == "recovering" and intent == "home":
-            intent = "resume"
-        return replace(self, _recovery=status, _intent=intent)
-
-    def _action(self, event: Event, now: int) -> "Return":
-        match event:
-            case "sent":
-                state = replace(self, _goal="pending", _intent="home")
-            case "accepted" | "refused":
-                state = replace(
-                    self, _goal="active" if event == "accepted" else "refused"
-                )
-            case "cancel":
-                state = replace(
-                    self, _goal="canceling", _retry=now + 250_000_000
-                )
-            case _:
-                resume = self.paused() and event != "succeeded"
-                state = replace(
-                    self, _goal="idle", _intent="home" if resume else "stop"
-                )
+                state = _Transition(self, self._intent).action(event, now)
         return state
 
     @override
@@ -86,3 +57,55 @@ class Return(Returning):
     @override
     def available(self) -> bool:
         return self._recovery != "failed"
+
+
+class _Update(Protocol):
+    """Distinguish localization changes from action acknowledgments."""
+
+    def localize(
+        self, status: Literal["ready", "failed", "recovering"]
+    ) -> Return: ...
+    def action(self, event: Event, now: int) -> Return: ...
+
+
+@final
+@dataclass(frozen=True)
+class _Transition(_Update):
+    """Preserve interrupted Home intent through recovery and cancellation."""
+
+    _state: Return
+    _intent: Literal["home", "resume", "stop"]
+
+    @override
+    def localize(
+        self, status: Literal["ready", "failed", "recovering"]
+    ) -> "Return":
+        intent = self._intent
+        if status == "failed":
+            intent = "stop"
+        elif status == "recovering" and intent == "home":
+            intent = "resume"
+        return replace(self._state, _recovery=status, _intent=intent)
+
+    @override
+    def action(self, event: Event, now: int) -> "Return":
+        match event:
+            case "sent":
+                state = replace(self._state, _goal="pending", _intent="home")
+            case "accepted" | "refused":
+                state = replace(
+                    self._state,
+                    _goal="active" if event == "accepted" else "refused",
+                )
+            case "cancel":
+                state = replace(
+                    self._state, _goal="canceling", _retry=now + 250_000_000
+                )
+            case _:
+                resume = self._state.paused() and event != "succeeded"
+                state = replace(
+                    self._state,
+                    _goal="idle",
+                    _intent="home" if resume else "stop",
+                )
+        return state

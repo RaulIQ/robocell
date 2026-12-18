@@ -23,7 +23,7 @@ def test_running_returns_to_the_viewer_after_a_slow_step() -> None:
         Delayed(Physical(data.model, data), 0.031),
         data,
         threading.Event(),
-        Noted(times, data),
+        Noted(times.append, data),
     ).advance(0.017)
     assert_that(
         times,
@@ -44,7 +44,7 @@ def test_running_continues_unfinished_physics_on_the_next_frame() -> None:
         Delayed(Physical(data.model, data), 0.029),
         data,
         threading.Event(),
-        Noted(times, data),
+        Noted(times.append, data),
     )
     for _ in range(3):
         physics.advance(0.006)

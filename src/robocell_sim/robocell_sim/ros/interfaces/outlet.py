@@ -6,8 +6,7 @@ from robocell_sim.ros.interfaces.topic import Topic
 
 
 class Outlet(Protocol):
-    """Outlet that opens the ROS topic for raw IMU readings.
-    """
+    """Outlet that opens the ROS topic for raw IMU readings."""
 
     def imu(self) -> Topic:
         """Topic of the angular rates and the accelerations of the board."""

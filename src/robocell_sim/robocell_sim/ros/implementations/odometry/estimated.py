@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import final, override
 
-from geometry_msgs.msg import (  # type: ignore[import-untyped]  # ROS generates message modules without types
+from geometry_msgs.msg import (
     Point,
     Pose,
     PoseWithCovariance,

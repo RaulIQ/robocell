@@ -35,7 +35,7 @@
   <arg name="seed" default="-1" description="Seed of the noise generator of the IMU board, a fresh random one when negative"/>
   <arg name="gyro_variance" default="$(eval '$(var gyro_noise) ** 2')" description="Gyro variance the simulator reports, the square of the gyro noise unless set"/>
   <arg name="accelerometer_variance" default="$(eval '$(var accelerometer_noise) ** 2')" description="Accelerometer variance the simulator reports, the square of the accelerometer noise unless set"/>
-  <include file="$(find-pkg-share robocell_sim)/launch/profile.launch.py"/>
+  <include file="$(find-pkg-share robocell_sim)/launch/profiles/profile_launch.py"/>
   <node pkg="robocell_sim" exec="main.py" args="--headless=$(var headless) --duration=$(var duration) --route=$(var route) --camera=$(var camera) --rgb-decimation=$(var rgb_decimation) --interactive-rgbd=$(var interactive_rgbd) --robot-yaw=$(var robot_yaw) --landmarks=$(var landmarks) --corner=$(var corner) --corridor=$(var corridor)" output="screen">
     <remap from="/camera/image_raw" to="$(var camera_prefix)/image_raw"/>
     <remap from="/camera/depth/image_raw" to="$(var camera_prefix)/depth/image_raw"/>

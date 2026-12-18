@@ -19,7 +19,9 @@ def test_physics_serviced_checks_protection_before_and_after_a_step() -> None:
     )
     moments: list[float] = []
     Serviced(
-        Physical(data.model, data), Noted(moments, data), threading.Event()
+        Physical(data.model, data),
+        Noted(moments.append, data),
+        threading.Event(),
     ).take()
     assert_that(
         moments,
@@ -38,7 +40,9 @@ def test_physics_serviced_keeps_servicing_can_while_paused() -> None:
     moments: list[float] = []
     pause = threading.Event()
     pause.set()
-    Serviced(Physical(data.model, data), Noted(moments, data), pause).take()
+    Serviced(
+        Physical(data.model, data), Noted(moments.append, data), pause
+    ).take()
     assert_that(
         moments,
         equal_to([0.0, 0.0]),

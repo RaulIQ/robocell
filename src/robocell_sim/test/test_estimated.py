@@ -22,7 +22,7 @@ def test_estimated_names_the_body_it_tracks() -> None:
         Parked(Differential(0.033, 0.288), 4096, (0.0, 0.0, 0.0)),
         (1e-4, 4e-4),
         (Header(frame_id="odom"), child),
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         messages[-1].child_frame_id,
@@ -43,7 +43,7 @@ def test_estimated_carries_the_position_of_the_odometry() -> None:
         Parked(Differential(0.033, 0.288), 4096, pose),
         (1e-4, 4e-4),
         (Header(frame_id="odom"), "base_footprint"),
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         (
@@ -64,7 +64,7 @@ def test_estimated_turns_the_pose_to_the_heading() -> None:
         Parked(Differential(0.033, 0.288), 4096, (0.0, 0.0, heading)),
         (1e-4, 4e-4),
         (Header(frame_id="odom"), "base_footprint"),
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         2
@@ -91,7 +91,7 @@ def test_estimated_carries_the_forward_speed() -> None:
         travel,
         (1e-4, 4e-4),
         (Header(frame_id="odom"), "base_footprint"),
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         messages[-1].twist.twist.linear.x,
@@ -114,7 +114,7 @@ def test_estimated_carries_the_yaw_rate() -> None:
         travel,
         (1e-4, 4e-4),
         (Header(frame_id="odom"), "base_footprint"),
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         messages[-1].twist.twist.angular.z,
@@ -131,7 +131,7 @@ def test_estimated_spreads_the_forward_speed_by_its_variance() -> None:
         Parked(Differential(0.033, 0.288), 4096, (0.0, 0.0, 0.0)),
         (variance, 4e-4),
         (Header(frame_id="odom"), "base_footprint"),
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         messages[-1].twist.covariance[0],
@@ -148,7 +148,7 @@ def test_estimated_spreads_the_yaw_rate_by_its_variance() -> None:
         Parked(Differential(0.033, 0.288), 4096, (0.0, 0.0, 0.0)),
         (1e-4, variance),
         (Header(frame_id="odom"), "base_footprint"),
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         messages[-1].twist.covariance[35],

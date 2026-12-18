@@ -7,7 +7,8 @@ development image and run project commands through Docker Compose:
 
 ```console
 docker compose build dev
-docker compose run --rm dev python -m pytest
+docker compose run --rm dev python -m colcon build --packages-up-to robocell_sim
+docker compose run --rm dev bash -c 'source install/setup.bash && python -m pytest src docs'
 ```
 
 Compose mounts the checkout at `/ws`, so the container sees edits made on
@@ -26,22 +27,33 @@ eo_site=$(.venv-eo/bin/python -c 'import sysconfig; print(sysconfig.get_path("pu
 printf '%s\n' "$PWD/typings" > "$eo_site/robocell-typings.pth"
 ```
 
+If you already have `.venv-eo`, rerun
+`.venv-eo/bin/python -m pip install --group eo` to upgrade to pytest-eo 0.7.0.
+After edits and before stopping, Codex and Claude Code run the full check.
+The hook shows up to 120 findings, starting with EO violations in changed
+Python files. Run the command below to see the complete report.
+
 Install the Python runtime dependencies listed in the
-[Dockerfile](../docker/Dockerfile) in the host environment. With ROS still
-sourced, run the style and type checks from the repository root:
+[Dockerfile](../docker/Dockerfile) in the host environment. The stubs in
+`typings` describe the ROS messages and Jazzy APIs used by the project.
+The partial `rclpy` stubs rely on the installed ROS package for the remaining
+modules. With ROS still sourced, run the checks from the repository root.
 
 ```console
-.venv-eo/bin/python -m pytest --eo -o python_files= -q --tb=short
+.venv-eo/bin/python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --tb=short
 ```
 
 ## Tests
 
+Build first so the scan tests can start the compiled `slam_scan` relay.
 Run these commands in the development container.
 
 ```console
+python -m colcon build --packages-up-to robocell_sim
+source install/setup.bash
 python -m colcon test --packages-up-to robocell_sim
 python -m colcon test-result --verbose
-python -m pytest
+python -m pytest src docs
 ```
 
 ## Layout

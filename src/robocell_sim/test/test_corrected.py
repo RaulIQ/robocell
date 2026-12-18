@@ -2,12 +2,12 @@
 
 from typing import TYPE_CHECKING, Any
 
-from geometry_msgs.msg import Vector3  # type: ignore[import-untyped]  # ROS generates message modules without types
+from geometry_msgs.msg import Vector3
 from hamcrest import assert_that, close_to, equal_to
 from robocell_sim.robot.implementations.imu.averaged import Averaged
 from robocell_sim.robot.implementations.imu.zeroed import Zeroed
 from robocell_sim.ros.implementations.imu.corrected import Corrected
-from sensor_msgs.msg import Imu  # type: ignore[import-untyped]  # ROS generates message modules without types
+from sensor_msgs.msg import Imu
 from std_msgs.msg import Header  # type: ignore[import-untyped]  # ROS generates message modules without types
 
 from test.kept import Kept
@@ -27,7 +27,7 @@ def test_corrected_preserves_a_real_turn_after_calibration() -> None:
         )
     messages: list[Any] = []
     Corrected(
-        Imu(angular_velocity=Vector3(z=0.3749)), zero, Kept(messages)
+        Imu(angular_velocity=Vector3(z=0.3749)), zero, Kept(messages.append)
     ).publish()
     assert_that(
         messages[-1].angular_velocity.z,
@@ -51,7 +51,7 @@ def test_corrected_preserves_metadata_and_acceleration() -> None:
         orientation_covariance=[-1.0] + [0.0] * 8,
     )
     messages: list[Any] = []
-    Corrected(message, zero, Kept(messages)).publish()
+    Corrected(message, zero, Kept(messages.append)).publish()
     assert_that(
         (
             messages[-1].header,
@@ -83,7 +83,7 @@ def test_corrected_does_not_change_the_raw_message() -> None:
             (0.0037, -0.0081, 0.0049), 7.13 + index / 100, still=True
         )
     message = Imu(angular_velocity=Vector3(z=0.3749))
-    Corrected(message, zero, Kept([])).publish()
+    Corrected(message, zero, Kept(list[object]().append)).publish()
     assert_that(
         message.angular_velocity.z,
         equal_to(0.3749),
@@ -118,7 +118,7 @@ def test_corrected_adds_offset_uncertainty_to_measurement_covariance() -> None:
             ]
         ),
         zero,
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         messages[-1].angular_velocity_covariance[8],

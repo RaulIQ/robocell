@@ -4,9 +4,9 @@ import secrets
 import signal
 
 import pytest
-import rclpy
 from hamcrest import assert_that, equal_to
-from robocell_sim.ros.implementations.clock.session import session
+from rclpy.utilities import ok
+from robocell_sim.ros.implementations.clock.session import Session
 
 
 def test_session_restores_its_callers_signal_handlers(
@@ -18,10 +18,10 @@ def test_session_restores_its_callers_signal_handlers(
     )
     signals = (signal.SIGINT, signal.SIGTERM)
     previous = tuple(map(signal.getsignal, signals))
-    with session() as running:
-        started = running() and rclpy.ok()
+    with Session() as running:
+        started = running() and ok()
     assert_that(
-        (started, rclpy.ok(), tuple(map(signal.getsignal, signals))),
+        (started, ok(), tuple(map(signal.getsignal, signals))),
         equal_to((True, False, previous)),
         "the simulator did not close ROS and restore both signal handlers",
     )

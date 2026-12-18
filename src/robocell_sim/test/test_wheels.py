@@ -13,26 +13,28 @@ from robocell_sim.hardware.implementations.imu.accumulated import Accumulated
 from robocell_sim.robot.implementations.drive.differential import Differential
 from robocell_sim.robot.implementations.odometry.gyroscopic import Gyroscopic
 from robocell_sim.ros.implementations.command.manual import Twist
-from robocell_sim.ros.implementations.wiring.wheels import readings, wheels
+from robocell_sim.ros.implementations.wiring.wheels import Wheels
 from robocell_sim.ros.interfaces.calibration import JointState
 from robocell_sim.ros.messages import Vector3
 
 
-def _node() -> Node:
+def created_node() -> Node:
+    """Create a wheel node in an isolated domain."""
     context = Context()
     context.init(domain_id=secrets.randbelow(102))
     return Node(f"wheels{secrets.token_hex(4)}", context=context)
 
 
-def _scene() -> mujoco.MjData:
+def built_scene() -> mujoco.MjData:
+    """Built scene."""
     path = Path(__file__).parents[1] / "models/waffle_pi/workshop.xml"
     return mujoco.MjData(mujoco.MjModel.from_xml_path(str(path)))
 
 
 def test_velocity_reaches_the_matching_wheels_and_stops_on_pause() -> None:
     """Keep the live velocity subscription and the pause watchdog together."""
-    data, node, pause = _scene(), _node(), Event()
-    direct, _ = wheels(node, data, pause, Differential(0.04, 0.3))
+    data, node, pause = built_scene(), created_node(), Event()
+    direct, _ = Wheels(node)(data, pause, Differential(0.04, 0.3))
     receive = next(
         s.callback for s in node.subscriptions if s.topic_name == "/cmd_vel"
     )
@@ -50,9 +52,8 @@ def test_velocity_reaches_the_matching_wheels_and_stops_on_pause() -> None:
 
 def test_encoder_readings_keep_the_latest_totals_between_frames() -> None:
     """Read each queued joint pair once and keep the last integrated pose."""
-    data, node, drive = _scene(), _node(), Differential(0.04, 0.3)
-    read = readings(
-        node,
+    data, node, drive = built_scene(), created_node(), Differential(0.04, 0.3)
+    read = Wheels(node).readings(
         3592,
         Accumulated(data, 0),
         Gyroscopic(drive, 3592, (0.0, 0.0, 0.0), (0, 0, 0.0)),
@@ -69,9 +70,9 @@ def test_encoder_readings_keep_the_latest_totals_between_frames() -> None:
                 position=[angle, angle / 2],
             )
         )
-    counts, pose = read()
+    counts, pose = next(read)
     assert_that(
-        (counts, round(pose.position()[0], 6), read()),
+        (counts, round(pose.position()[0], 6), next(read)),
         equal_to(((898, 1796), round(math.pi * 0.03, 6), (counts, pose))),
-        "the encoder queue skipped a reading or integrated it twice",
+        "the encoder queue did not integrate each reading once",
     )

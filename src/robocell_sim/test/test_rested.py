@@ -1,9 +1,9 @@
 """Tests for stationary evidence from wheel feedback and the IMU."""
 
-from geometry_msgs.msg import Vector3  # type: ignore[import-untyped]  # ROS generates message modules without types
+from geometry_msgs.msg import Vector3
 from hamcrest import assert_that, equal_to
 from robocell_sim.ros.implementations.imu.rested import Rested
-from sensor_msgs.msg import Imu, JointState  # type: ignore[import-untyped]  # ROS generates message modules without types
+from sensor_msgs.msg import Imu, JointState
 
 
 def test_rested_accepts_fresh_stationary_wheel_feedback() -> None:

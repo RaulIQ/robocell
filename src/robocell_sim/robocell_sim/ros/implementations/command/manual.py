@@ -1,9 +1,10 @@
 """Publication of the selected manual drive command."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import final
 
-from geometry_msgs.msg import Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
+from geometry_msgs.msg import Twist
 from rclpy.context import Context
 
 from robocell_sim.ros.interfaces.topic import Topic
@@ -18,7 +19,7 @@ class Manual:
     """Send body velocity to the currently selected robot or cube."""
 
     _context: Context
-    _destination: list[Topic]
+    _destination: Sequence[Topic]
 
     def __call__(self, velocity: tuple[float, float]) -> None:
         """Send the held velocity while the ROS node is running."""

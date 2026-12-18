@@ -19,5 +19,5 @@ class DetectionSource(Protocol):
         depth: npt.NDArray[np.uint16],
         matrix: npt.NDArray[np.float64],
     ) -> Detection:
-        """Measure the target position and defer drawing the selected outline."""
+        """Measure the position and defer drawing the outline."""
         ...

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import final, override
 
-from geometry_msgs.msg import TwistStamped  # type: ignore[import-untyped]  # ROS generates message modules without types
+from geometry_msgs.msg import TwistStamped
 
 from robocell_sim.robot.interfaces.control import Command
 from robocell_sim.ros.interfaces.arrival import Arrival

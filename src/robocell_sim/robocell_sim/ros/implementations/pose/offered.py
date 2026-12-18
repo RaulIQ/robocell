@@ -1,7 +1,6 @@
 """A fresh target pose offered to the navigation planner."""
 
-from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import final, override
 
@@ -17,7 +16,7 @@ from robocell_sim.ros.messages import Buffer, PoseStamped, TransformException
 class Offered(Report):
     """Publish a goal from the latest observation and current robot pose."""
 
-    _observations: deque[PoseStamped]
+    _observations: Sequence[PoseStamped]
     _buffer: Buffer
     _goal: Callable[[PoseStamped, tuple[float, float]], PoseStamped]
     _output: tuple[

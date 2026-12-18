@@ -1,5 +1,6 @@
 """Journal that keeps its losses in memory."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import final, override
 
@@ -15,8 +16,8 @@ class Tallied(Journal):
     a test reads what the driver would have reported.
     """
 
-    _counts: list[int]
+    _counts: Callable[[int], None]
 
     @override
     def lose(self, count: int) -> None:
-        self._counts.append(count)
+        self._counts(count)

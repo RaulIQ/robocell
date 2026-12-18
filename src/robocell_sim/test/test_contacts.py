@@ -20,7 +20,7 @@ def test_contacts_reports_the_obstacle_hit_by_the_robot() -> None:
     data.qpos[0:2] = (2.9, 0.0)
     mujoco.mj_forward(model, data)
     messages: list[Any] = []
-    Contacts(model, data, Kept(messages), set()).publish()
+    Contacts(model, data, Kept(messages.append)).publish()
     assert_that(
         [message.data for message in messages],
         equal_to(["wall_east"]),

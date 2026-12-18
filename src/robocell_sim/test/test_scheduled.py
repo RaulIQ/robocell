@@ -3,7 +3,7 @@
 import mujoco
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.hardware.implementations.physics.scheduled import scheduled
+from robocell_sim.hardware.implementations.physics.scheduled import Scheduled
 
 from test.noted import Noted
 
@@ -15,8 +15,8 @@ def test_first_frame_and_delayed_frames_preserve_the_original_deadlines(
     """Consume only one overdue deadline per frame, without drifting."""
     data = mujoco.MjData(mujoco.MjModel.from_xml_string("<mujoco/>"))
     moments: list[float] = []
-    due = scheduled(period)
-    report = Noted(moments, data)
+    due = iter(Scheduled(data, period))
+    report = Noted(moments.append, data)
     for moment in (
         0.0,
         period / 2,
@@ -26,10 +26,10 @@ def test_first_frame_and_delayed_frames_preserve_the_original_deadlines(
         3 * period,
     ):
         data.time = moment
-        if due(data.time):
+        if next(due):
             report.publish()
     assert_that(
         moments,
         equal_to([0.0, 2.5 * period, 2.6 * period, 3 * period]),
-        "the schedule skipped the first frame or moved an overdue deadline",
+        "the schedule did not preserve the first frame and deadline",
     )

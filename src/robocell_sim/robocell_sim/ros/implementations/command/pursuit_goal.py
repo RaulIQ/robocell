@@ -1,6 +1,5 @@
 """Action responses for the submitted Follow or Search pose."""
 
-from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -11,6 +10,7 @@ from rclpy.task import Future
 
 from robocell_sim.robot.interfaces.pursuing import Event
 from robocell_sim.ros.implementations.command import navigated
+from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.interfaces.follow_request import Dispatch
 from robocell_sim.ros.interfaces.navigation import Endpoint
 from robocell_sim.ros.messages import GoalStatus, PoseStamped
@@ -34,12 +34,12 @@ class _Accepted(_Outcome):
     """Discard responses once the client releases this exact goal."""
 
     _handle: ClientGoalHandle
-    _active: deque[_Outcome]
+    _active: Latest[_Outcome]
     _reply: Callable[[Event], None]
 
     @override
     def finish(self, future: Future) -> None:
-        if not self._active or self._active[0] is not self:
+        if not self._active.read() or self._active.read()[0] is not self:
             return
         self._active.clear()
         response = future.result()
@@ -63,7 +63,7 @@ class _Accepted(_Outcome):
 
     @override
     def canceled(self, future: Future) -> None:
-        if self._active and self._active[0] is self:
+        if self._active.read() and self._active.read()[0] is self:
             response = future.result()
             if response is None or not response.goals_canceling:
                 self._reply("refused")
@@ -92,8 +92,8 @@ class PursuitGoal(_Action):
 
     _endpoint: Endpoint
     _dispatch: Dispatch
-    _pending: deque[Future]
-    _active: deque[_Outcome]
+    _pending: Latest[Future]
+    _active: Latest[_Outcome]
 
     @override
     def ready(self) -> bool:
@@ -102,9 +102,9 @@ class PursuitGoal(_Action):
     @override
     def send(self, pose: PoseStamped, reply: Feedback, *, search: bool) -> None:
         future = self._endpoint.send_goal_async(
-            navigated.goal(pose, search=search)
+            navigated.Goal(pose)("search" if search else "follow")
         )
-        self._pending.append(future)
+        self._pending.write(future)
         future.add_done_callback(
             self._dispatch(partial(self.accept, pose, reply))
         )
@@ -113,7 +113,7 @@ class PursuitGoal(_Action):
     def accept(
         self, pose: PoseStamped, reply: Feedback, future: Future
     ) -> None:
-        if not self._pending or self._pending[0] is not future:
+        if not self._pending.read() or self._pending.read()[0] is not future:
             return
         self._pending.clear()
         handle = future.result()
@@ -121,10 +121,10 @@ class PursuitGoal(_Action):
             reply(pose, "rejected")
             return
         goal = _Accepted(handle, self._active, partial(reply, pose))
-        self._active.append(goal)
+        self._active.write(goal)
         reply(pose, "accepted")
         handle.get_result_async().add_done_callback(self._dispatch(goal.finish))
 
     @override
     def cancel(self) -> None:
-        self._active[0].cancel(self._dispatch)
+        self._active.read()[0].cancel(self._dispatch)
