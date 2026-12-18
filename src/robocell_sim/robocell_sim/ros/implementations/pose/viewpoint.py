@@ -9,7 +9,7 @@ from typing import final, override
 from nav_msgs.msg import OccupancyGrid
 from rclpy.time import Time
 
-from robocell_sim.robot.implementations.following.viewpoint import viewpoint
+from robocell_sim.robot.implementations.following.viewpoint import Vantage
 from robocell_sim.robot.interfaces.searching import Point
 from robocell_sim.robot.interfaces.seeking import Projection, View
 from robocell_sim.robot.interfaces.viewing import Viewing
@@ -57,15 +57,12 @@ class Viewpoint(Viewing):
         grid = self._maps[-1]
         area = Grid(grid)
         previous, last = track
-        choices = viewpoint(
+        choices = Vantage(
             grid.data,
             grid.info.width,
             grid.info.resolution,
-            area.cell(robot),
-            area.cell(previous),
-            area.cell(last),
             tuple(area.cell(point) for point in rejected),
-        )
+        ).choose(area.cell(robot), area.cell(previous), area.cell(last))
         if not choices:
             error = (
                 f"No reachable search viewpoint from {robot} "

@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
 
 def test_search_expires_once_before_the_first_map() -> None:
+    """The deadline applies even while the robot waits for its first map."""
     seen = Search(1_000_000_000).remember(10_000_000_000, (2.31, -0.75))
     waiting, first = seen.advance(10_600_000_000, mapped=False)
     expired, second = waiting.advance(11_000_000_000, mapped=False)
@@ -22,7 +23,8 @@ def test_search_expires_once_before_the_first_map() -> None:
     )
 
 
-def test_a_map_before_expiry_allows_a_viewpoint_only_after_target_loss() -> None:
+def test_a_viewpoint_requires_a_map_and_target_loss() -> None:
+    """Map coverage and observation age both govern the search."""
     seen = Search(1_300_000_000).remember(3_200_000_000, (-0.37, 1.98))
     assert_that(
         (
@@ -35,7 +37,8 @@ def test_a_map_before_expiry_allows_a_viewpoint_only_after_target_loss() -> None
     )
 
 
-def test_rejection_and_paused_time_cannot_extend_the_original_deadline() -> None:
+def test_a_rejection_during_a_pause_cannot_extend_the_deadline() -> None:
+    """A failed viewpoint leaves the original capture time unchanged."""
     seen = Search(1_100_000_000).remember(4_000_000_000, (2.31, -0.75))
     blocked = seen.reject(4_701_000_000, (-0.32, 1.13))
     paused, action = blocked.advance(5_099_999_999, mapped=True)
@@ -58,6 +61,7 @@ def test_rejection_and_paused_time_cannot_extend_the_original_deadline() -> None
 
 
 def test_reacquisition_resumes_follow_and_discards_delayed_rejections() -> None:
+    """A new observation retires the previous search attempts."""
     seen = Search(1_200_000_000).remember(3_400_000_000, (-0.37, 1.98))
     rejected = seen.reject(4_070_000_000, (0.32, -0.43))
     found = rejected.remember(4_390_000_000, (-0.49, 1.91))
@@ -70,18 +74,25 @@ def test_reacquisition_resumes_follow_and_discards_delayed_rejections() -> None:
     )
 
 
-def test_stopping_prevents_the_old_trail_from_reaching_the_next_session() -> None:
+def test_stopping_discards_the_old_trail_before_the_next_session() -> None:
+    """A new request starts with a clean history."""
     seen = Search(1_200_000_000).remember(3_400_000_000, (-0.37, 1.98))
     stopped = seen.reject(4_020_000_000, (0.32, -0.43)).stop()
     restarted = stopped.remember(4_240_000_000, (0.35, 1.18))
     assert_that(
         (stopped.advance(4_600_000_000, mapped=True)[1], restarted),
-        equal_to(("wait", Search(1_200_000_000).remember(4_240_000_000, (0.35, 1.18)))),
+        equal_to(
+            (
+                "wait",
+                Search(1_200_000_000).remember(4_240_000_000, (0.35, 1.18)),
+            )
+        ),
         "Stop did not clear the previous search session",
     )
 
 
 def test_only_the_latest_track_survives_a_burst_of_sightings() -> None:
+    """The history and trail keep different numbers of observations."""
     seen = Search(2_900_000_000)
     for index in range(71):
         seen = seen.remember(index * 20_000_000, (index * 0.13, 0.83))
@@ -93,7 +104,8 @@ def test_only_the_latest_track_survives_a_burst_of_sightings() -> None:
     )
 
 
-def test_distant_history_expires_while_a_short_step_preserves_the_trail() -> None:
+def test_history_expires_while_a_short_step_preserves_the_trail() -> None:
+    """Time and displacement govern different parts of the track."""
     seen = Search(2_700_000_000).remember(3_100_000_000, (0.32, 1.77))
     history, trail, _ = seen.remember(4_600_000_001, (0.36, 1.79)).track()
     assert_that(
@@ -141,4 +153,14 @@ def test_search_follows_only_fresh_observations(age: int, action: str) -> None:
         seen.advance(3_141_000_000 + age, mapped=True)[1],
         equal_to(action),
         "Search did not respect the observation age limits",
+    )
+
+
+def test_a_fresh_sighting_outlives_a_short_search_timeout() -> None:
+    """The search timeout only applies once the target has disappeared."""
+    seen = Search(173_000_000).remember(3_141_000_000, (-0.37, 1.98))
+    assert_that(
+        seen.advance(3_333_000_000, mapped=True)[1],
+        equal_to("follow"),
+        "Search did not keep following a fresh observation",
     )

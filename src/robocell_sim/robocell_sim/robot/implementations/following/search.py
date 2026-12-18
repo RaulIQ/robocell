@@ -15,6 +15,9 @@ from robocell_sim.robot.interfaces.searching import (
     Trail,
 )
 
+_MIN_STEP = 0.1
+_HISTORY_NS = 1_500_000_000
+
 
 @final
 @dataclass(frozen=True)
@@ -31,10 +34,10 @@ class Search(Searching):
         if self._history and stamp <= self._history[-1][0]:
             return self
         trail = self._trail
-        if not trail or dist(point, trail[-1]) >= 0.1:
+        if not trail or dist(point, trail[-1]) >= _MIN_STEP:
             trail = (*trail, point)[-40:]
         history = tuple(
-            item for item in self._history if stamp - item[0] <= 1_500_000_000
+            item for item in self._history if stamp - item[0] <= _HISTORY_NS
         )
         return replace(
             self,
@@ -51,14 +54,16 @@ class Search(Searching):
 
     @override
     def advance(self, now: int, *, mapped: bool) -> tuple[Self, Decision]:
-        if not self._history:
-            return self, "wait"
-        age = now - self._history[-1][0]
-        if age in OBSERVATION:
-            return self, "follow"
-        if age >= self._timeout:
-            return self.stop(), "expire"
-        return self, "viewpoint" if mapped and age > 0 else "wait"
+        decision: Decision = "wait"
+        if self._history:
+            age = now - self._history[-1][0]
+            if age in OBSERVATION:
+                decision = "follow"
+            elif age >= self._timeout:
+                return self.stop(), "expire"
+            elif mapped and age > 0:
+                decision = "viewpoint"
+        return self, decision
 
     @override
     def stop(self) -> Self:

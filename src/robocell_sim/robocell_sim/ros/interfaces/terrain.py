@@ -2,8 +2,8 @@
 
 from typing import Protocol
 
-from robocell_sim.robot.implementations.following.boundary import Cell
 from robocell_sim.robot.interfaces.searching import Point
+from robocell_sim.robot.interfaces.space import Cell
 
 
 class Terrain(Protocol):

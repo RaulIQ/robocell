@@ -1,97 +1,118 @@
-"""Choose a free viewpoint facing the corridor where the target disappeared."""
+"""A reachable view of the corridor where the target disappeared."""
 
-from collections import deque
 from collections.abc import Sequence
-from math import atan2, ceil, dist, hypot
+from dataclasses import dataclass
+from math import ceil, dist, hypot
+from typing import final, override
 
-from robocell_sim.robot.implementations.following.boundary import (
-    Boundary, Cell, adjacent, coordinate, inside, walkable,
+from robocell_sim.robot.implementations.following.boundary import Boundary
+from robocell_sim.robot.implementations.following.corridor import Corridor
+from robocell_sim.robot.implementations.following.floor import Floor
+from robocell_sim.robot.interfaces.positioning import (
+    Goals,
+    Positioning,
+    Projection,
 )
+from robocell_sim.robot.interfaces.space import Cell, Space, Steps
+
+_MIN_TRAVEL = 0.1
+_REJECTION_RADIUS = 0.2
+_SEARCH_RADIUS = 0.9
+_MIN_MOVE = 0.18
 
 
-def settled(
-    previous: tuple[float, float], last: tuple[float, float], distance: float,
-) -> bool:
-    """Hold position for a nearly stationary target centered in the robot frame."""
-    return (
-        dist(previous, last) < 0.1
-        and hypot(*last) <= distance + 0.12
-        and abs(atan2(last[1], last[0])) <= 0.25
-    )
+@final
+@dataclass(frozen=True)
+class Vantage(Positioning):
+    """Seek a clear view while avoiding previously rejected positions."""
 
+    _cells: Sequence[int]
+    _width: int
+    _spacing: float
+    _failed: tuple[Cell, ...] = ()
 
-def clear(cells: Sequence[int], width: int, start: Cell, end: Cell) -> bool:
-    """Check that the map contains no known obstruction along a camera ray."""
-    steps = max(abs(end[0] - start[0]), abs(end[1] - start[1]), 1)
-    for step in range(steps + 1):
-        x = round(start[0] + (end[0] - start[0]) * step / steps)
-        y = round(start[1] + (end[1] - start[1]) * step / steps)
-        if 0 <= x < width and 0 <= y < len(cells) // width and cells[y * width + x] >= 65:
-            return False
-    return True
-
-
-def viewpoint(
-    cells: Sequence[int], width: int, spacing: float, robot: Cell, previous: Cell, last: Cell,
-    failed: Sequence[Cell] = (),
-) -> tuple[Cell, ...]:
-    """Rank connected viewpoints by corridor visibility and walking distance."""
-    if width <= 0 or spacing <= 0 or not inside(cells, width, robot):
-        return ()
-    dx, dy = last[0] - previous[0], last[1] - previous[1]
-    if hypot(dx, dy) * spacing < 0.1:
-        dx, dy = last[0] - robot[0], last[1] - robot[1]
-    length = hypot(dx, dy) * spacing
-    if length == 0:
-        return ()
-
-    def eligible(point: Cell) -> bool:
-        return all(dist(point, blocked) * spacing > 0.2 for blocked in failed)
-
-    def project(meters: float, lateral: float = 0.0) -> Cell:
+    @override
+    def choose(
+        self, robot: Cell, previous: Cell, last: Cell
+    ) -> tuple[Cell, ...]:
+        floor = Floor(self._cells, self._width)
+        if self._spacing <= 0 or robot not in floor:
+            return ()
+        direction = last[0] - previous[0], last[1] - previous[1]
+        if hypot(*direction) * self._spacing < _MIN_TRAVEL:
+            direction = last[0] - robot[0], last[1] - robot[1]
+        length = hypot(*direction) * self._spacing
         return (
-            round(last[0] + (meters * dx - lateral * dy) / length),
-            round(last[1] + (meters * dy + lateral * dx) / length),
+            self.select(floor, robot, Corridor(last, direction, length))
+            if length
+            else ()
         )
 
-    approach = project(-0.65)
-    preferred = last if failed else approach
-    corridor = [
-        project(meters, lateral)
-        for meters in (0.0, 0.35, 0.7, 1.05)
-        for lateral in (-0.25, 0.0, 0.25)
-    ]
-    clearance = ceil(0.19 / spacing)
-    first = robot[1] * width + robot[0]
-    queue = deque([(first, 0)])
-    seen = {first}
-    options: list[tuple[float, Cell]] = []
-    stride = max(1, round(0.12 / spacing))
-    while queue:
-        index, steps = queue.popleft()
-        x, y = point = coordinate(index, width)
-        if (
-            x % stride == 0 and y % stride == 0
-            and min(dist(point, approach), dist(point, preferred)) * spacing < 0.9
-            and dist(point, robot) * spacing > 0.18
-            and eligible(point)
-            and walkable(cells, index)
-            and all(clear(cells, width, point, (x + ox, y + oy))
-                    for ox in (-clearance, 0, clearance) for oy in (-clearance, 0, clearance))
-        ):
-            visible = sum(clear(cells, width, point, target) for target in corridor)
-            travel = steps * spacing / 0.22
-            score = dist(point, preferred) * spacing + 0.04 * travel - 1.6 * visible / len(corridor)
+    @override
+    def eligible(self, point: Cell) -> bool:
+        return all(
+            dist(point, blocked) * self._spacing > _REJECTION_RADIUS
+            for blocked in self._failed
+        )
+
+    @override
+    def candidates(self, floor: Space, robot: Cell, goals: Goals) -> Steps:
+        stride = max(1, round(0.12 / self._spacing))
+        clearance = ceil(0.19 / self._spacing)
+        offsets = (-clearance, 0, clearance)
+        for point, steps in floor.reachable(robot, ceil(3.0 / self._spacing)):
+            x, y = point
+            if x % stride or y % stride:
+                continue
+            if (
+                min(dist(point, goal) for goal in goals) * self._spacing
+                < _SEARCH_RADIUS
+                and dist(point, robot) * self._spacing > _MIN_MOVE
+                and self.eligible(point)
+                and all(
+                    floor.clear(point, (x + ox, y + oy))
+                    for ox in offsets
+                    for oy in offsets
+                )
+            ):
+                yield point, steps
+
+    @override
+    def select(
+        self, floor: Space, robot: Cell, project: Projection
+    ) -> tuple[Cell, ...]:
+        approach = project(-0.65, 0.0)
+        preferred = project(0.0, 0.0) if self._failed else approach
+        goals = preferred, approach
+        corridor = tuple(
+            project(meters, lateral)
+            for meters in (0.0, 0.35, 0.7, 1.05)
+            for lateral in (-0.25, 0.0, 0.25)
+        )
+        options = []
+        for point, steps in self.candidates(floor, robot, goals):
+            visible = sum(floor.clear(point, target) for target in corridor)
             if visible:
+                travel = steps * self._spacing / 0.22
+                score = (
+                    dist(point, preferred) * self._spacing
+                    + 0.04 * travel
+                    - 1.6 * visible / len(corridor)
+                )
                 options.append((score, point))
-        if steps * spacing < 3.0:
-            for neighbor in adjacent(index, width, len(cells)):
-                if neighbor not in seen and walkable(cells, neighbor):
-                    seen.add(neighbor)
-                    queue.append((neighbor, steps + 1))
-    if options:
-        return (min(options)[1],)
-    for target in (preferred, approach):
-        if not inside(cells, width, target) or cells[target[1] * width + target[0]] < 0:
-            return Boundary(cells, width, eligible).choose(robot, target)
-    return ()
+        return (
+            (min(options)[1],)
+            if options
+            else self.fallback(floor, robot, goals)
+        )
+
+    @override
+    def fallback(
+        self, floor: Space, robot: Cell, goals: Goals
+    ) -> tuple[Cell, ...]:
+        for target in goals:
+            if floor.unknown(target):
+                return Boundary(self._cells, self._width, self.eligible).choose(
+                    robot, target
+                )
+        return ()

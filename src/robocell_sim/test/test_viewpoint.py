@@ -1,109 +1,110 @@
-"""Tests for choosing a reachable camera viewpoint along the lost target's track."""
+"""A reachable camera viewpoint along the lost target track."""
 
-from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.viewpoint import settled, viewpoint
+from hamcrest import assert_that, equal_to, greater_than_or_equal_to
+from robocell_sim.robot.implementations.following.viewpoint import Vantage
 
 
 def test_a_wall_cannot_be_chosen_as_a_camera_viewpoint() -> None:
+    """A solid wall cuts off the observed corridor."""
     cells = [0] * 289
     for row in range(17):
         cells[row * 17 + 7] = 100
     assert_that(
-        viewpoint(cells, 17, 0.1, (2, 8), (12, 8), (13, 8)),
+        Vantage(cells, 17, 0.1).choose((2, 8), (12, 8), (13, 8)),
         equal_to(()),
-        "the search selected a viewpoint through an impassable wall",
+        "the search did not respect the wall",
     )
 
 
 def test_an_open_corridor_offers_a_viewpoint_behind_the_last_sighting() -> None:
+    """A clear line of sight allows the preferred approach."""
     assert_that(
-        viewpoint([0] * 961, 31, 0.1, (4, 12), (13, 14), (19, 14)),
+        Vantage([0] * 961, 31, 0.1).choose((4, 12), (13, 14), (19, 14)),
         equal_to(((12, 14),)),
         "the chosen viewpoint did not overlook the observed corridor",
     )
 
 
 def test_an_unmapped_corridor_offers_a_connected_frontier() -> None:
+    """The search can stop at the edge of mapped space."""
     cells = [-1] * 961
     for row in range(10, 15):
-        cells[row * 31 + 1:row * 31 + 8] = [0] * 7
+        cells[row * 31 + 1 : row * 31 + 8] = [0] * 7
     assert_that(
-        viewpoint(cells, 31, 0.1, (2, 12), (23, 12), (26, 12)),
+        Vantage(cells, 31, 0.1).choose((2, 12), (23, 12), (26, 12)),
         equal_to(((7, 12),)),
         "the incomplete map did not supply a reachable frontier",
     )
 
 
 def test_a_marked_target_cell_cannot_hide_the_entire_corridor() -> None:
+    """One blocked ray leaves other camera rays available."""
     cells = [0] * 961
     cells[14 * 31 + 19] = 100
     assert_that(
-        len(viewpoint(cells, 31, 0.1, (4, 12), (13, 14), (19, 14))),
+        len(Vantage(cells, 31, 0.1).choose((4, 12), (13, 14), (19, 14))),
         equal_to(1),
-        "one blocked sightline prevented observation of the surrounding corridor",
+        "the search did not look around the marked cell",
     )
 
 
 def test_a_failed_viewpoint_cannot_be_chosen_again_for_the_same_loss() -> None:
-    choices = viewpoint([0] * 961, 31, 0.1, (4, 12), (13, 14), (19, 14), ((12, 14),))
+    """A retry must leave the failed camera position."""
+    choices = Vantage([0] * 961, 31, 0.1, ((12, 14),)).choose(
+        (4, 12), (13, 14), (19, 14)
+    )
     assert_that(
         len(choices) == 1 and choices[0] != (12, 14),
-        equal_to(True),
-        "the failed camera position was offered again or no alternative was selected",
+        equal_to(obj=True),
+        "the search did not replace the failed viewpoint",
     )
 
 
 def test_a_failed_frontier_cannot_hide_other_reachable_frontiers() -> None:
+    """A rejected frontier leaves other reachable choices."""
     cells = [-1] * 961
     for row in range(10, 15):
-        cells[row * 31 + 1:row * 31 + 8] = [0] * 7
-    choices = viewpoint(cells, 31, 0.1, (2, 12), (23, 12), (26, 12), ((7, 12),))
-    assert_that(len(choices), equal_to(1), "the search overlooked every remaining frontier")
+        cells[row * 31 + 1 : row * 31 + 8] = [0] * 7
+    choices = Vantage(cells, 31, 0.1, ((7, 12),)).choose(
+        (2, 12), (23, 12), (26, 12)
+    )
+    assert_that(
+        len(choices), equal_to(1), "the search did not offer another frontier"
+    )
 
 
 def test_a_second_viewpoint_advances_along_the_observed_track() -> None:
-    choices = viewpoint([0] * 961, 31, 0.1, (12, 14), (13, 14), (19, 14), ((12, 14),))
-    assert_that(bool(choices) and choices[0][0] >= 17, equal_to(True),
-                "the replacement viewpoint stayed behind the last sighting")
+    """The next position must look farther along the corridor."""
+    choices = Vantage([0] * 961, 31, 0.1, ((12, 14),)).choose(
+        (12, 14), (13, 14), (19, 14)
+    )
+    assert_that(
+        choices[0][0],
+        greater_than_or_equal_to(17),
+        "the replacement viewpoint did not advance along the track",
+    )
 
 
-def test_a_known_last_sighting_cannot_hide_a_reachable_retry_behind_it() -> None:
+def test_a_known_sighting_cannot_hide_a_reachable_retry() -> None:
+    """A known target cell may be disconnected from the robot."""
     cells = [-1] * (41 * 21)
     for row in range(6, 15):
-        cells[row * 41:row * 41 + 14] = [0] * 14
+        cells[row * 41 : row * 41 + 14] = [0] * 14
     cells[10 * 41 + 24] = 0
-    choices = viewpoint(cells, 41, 0.1, (3, 10), (18, 10), (24, 10), ((12, 10),))
-    assert_that(bool(choices), equal_to(True),
-                "the blocked route hid every alternative on the reachable side")
-
-
-def test_search_holds_position_when_an_occluder_hides_a_nearly_still_target() -> None:
+    choices = Vantage(cells, 41, 0.1, ((12, 10),)).choose(
+        (3, 10), (18, 10), (24, 10)
+    )
     assert_that(
-        settled((0.95, 0.0), (1.013, 0.0), 1.0),
-        equal_to(True),
-        "the search moved closer without a reliable direction of travel",
+        bool(choices),
+        equal_to(obj=True),
+        "the search did not find an alternative behind the target",
     )
 
 
-def test_search_can_follow_a_target_moving_sideways_at_stand_off() -> None:
+def test_a_coincident_track_cannot_define_a_search_direction() -> None:
+    """The robot and both sightings occupy the same cell."""
     assert_that(
-        settled((0.83, -0.06), (0.83, 0.18), 0.87),
-        equal_to(False),
-        "a visible turn at stand-off prevented a search around the corner",
-    )
-
-
-def test_search_can_approach_a_distant_target_without_a_track() -> None:
-    assert_that(
-        settled((1.02, 0.02), (1.02, 0.02), 0.73),
-        equal_to(False),
-        "the search ignored the configured following distance",
-    )
-
-
-def test_search_can_recenter_a_still_target_lost_at_the_edge_of_the_image() -> None:
-    assert_that(
-        settled((0.86, 0.49), (0.88, 0.51), 1.0),
-        equal_to(False),
-        "the search abandoned a stationary target near the edge of the image",
+        Vantage((0,) * 49, 7, 0.13).choose((3, 4), (3, 4), (3, 4)),
+        equal_to(()),
+        "The search did not reject a direction of zero length",
     )
