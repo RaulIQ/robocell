@@ -1,17 +1,42 @@
 """The operator and target events that govern a navigation goal."""
 
-from dataclasses import dataclass
-from typing import Literal, Protocol, final
+from typing import Literal, Protocol
+
+from robocell_sim.robot.interfaces.progress import Decision, Progress
+from robocell_sim.robot.interfaces.response import Response
+
+__all__ = [
+    "Decision",
+    "Event",
+    "Outcome",
+    "Progress",
+    "Pursuing",
+    "Response",
+    "Stage",
+]
 
 Stage = Literal[
-    "idle", "pending", "seeking", "active", "viewpoint",
-    "canceling", "leaving", "arrived", "blocked",
+    "idle",
+    "pending",
+    "seeking",
+    "active",
+    "viewpoint",
+    "canceling",
+    "leaving",
+    "arrived",
+    "blocked",
 ]
 Event = Literal[
-    "sent", "accepted", "rejected", "cancel", "refused",
-    "canceled", "aborted", "succeeded", "finished",
+    "sent",
+    "accepted",
+    "rejected",
+    "cancel",
+    "refused",
+    "canceled",
+    "aborted",
+    "succeeded",
+    "finished",
 ]
-Decision = Literal["start", "cancel", "wait"]
 
 
 class Pursuing(Protocol):
@@ -29,40 +54,13 @@ class Pursuing(Protocol):
         """Accept a viewpoint after the requested target has been seen."""
         ...
 
-    def searching(self) -> bool:
-        """Indicate that the active goal is a search viewpoint."""
+    def status(self) -> "Progress":
+        """Describe the current request and ownership."""
         ...
 
-    def goal(self, stage: Stage) -> "Pursuing":
-        """Record the goal's action state."""
-        ...
-
-    def event(self, event: Event, *, changed: bool = False) -> "Outcome":
-        """Apply one action response to the submitted goal."""
-        ...
-
-    def decision(self) -> Decision:
-        """Decide whether Nav2 should start, cancel or wait."""
-        ...
-
-    def requested(self) -> bool:
-        """Tell the panel whether the operator has requested following."""
-        ...
-
-    def stopping(self) -> bool:
-        """Hold motion at zero until Nav2 releases a withdrawn request."""
-        ...
-
-    def released(self) -> bool:
-        """Tell whether Home can take over navigation."""
+    def response(self) -> "Response":
+        """Bind Nav2 replies to the current pursuit."""
         ...
 
 
-@final
-@dataclass(frozen=True)
-class Outcome:
-    """Describe the next pursuit and any viewpoint to report to Search."""
-
-    pursuit: Pursuing
-    event: str
-    report: bool = False
+Outcome = tuple[Pursuing, str, bool]

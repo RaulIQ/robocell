@@ -17,7 +17,13 @@ def test_detection_selects_the_configured_marker_for_projection() -> None:
     depth = np.full(image.shape, 1200, dtype=np.uint16)
     depth[80:145, 160:225] = 2300
     assert_that(
-        Detected(cv2.aruco.DICT_4X4_50, 7, Projected((3, 3)))(
+        Detected(
+            cv2.aruco.ArucoDetector(
+                cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+            ),
+            7,
+            Projected((3, 3)),
+        )(
             image,
             depth,
             np.array(
@@ -39,7 +45,13 @@ def test_detection_rejects_an_image_without_the_configured_marker() -> None:
     with pytest.raises(
         ValueError, match="Configured marker was not detected"
     ) as error:
-        Detected(cv2.aruco.DICT_4X4_50, 9, Projected((3, 3)))(
+        Detected(
+            cv2.aruco.ArucoDetector(
+                cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+            ),
+            9,
+            Projected((3, 3)),
+        )(
             image,
             np.full(image.shape, 1500, dtype=np.uint16),
             np.eye(3),
@@ -58,7 +70,13 @@ def test_detection_annotates_only_the_selected_marker() -> None:
     gray[20:85, 20:85] = cv2.aruco.generateImageMarker(dictionary, 3, 65)
     gray[55:120, 150:215] = cv2.aruco.generateImageMarker(dictionary, 7, 65)
     image = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB).astype(np.uint8)
-    position, render = Detected(cv2.aruco.DICT_4X4_50, 7, Projected((3, 3)))(
+    position, render = Detected(
+        cv2.aruco.ArucoDetector(
+            cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        ),
+        7,
+        Projected((3, 3)),
+    )(
         image,
         np.full(gray.shape, 2300, dtype=np.uint16),
         np.array([[180.0, 0.0, 120.0], [0.0, 175.0, 75.0], [0.0, 0.0, 1.0]]),
@@ -84,7 +102,13 @@ def test_detection_tracks_a_moving_marker() -> None:
     second = np.full((130, 170), 255, dtype=np.uint8)
     second[35:100, 55:120] = marker
     matrix = np.array([[100.0, 0.0, 80.0], [0.0, 110.0, 60.0], [0.0, 0.0, 1.0]])
-    detect = Detected(cv2.aruco.DICT_4X4_50, 7, Projected((3, 3)))
+    detect = Detected(
+        cv2.aruco.ArucoDetector(
+            cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        ),
+        7,
+        Projected((3, 3)),
+    )
     assert_that(
         (
             detect(
@@ -117,7 +141,13 @@ def test_detection_rejects_an_occluded_marker() -> None:
     with pytest.raises(
         ValueError, match="Configured marker was not detected"
     ) as error:
-        Detected(cv2.aruco.DICT_4X4_50, 0, Projected((3, 3)))(
+        Detected(
+            cv2.aruco.ArucoDetector(
+                cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+            ),
+            0,
+            Projected((3, 3)),
+        )(
             image,
             np.full(image.shape, 1500, dtype=np.uint16),
             np.eye(3),

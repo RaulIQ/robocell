@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 from typing import final, override
 
-from geometry_msgs.msg import Vector3  # type: ignore[import-untyped]  # ROS generates message modules without types
-from sensor_msgs.msg import Imu  # type: ignore[import-untyped]  # ROS generates message modules without types
+from geometry_msgs.msg import Vector3
+from sensor_msgs.msg import Imu
 from std_msgs.msg import Header  # type: ignore[import-untyped]  # ROS generates message modules without types
 
 from robocell_sim.hardware.interfaces.report import Report

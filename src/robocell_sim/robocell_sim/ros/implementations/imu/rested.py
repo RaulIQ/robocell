@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import final, override
 
 from rclpy.time import Time
-from sensor_msgs.msg import Imu, JointState  # type: ignore[import-untyped]  # ROS generates message modules without types
+from sensor_msgs.msg import Imu, JointState
 
 from robocell_sim.ros.interfaces.standstill import Standstill
 

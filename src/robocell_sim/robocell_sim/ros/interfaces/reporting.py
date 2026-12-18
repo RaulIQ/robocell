@@ -4,7 +4,7 @@ from typing import Protocol
 
 from rclpy.time import Time
 
-from robocell_sim.robot.interfaces.seeking import View
+from robocell_sim.robot.interfaces.seeking import Action, View
 
 
 class Reporting(Protocol):
@@ -24,4 +24,8 @@ class Reporting(Protocol):
 
     def publish(self, now: Time, view: View) -> None:
         """Send a search goal stamped on the simulation clock."""
+        ...
+
+    def notify(self, now: Time, event: Action) -> None:
+        """Publish the expiry or viewpoint selected on this tick."""
         ...

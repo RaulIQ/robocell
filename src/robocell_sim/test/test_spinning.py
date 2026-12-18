@@ -2,21 +2,28 @@
 
 import threading
 import time
+from collections.abc import Callable, Generator
+from concurrent.futures import Future
+from contextlib import ExitStack, contextmanager
+from functools import partial
+from itertools import count
 
 import rclpy
-from geometry_msgs.msg import TransformStamped  # type: ignore[import-untyped]
 from hamcrest import assert_that, equal_to
 from rclpy.node import Node
 from rclpy.parameter import Parameter
+from rclpy.publisher import Publisher
 from rclpy.time import Time
 from rclpy.utilities import try_shutdown
 from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.ros.implementations.clock.spinning import Spinning
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.command.homed import Homed
-from robocell_sim.ros.messages import Buffer, Header, TransformListener
-from rosgraph_msgs.msg import Clock  # type: ignore[import-untyped]
+from robocell_sim.ros.messages import Buffer, TransformListener
+from rosgraph_msgs.msg import Clock
 from tf2_ros import TransformBroadcaster  # type: ignore[import-untyped]
+
+from test.test_homed import mapped
 
 
 def nodes(domain: int) -> tuple[Node, Node]:
@@ -29,31 +36,43 @@ def nodes(domain: int) -> tuple[Node, Node]:
     return panel, rclpy.create_node("transform_source")
 
 
-def feed(
-    source: Node, stopped: threading.Event, slam: threading.Event
-) -> threading.Thread:
-    """Publish clock and map transforms at two hundred hertz."""
-    transforms = TransformBroadcaster(source)
-    clocks = source.create_publisher(Clock, "/clock", 100)
+def publish(
+    clocks: Publisher,
+    transforms: TransformBroadcaster,
+    stopped: threading.Event,
+    slam: threading.Event,
+) -> None:
+    """Broadcast independent clock and map updates at two hundred hertz."""
+    for stamp in count(5_000_000, 5_000_000):
+        if stopped.is_set():
+            break
+        moment = Time(nanoseconds=stamp).to_msg()
+        clocks.publish(Clock(clock=moment))
+        if not slam.is_set():
+            transforms.sendTransform(mapped(stamp))
+        time.sleep(0.005)
 
-    def publish() -> None:
-        stamp = 0
-        while not stopped.is_set():
-            stamp += 5_000_000
-            moment = Time(nanoseconds=stamp).to_msg()
-            clocks.publish(Clock(clock=moment))
-            message = TransformStamped(
-                header=Header(stamp=moment, frame_id="map"),
-                child_frame_id="odom",
-            )
-            message.transform.rotation.w = 1.0
-            if not slam.is_set():
-                transforms.sendTransform(message)
-            time.sleep(0.005)
 
-    thread = threading.Thread(target=publish, daemon=True)
+@contextmanager
+def feed(source: Node) -> Generator[threading.Event]:
+    """Stop only the map stream until the clock is released."""
+    stopped, slam = threading.Event(), threading.Event()
+    thread = threading.Thread(
+        target=publish,
+        args=(
+            source.create_publisher(Clock, "/clock", 100),
+            TransformBroadcaster(source),
+            stopped,
+            slam,
+        ),
+        daemon=True,
+    )
     thread.start()
-    return thread
+    try:
+        yield slam
+    finally:
+        stopped.set()
+        thread.join(timeout=1)
 
 
 def home(panel: Node) -> tuple[Homed, TransformListener]:
@@ -62,71 +81,61 @@ def home(panel: Node) -> tuple[Homed, TransformListener]:
     return Homed(
         buffer,
         lambda _: None,
-        [],
+        Future(),
         Recent(Timed(panel), 150_000_000, 50_000_000),
     ), TransformListener(buffer, panel)
+
+
+def synchronize(target: Homed, poll: Callable[[], None]) -> None:
+    """Wait for the first usable map transform."""
+    deadline = time.monotonic() + 2
+    while not target.available() and time.monotonic() < deadline:
+        target.observe()
+        poll()
+    if not target.available():
+        message = "TF did not become available during the test"
+        raise RuntimeError(message)
+
+
+def monitor(target: Homed, poll: Callable[[], None]) -> bool:
+    """Sample every refresh even when the transform becomes stale."""
+    checks = []
+    for _ in range(12):
+        target.observe()
+        checks.append(target.available())
+        poll()
+        time.sleep(0.05)
+    return all(checks)
 
 
 def test_slow_polling_rejects_a_live_map_transform() -> None:
     """The old fifty-millisecond spin pattern reproduces the false loss."""
     panel, source = nodes(96)
-    stopped = threading.Event()
-    thread = feed(source, stopped, stopped)
-    home_, _listener = home(panel)
-    try:
-        deadline = time.monotonic() + 2
-        while not home_.available() and time.monotonic() < deadline:
-            home_.observe()
-            rclpy.spin_once(panel, timeout_sec=0.005)
-        if not home_.available():
-            raise RuntimeError("TF did not become available during the test")
-        checks = []
-        for _ in range(12):
-            home_.observe()
-            checks.append(home_.available())
-            rclpy.spin_once(panel, timeout_sec=0)
-            time.sleep(0.05)
-        assert_that(
-            all(checks),
-            equal_to(False),
-            "slow ROS polling did not reproduce a false SLAM loss",
-        )
-    finally:
-        stopped.set()
-        thread.join(timeout=1)
-        try_shutdown()
+    target, _listener = home(panel)
+    with ExitStack() as resources:
+        resources.callback(try_shutdown)
+        resources.enter_context(feed(source))
+        synchronize(target, partial(rclpy.spin_once, panel, timeout_sec=0.005))
+        live = monitor(target, partial(rclpy.spin_once, panel, timeout_sec=0))
+    assert_that(
+        live,
+        equal_to(obj=False),
+        "slow ROS polling did not reproduce a false SLAM loss",
+    )
 
 
 def test_background_spinning_distinguishes_live_and_stopped_slam() -> None:
-    """Continuous ROS callbacks keep live Home available and detect a stop."""
+    """Continuous callbacks distinguish live and stopped SLAM."""
     panel, source = nodes(97)
-    stopped = threading.Event()
-    slam = threading.Event()
-    home_, _listener = home(panel)
-    with Spinning(panel):
-        thread = feed(source, stopped, slam)
-        try:
-            deadline = time.monotonic() + 2
-            while not home_.available() and time.monotonic() < deadline:
-                home_.observe()
-                time.sleep(0.005)
-            if not home_.available():
-                raise RuntimeError(
-                    "TF did not become available during the test"
-                )
-            checks = []
-            for _ in range(12):
-                home_.observe()
-                checks.append(home_.available())
-                time.sleep(0.05)
-            slam.set()
-            time.sleep(0.3)
-            assert_that(
-                (all(checks), home_.available()),
-                equal_to((True, False)),
-                "background ROS processing did not distinguish "
-                "live and stopped TF",
-            )
-        finally:
-            stopped.set()
-            thread.join(timeout=1)
+    target, _listener = home(panel)
+    with Spinning(panel)(), feed(source) as slam:
+        synchronize(target, partial(time.sleep, 0.005))
+        live = monitor(target, lambda: None)
+        slam.set()
+        time.sleep(0.3)
+        stopped = target.available()
+    assert_that(
+        (live, stopped),
+        equal_to((True, False)),
+        "background callbacks did not distinguish live and stopped TF",
+    )

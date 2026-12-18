@@ -5,7 +5,7 @@ from typing import final, override
 
 import mujoco
 import numpy as np
-from geometry_msgs.msg import (  # type: ignore[import-untyped]  # ROS generates message modules without types
+from geometry_msgs.msg import (
     Point,
     Pose,
     PoseWithCovariance,

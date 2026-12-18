@@ -3,11 +3,11 @@
 import os
 import secrets
 import signal
-import subprocess
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import final
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol, final, override
 
 import pytest
 import rclpy
@@ -20,30 +20,46 @@ from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import LaserScan
 from tf2_msgs.msg import TFMessage
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+class _Depth(Protocol):
+    """Drive the input streams of a depth relay."""
+
+    def wait(self, duration: float) -> None: ...
+    def advance(self, ms: int) -> None: ...
+    def scan(self, ms: int, frame: str = "camera") -> None: ...
+    def transform(self, ms: int, frame: str = "camera") -> None: ...
+    def connect(self, readings: list[int]) -> None: ...
+
 
 @final
 @dataclass(frozen=True)
-class Stream:
+class Stream(_Depth):
     """Publish depth frames, transforms and simulation time independently."""
 
-    node: Node
-    clocks: Publisher
-    frames: Publisher
-    transforms: Publisher
+    _node: Node
+    _clocks: Publisher
+    _frames: Publisher
+    _transforms: Publisher
 
+    @override
     def wait(self, duration: float) -> None:
         """Service callbacks for a bounded wall interval."""
         deadline = time.monotonic() + duration
         while time.monotonic() < deadline:
-            rclpy.spin_once(self.node, timeout_sec=0.01)
+            rclpy.spin_once(self._node, timeout_sec=0.01)
 
+    @override
     def advance(self, ms: int) -> None:
         """Set simulated time in milliseconds."""
         clock = Clock(clock=Time(nanoseconds=ms * 1_000_000).to_msg())
         for _ in range(6):
-            self.clocks.publish(clock)
+            self._clocks.publish(clock)
             self.wait(0.01)
 
+    @override
     def scan(self, ms: int, frame: str = "camera") -> None:
         """Send a depth scan stamped at capture."""
         scan = LaserScan(
@@ -55,20 +71,25 @@ class Stream:
         )
         scan.header.frame_id = frame
         scan.header.stamp = Time(nanoseconds=ms * 1_000_000).to_msg()
-        self.frames.publish(scan)
+        self._frames.publish(scan)
 
+    @override
     def transform(self, ms: int, frame: str = "camera") -> None:
         """Supply the camera pose at the specified time."""
         pose = TransformStamped(child_frame_id=frame)
         pose.header.frame_id = "odom"
         pose.header.stamp = Time(nanoseconds=ms * 1_000_000).to_msg()
         pose.transform.rotation.w = 1.0
-        self.transforms.publish(TFMessage(transforms=[pose]))
+        self._transforms.publish(TFMessage(transforms=[pose]))
 
+    @override
     def connect(self, readings: list[int]) -> None:
         """Confirm end-to-end delivery without priming the camera TF history."""
         for stamp in range(5_000, 5_025):
-            self._probe(stamp)
+            self.advance(10_000)
+            self.transform(stamp, "probe")
+            self.scan(stamp, "probe")
+            self.wait(0.06)
             if readings:
                 self.advance(10_000)
                 readings.clear()
@@ -76,14 +97,10 @@ class Stream:
         message = "The scan relay did not forward a probe frame"
         raise TimeoutError(message)
 
-    def _probe(self, stamp: int) -> None:
-        self.advance(10_000)
-        self.transform(stamp, "probe")
-        self.scan(stamp, "probe")
-        self.wait(0.06)
 
+def channel(node: Node, received: list[int]) -> Stream:
+    """Record relayed timestamps while publishing independent inputs."""
 
-def _stream(node: Node, received: list[int]) -> Stream:
     def record(scan: LaserScan) -> None:
         received.append(Time.from_msg(scan.header.stamp).nanoseconds)
 
@@ -96,10 +113,19 @@ def _stream(node: Node, received: list[int]) -> Stream:
     )
 
 
-def _launch(domain: int) -> subprocess.Popen[bytes]:
-    return subprocess.Popen(
+def launch(domain: int) -> int:
+    """Start the compiled relay on the probe's ROS domain."""
+    executable = os.environ.get(
+        "SLAM_SCAN",
+        str(
+            Path(__file__).resolve().parents[3]
+            / "build/robocell_scan/slam_scan"
+        ),
+    )
+    return os.posix_spawn(
+        executable,
         [
-            os.environ["SLAM_SCAN"],
+            executable,
             "--ros-args",
             "--log-level",
             "fatal",
@@ -108,44 +134,55 @@ def _launch(domain: int) -> subprocess.Popen[bytes]:
             "-p",
             "transform_timeout:=0.6",
         ],
-        env={**os.environ, "ROS_DOMAIN_ID": str(domain)},
+        {**os.environ, "ROS_DOMAIN_ID": str(domain)},
     )
 
 
 @pytest.fixture
 def transport() -> Iterator[Node]:
     """Isolate the relay and probe on a shared ROS domain."""
-    domain = secrets.randbelow(102)
-    rclpy.init(domain_id=domain)
+    rclpy.init(domain_id=secrets.randbelow(102))
     node = rclpy.create_node(f"probe{secrets.token_hex(4)}")
     try:
         yield node
     finally:
-        node.destroy_node()
+        destroy: Callable[[], None] = node.destroy_node
+        destroy()
         rclpy.shutdown()
 
 
-def _stop(process: subprocess.Popen[bytes]) -> None:
-    process.send_signal(signal.SIGINT)
-    try:
-        process.wait(timeout=3)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait(timeout=1)
-        raise
+def exited(process: int, duration: float) -> bool:
+    """Reap the relay within a bounded interval."""
+    deadline = time.monotonic() + duration
+    while time.monotonic() < deadline:
+        if os.waitpid(process, os.WNOHANG)[0]:
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def stop(process: int) -> None:
+    """Interrupt the relay and kill it if graceful shutdown stalls."""
+    os.kill(process, signal.SIGINT)
+    if not exited(process, 3):
+        os.kill(process, signal.SIGKILL)
+        message = f"Relay {process} did not stop after SIGINT"
+        if not exited(process, 1):
+            message = f"Relay {process} did not exit after SIGKILL"
+        raise TimeoutError(message)
 
 
 @pytest.fixture
 def relay(transport: Node) -> Iterator[tuple[Stream, list[int]]]:
     """Start the compiled relay for one timing sequence."""
     readings: list[int] = []
-    stream = _stream(transport, readings)
-    process = _launch(transport.context.get_domain_id())
+    stream = channel(transport, readings)
+    process = launch(transport.context.get_domain_id())
     try:
         stream.connect(readings)
         yield stream, readings
     finally:
-        _stop(process)
+        stop(process)
 
 
 @pytest.mark.parametrize("step", [0, 40], ids=["pause", "slow"])
@@ -165,7 +202,7 @@ def test_wall_time_cannot_expire_a_fresh_scan(
     assert_that(
         readings,
         equal_to([10_000_000_000]),
-        "a simulation pause expired a fresh depth frame",
+        "a fresh frame did not survive a simulation pause",
     )
 
 
@@ -183,7 +220,7 @@ def test_a_missing_transform_cannot_block_a_newer_scan(
     assert_that(
         readings,
         equal_to([10_000_000_000]),
-        "an earlier missing transform blocked or followed a usable scan",
+        "the relay did not discard only the unusable scan",
     )
 
 
@@ -202,11 +239,11 @@ def test_a_transform_after_the_deadline_cannot_revive_a_scan(
     assert_that(
         readings,
         equal_to([10_701_000_000]),
-        "an expired scan survived a simulation time jump",
+        "the relay did not discard the expired scan",
     )
 
 
-def _delayed(stream: Stream, ms: int) -> None:
+def delayed(stream: Stream, ms: int) -> None:
     """Deliver a delayed image while only a past pose is available."""
     stream.transform(9_990)
     stream.advance(10_000 + ms)
@@ -221,7 +258,7 @@ def test_sensor_latency_does_not_consume_the_transform_deadline(
 ) -> None:
     """Delay acquisition delivery and the later TF independently."""
     stream, readings = relay
-    _delayed(stream, delay)
+    delayed(stream, delay)
     stream.advance(10_000 + delay * 2)
     early = list(readings)
     stream.transform(10_010)
@@ -229,7 +266,7 @@ def test_sensor_latency_does_not_consume_the_transform_deadline(
     assert_that(
         (early, readings),
         equal_to(([], [10_000_000_000])),
-        "the relay used an earlier pose or expired the frame before TF arrived",
+        "the relay did not wait for a valid camera pose",
     )
 
 
@@ -248,7 +285,7 @@ def test_late_scans_cannot_rewind_published_time(
     assert_that(
         readings,
         equal_to([10_000_000_000]),
-        "a late scan moved navigation time backwards",
+        "navigation time did not advance monotonically",
     )
 
 
@@ -267,7 +304,7 @@ def test_a_clock_reset_discards_only_the_previous_run(
     assert_that(
         readings,
         equal_to([1_000_000_000]),
-        "the relay mixed queued frames from distinct clock epochs",
+        "the relay did not clear the old clock epoch",
     )
 
 
@@ -285,5 +322,5 @@ def test_a_ready_older_scan_preserves_a_newer_pending_frame(
     assert_that(
         readings,
         equal_to([9_900_000_000, 10_000_000_000]),
-        "publishing a late frame discarded a newer pending observation",
+        "the newer pending frame did not survive the late one",
     )

@@ -20,7 +20,7 @@ def test_clocked_publishes_the_time_of_the_simulation() -> None:
     messages: list[Any] = []
     count = secrets.SystemRandom().randint(2, 900)
     mujoco.mj_step(model, data, nstep=count)
-    Clocked(data, Kept(messages)).publish()
+    Clocked(data, Kept(messages.append)).publish()
     assert_that(
         messages[-1].clock.sec + messages[-1].clock.nanosec * 1e-9,
         close_to(count * model.opt.timestep, 1e-9),
@@ -37,7 +37,7 @@ def test_clocked_publishes_once_per_call() -> None:
     messages: list[Any] = []
     count = secrets.SystemRandom().randint(2, 300)
     for _ in range(count):
-        Clocked(data, Kept(messages)).publish()
+        Clocked(data, Kept(messages.append)).publish()
     assert_that(
         len(messages),
         equal_to(count),

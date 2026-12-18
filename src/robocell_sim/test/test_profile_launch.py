@@ -2,9 +2,8 @@
 
 import os
 from collections import Counter
-from dataclasses import dataclass
 from pathlib import Path
-from typing import final
+from typing import TypedDict, final
 
 import pytest
 from hamcrest import assert_that, equal_to, has_entries
@@ -21,10 +20,11 @@ from launch_ros.actions.load_composable_nodes import (
 )
 from launch_ros.descriptions import ComposableNode
 
-from test.workshop import arguments
+from test.test_workshop import arguments
 
 
-def _index(directory: Path, patch: pytest.MonkeyPatch) -> None:
+def register(directory: Path, patch: pytest.MonkeyPatch) -> None:
+    """Expose the source launch files in a temporary ament index."""
     index = directory / "share/ament_index/resource_index/packages"
     index.mkdir(parents=True)
     (index / "robocell_sim").touch()
@@ -37,26 +37,28 @@ def _index(directory: Path, patch: pytest.MonkeyPatch) -> None:
 
 
 @final
-@dataclass(frozen=True)
-class Graph:
-    """Started executables, components and effective RTAB-Map string parameters."""
+class Graph(TypedDict):
+    """Executables and effective mapping parameters observed at launch."""
 
     nodes: list[str]
     parameters: dict[str, str]
     odometry: dict[str, str]
 
 
-def _components(
+def record_components(
     context: LaunchContext, descriptions: list[ComposableNode], graph: Graph
 ) -> None:
+    """Capture component names and mapping parameters."""
     for description in descriptions:
         request = get_composable_node_load_request(description, context)
         if request is None:
             continue
-        graph.nodes.append(request.node_name)
+        graph["nodes"].append(request.node_name)
         if request.node_name in {"rtabmap", "rgbd_odometry"}:
             target = (
-                graph.parameters if request.node_name == "rtabmap" else graph.odometry
+                graph["parameters"]
+                if request.node_name == "rtabmap"
+                else graph["odometry"]
             )
             target.update(
                 (param.name, param.value.string_value)
@@ -67,12 +69,18 @@ def _components(
 @pytest.fixture
 def graph(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Graph:
     """Observe resolved launch actions without creating ROS processes."""
-    _index(tmp_path, monkeypatch)
-    result = Graph([], {}, {})
+    register(tmp_path, monkeypatch)
+    result = Graph(nodes=[], parameters={}, odometry={})
+    instrument(monkeypatch, result)
+    return result
+
+
+def instrument(monkeypatch: pytest.MonkeyPatch, result: Graph) -> None:
+    """Capture nodes before ROS starts their processes."""
     initialize = LoadComposableNodes.__init__
 
     def process(node: Node, context: LaunchContext) -> None:
-        result.nodes.append(
+        result["nodes"].append(
             perform_substitutions(
                 context,
                 normalize_to_list_of_substitutions(node.node_executable),
@@ -93,7 +101,7 @@ def graph(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Graph:
         monkeypatch.setattr(
             action,
             "execute",
-            lambda context: _components(
+            lambda context: record_components(
                 context, composable_node_descriptions, result
             ),
         )
@@ -101,10 +109,10 @@ def graph(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Graph:
     monkeypatch.setattr(Node, "execute", process)
     monkeypatch.setattr(LifecycleNode, "execute", process)
     monkeypatch.setattr(LoadComposableNodes, "__init__", load)
-    return result
 
 
-def _visit(mode: str, options: dict[str, str]) -> None:
+def visit(mode: str, options: dict[str, str]) -> None:
+    """Evaluate a profile with the specified launch arguments."""
     context = LaunchContext()
     context.launch_configurations.update(options)
     source = AnyLaunchDescriptionSource(
@@ -135,9 +143,9 @@ def test_invalid_profiles_cannot_start_nodes(
 ) -> None:
     """Reject the conflict before launching the simulator or a component."""
     with pytest.raises(RuntimeError, match=error):
-        _visit(mode, options)
+        visit(mode, options)
     assert_that(
-        graph.nodes, equal_to([]), "a node started before profile validation"
+        graph["nodes"], equal_to([]), "node startup did not wait for validation"
     )
 
 
@@ -162,11 +170,11 @@ def test_workshop_profiles_start_each_required_node_once(
     expected: tuple[int, ...],
     graph: Graph,
 ) -> None:
-    """Feed the actual shell arguments into ROS to inspect the effective graph."""
+    """Resolve the ROS graph using shell arguments."""
     mode, _ = profile
     launch, options = arguments(tmp_path, *profile)
-    _visit(launch, options)
-    counts = Counter(graph.nodes)
+    visit(launch, options)
+    counts = Counter(graph["nodes"])
     assert_that(
         (
             counts["main.py"],
@@ -184,7 +192,7 @@ def test_workshop_profiles_start_each_required_node_once(
             ),
         ),
         equal_to((1, 0, int(mode != "workshop"), expected)),
-        f"the {mode} profile did not start the expected nodes in {graph.nodes}",
+        f"{mode} did not start the expected nodes in {graph['nodes']}",
     )
 
 
@@ -194,15 +202,15 @@ def test_disabling_the_relay_preserves_depth_registration(
     graph: Graph,
 ) -> None:
     """Keep depth registration active when frames bypass the relay."""
-    _visit("follow", {"camera_relay": "false", feature: "true"})
+    visit("follow", {"camera_relay": "false", feature: "true"})
     assert_that(
         (
-            graph.nodes.count("camera_relay"),
-            graph.nodes.count("register_node"),
-            graph.nodes.count("rtabmap"),
+            graph["nodes"].count("camera_relay"),
+            graph["nodes"].count("register_node"),
+            graph["nodes"].count("rtabmap"),
         ),
         equal_to((0, 1, 1)),
-        "disabling the relay removed registration or RTAB-Map",
+        "registration and RTAB-Map did not survive relay removal",
     )
 
 
@@ -215,9 +223,9 @@ def test_follow_selects_the_requested_database_mode(
     graph: Graph,
 ) -> None:
     """Use a fixed map for localization and keep mapping during recovery."""
-    _visit("follow", {feature: "true"})
+    visit("follow", {feature: "true"})
     assert_that(
-        graph.parameters["Mem/IncrementalMemory"],
+        graph["parameters"]["Mem/IncrementalMemory"],
         equal_to(incremental),
         "RTAB-Map did not receive the selected database mode",
     )
@@ -227,9 +235,9 @@ def test_rgbd_odometry_tracks_multiscale_corners_between_depth_frames(
     graph: Graph,
 ) -> None:
     """Keep enough matches when the pallet hides the floor during retreat."""
-    _visit("follow", {"slam": "true", "visual_fusion": "true"})
+    visit("follow", {"slam": "true", "visual_fusion": "true"})
     assert_that(
-        graph.odometry,
+        graph["odometry"],
         has_entries(
             {
                 "Odom/Strategy": "1",
@@ -248,9 +256,9 @@ def test_rgbd_odometry_tracks_multiscale_corners_between_depth_frames(
 
 @pytest.mark.parametrize("mode", ["workshop", "mapping", "follow"])
 def test_ros_defaults_to_the_depth_camera(mode: str, graph: Graph) -> None:
-    """The simulator starts without a separate range driver on every entry point."""
-    _visit(mode, {})
-    counts = Counter(graph.nodes)
+    """Use the depth camera at every entry point."""
+    visit(mode, {})
+    counts = Counter(graph["nodes"])
     assert_that(
         (counts["lidar.py"], counts["depth_scan"], counts["rtabmap"]),
         equal_to((0, int(mode != "workshop"), int(mode == "mapping"))),
@@ -274,11 +282,11 @@ def test_depth_cloud_mapping_limits_correspondences_during_in_place_turns(
     options = {"depth_cloud": "false" if mode == "planar" else "true"}
     if mode in {"recover", "localize"}:
         options[mode] = "true"
-    _visit("mapping", options)
+    visit("mapping", options)
     assert_that(
         (
-            graph.parameters["Icp/MaxCorrespondenceDistance"],
-            graph.parameters["Icp/PointToPlane"],
+            graph["parameters"]["Icp/MaxCorrespondenceDistance"],
+            graph["parameters"]["Icp/PointToPlane"],
         ),
         equal_to((distance, planes)),
         f"the {mode} profile did not select the expected cloud registration",
@@ -290,9 +298,9 @@ def test_cube_mapping_rejects_an_inconsistent_loop_after_home(
 ) -> None:
     """A false closure after Home had a normalized error of 2.89."""
     launch, settings = arguments(tmp_path, "cube", "")
-    _visit(launch, settings)
+    visit(launch, settings)
     assert_that(
-        graph.parameters.get("RGBD/OptimizeMaxError"),
+        graph["parameters"].get("RGBD/OptimizeMaxError"),
         equal_to("2.0"),
         "the cube profile did not bound the graph error after loop closure",
     )
@@ -300,9 +308,9 @@ def test_cube_mapping_rejects_an_inconsistent_loop_after_home(
 
 def test_recovery_cannot_start_a_disconnected_cloud_map(graph: Graph) -> None:
     """A local closure in an isolated graph erased 0.96 m of correction."""
-    _visit("follow", {"depth_cloud": "true", "recover": "true"})
+    visit("follow", {"depth_cloud": "true", "recover": "true"})
     assert_that(
-        graph.parameters.get("Rtabmap/StartNewMapOnLoopClosure"),
+        graph["parameters"].get("Rtabmap/StartNewMapOnLoopClosure"),
         equal_to("true"),
         "mapping did not require a link to the recovered map",
     )
@@ -310,9 +318,9 @@ def test_recovery_cannot_start_a_disconnected_cloud_map(graph: Graph) -> None:
 
 def test_recovery_rejects_inconsistent_cloud_links(graph: Graph) -> None:
     """A match with 18 inliers produced a 0.31 m translation error."""
-    _visit("follow", {"depth_cloud": "true", "recover": "true"})
+    visit("follow", {"depth_cloud": "true", "recover": "true"})
     assert_that(
-        graph.parameters,
+        graph["parameters"],
         has_entries({"Vis/EstimationType": "0", "Vis/InlierDistance": "0.015"}),
         "recovery did not check correspondence distances in both depth frames",
     )
@@ -320,9 +328,9 @@ def test_recovery_rejects_inconsistent_cloud_links(graph: Graph) -> None:
 
 def test_recovery_can_reopen_an_existing_cloud_map(graph: Graph) -> None:
     """A graph error ratio of 2.83 blocked a correct 249-inlier match at 2.0."""
-    _visit("follow", {"depth_cloud": "true", "recover": "true"})
+    visit("follow", {"depth_cloud": "true", "recover": "true"})
     assert_that(
-        graph.parameters["RGBD/OptimizeMaxError"],
+        graph["parameters"]["RGBD/OptimizeMaxError"],
         equal_to("3.0"),
         "recovery did not keep the original graph error limit for old maps",
     )
@@ -330,9 +338,9 @@ def test_recovery_can_reopen_an_existing_cloud_map(graph: Graph) -> None:
 
 def test_recovery_detects_multiscale_cloud_features(graph: Graph) -> None:
     """The stored visual words yielded only 16 matches for a 17-inlier link."""
-    _visit("follow", {"depth_cloud": "true", "recover": "true"})
+    visit("follow", {"depth_cloud": "true", "recover": "true"})
     assert_that(
-        graph.parameters,
+        graph["parameters"],
         has_entries(
             {
                 "RGBD/MaxOdomCacheSize": "0",
@@ -351,9 +359,9 @@ def test_recovery_rechecks_older_cloud_maps_with_current_features(
     graph: Graph,
 ) -> None:
     """An old map supplied too few matches with a different detector."""
-    _visit("follow", {"depth_cloud": "true", "recover": "true"})
+    visit("follow", {"depth_cloud": "true", "recover": "true"})
     assert_that(
-        graph.parameters.get("RGBD/LoopClosureReextractFeatures"),
+        graph["parameters"].get("RGBD/LoopClosureReextractFeatures"),
         equal_to("true"),
         "recovery did not recalculate features for the stored keyframe",
     )
@@ -371,12 +379,12 @@ def test_other_profiles_keep_their_graph_policy(
     feature: str, cloud: str, limit: str, graph: Graph
 ) -> None:
     """Only depth recovery needs to anchor a new mapping session."""
-    _visit("follow", {"depth_cloud": cloud, feature: "true"})
+    visit("follow", {"depth_cloud": cloud, feature: "true"})
     assert_that(
         (
-            graph.parameters.get("RGBD/MaxOdomCacheSize"),
-            graph.parameters["RGBD/OptimizeMaxError"],
-            graph.parameters.keys()
+            graph["parameters"].get("RGBD/MaxOdomCacheSize"),
+            graph["parameters"]["RGBD/OptimizeMaxError"],
+            graph["parameters"].keys()
             & {
                 "Kp/DetectorStrategy",
                 "Vis/FeatureType",

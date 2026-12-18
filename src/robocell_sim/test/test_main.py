@@ -10,7 +10,7 @@ import pytest
 from hamcrest import assert_that, equal_to
 
 from test.booted import Booted
-from test.interrupted import interrupted
+from test.interrupted import Interrupted
 
 
 @pytest.mark.parametrize(
@@ -56,7 +56,7 @@ def test_main_cannot_depend_on_can() -> None:
         "import can\n"
         in (Path(__file__).parents[1] / "robocell_sim/main.py").read_text(),
         equal_to(obj=False),
-        "simulator still imports the removed CAN transport",
+        "the simulator did not remove the CAN import",
     )
 
 
@@ -67,7 +67,7 @@ def test_main_keeps_ros_alive_until_the_last_frame_finishes(
     """Stop between frames even when interrupted during publication."""
     context = multiprocessing.get_context("spawn")
     published = context.Event()
-    process = context.Process(target=interrupted, args=(number, published))
+    process = context.Process(target=Interrupted(number, published))
     process.start()
     process.join(timeout=12)
     if process.is_alive():

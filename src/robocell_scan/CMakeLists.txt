@@ -25,7 +25,7 @@ install(TARGETS slam_scan DESTINATION lib/${PROJECT_NAME})
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_cmake_pytest REQUIRED)
-  ament_add_pytest_test(test_scan test/scan.py TIMEOUT 45
+  ament_add_pytest_test(test_scan test/test_scan.py TIMEOUT 45
     ENV "SLAM_SCAN=$<TARGET_FILE:slam_scan>")
   find_package(class_loader REQUIRED)
   ament_add_gtest(test_depth test/depth.cpp TIMEOUT 15)

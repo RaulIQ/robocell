@@ -10,6 +10,7 @@ from std_msgs.msg import Header  # type: ignore[import-untyped]  # ROS generates
 
 from robocell_sim.robot.implementations.drive.differential import Differential
 from robocell_sim.robot.implementations.odometry.parked import Parked
+from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.implementations.odometry.updated import Updated
 from robocell_sim.ros.implementations.settings.declared import Declared
 from robocell_sim.ros.implementations.wiring.geared import Geared
@@ -38,7 +39,7 @@ instruments.count(counts)
 pose = instruments.pose()
 updated = Updated(
     counts,
-    [Parked(drive, resolution, (0.0, 0.0, 0.0))],
+    Latest((Parked(drive, resolution, (0.0, 0.0, 0.0)),)),
     child,
     (pose, variances),
 )

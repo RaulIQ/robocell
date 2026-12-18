@@ -1,0 +1,3 @@
+from launch import Substitution
+
+def parse_substitution(string_value: str) -> list[Substitution]: ...

@@ -3,7 +3,7 @@
 import queue
 import secrets
 
-from geometry_msgs.msg import Twist, Vector3  # type: ignore[import-untyped]  # ROS generates message modules without types
+from geometry_msgs.msg import Twist, Vector3
 from hamcrest import assert_that, equal_to, has_entry
 from rclpy.context import Context
 from rclpy.node import Node

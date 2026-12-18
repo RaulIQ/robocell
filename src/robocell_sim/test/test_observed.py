@@ -39,7 +39,14 @@ def test_observed_preserves_frame_and_stamp() -> None:
         k=[180.0, 0.0, 80.0, 0.0, 175.0, 60.0, 0.0, 0.0, 1.0],
     )
     observation, _ = Observed(
-        Detected(cv2.aruco.DICT_4X4_50, 7, Projected((3, 3))), bridge
+        Detected(
+            cv2.aruco.ArucoDetector(
+                cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+            ),
+            7,
+            Projected((3, 3)),
+        ),
+        bridge,
     )(image, depth, calibration)
     assert_that(
         observation.reading(),

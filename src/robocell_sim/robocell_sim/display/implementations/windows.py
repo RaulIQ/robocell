@@ -12,7 +12,7 @@ from robocell_sim.display.implementations.route.window import Window
 if TYPE_CHECKING:
     from argparse import Namespace
     from collections.abc import Generator
-    from multiprocessing.context import BaseContext
+    from multiprocessing.context import ForkContext, SpawnContext
     from multiprocessing.process import BaseProcess
     from multiprocessing.queues import Queue
 
@@ -21,58 +21,71 @@ if TYPE_CHECKING:
     from robocell_sim.display.interfaces.route import Route
     from robocell_sim.display.interfaces.video import Video
 
+    Views = tuple[tuple[Route, ...], tuple[Video, ...]]
+
 
 _T = TypeVar("_T")
 
 
 @final
 @dataclass(frozen=True)
+class _Close:
+    """Bound the lifetime of a preview process."""
+
+    _process: BaseProcess
+
+    def __call__(self) -> None:
+        """Escalate termination when the preview stops responding."""
+        if self._process.is_alive():
+            self._process.terminate()
+            self._process.join(timeout=2)
+        if self._process.is_alive():
+            self._process.kill()
+            self._process.join(timeout=2)
+        self._process.close()
+
+
+@final
+@dataclass(frozen=True)
+class _Channel:
+    """A message queue owned by the simulation."""
+
+    _context: ForkContext | SpawnContext
+    _resources: ExitStack
+
+    def __call__(self, size: int = 0) -> Queue[_T]:
+        """Retire the queue without waiting for undelivered frames."""
+        messages: Queue[_T] = self._context.Queue(size)
+        self._resources.callback(messages.close)
+        messages.cancel_join_thread()
+        return messages
+
+
+@final
+@dataclass(frozen=True)
 class Windows:
-    """Destinations for the enabled simulation previews."""
+    """Preview processes started before ROS."""
 
-    route: Route | None
-    camera: Video | None
+    _options: Namespace
+    _model: mujoco.MjModel
+    _color: tuple[int, int]
+    _context: ForkContext | SpawnContext
 
-
-def _close(process: BaseProcess) -> None:
-    if process.is_alive():
-        process.terminate()
-        process.join(timeout=2)
-    if process.is_alive():
-        process.kill()
-        process.join(timeout=2)
-    process.close()
-
-
-@contextmanager
-def windows(
-    options: Namespace,
-    model: mujoco.MjModel,
-    color: tuple[int, int],
-    context: BaseContext,
-) -> Generator[Windows]:
-    """Start selected windows before ROS and retire their queues on exit."""
-    with ExitStack() as resources:
-
-        def channel(size: int = 0) -> Queue[_T]:
-            messages: Queue[_T] = context.Queue(size)
-            resources.callback(messages.close)
-            messages.cancel_join_thread()
-            return messages
-
-        views = Windows(
-            Window(channel()) if options.route == "true" else None,
-            Screen(channel(2), model, "camera_rgb", color)
-            if options.camera == "true"
-            else None,
-        )
-        _start(views, resources, context)
-        yield views
-
-
-def _start(views: Windows, resources: ExitStack, context: BaseContext) -> None:
-    for view in (views.route, views.camera):
-        if view is not None:
-            process = context.Process(target=view.show, daemon=True)
-            process.start()
-            resources.callback(_close, process)
+    @contextmanager
+    def __call__(self) -> Generator[Views]:
+        """Start selected windows and retire their queues on exit."""
+        with ExitStack() as resources:
+            channel = _Channel(self._context, resources)
+            routes = (
+                (Window(channel()),) if self._options.route == "true" else ()
+            )
+            cameras = (
+                (Screen(channel(2), self._model, "camera_rgb", self._color),)
+                if self._options.camera == "true"
+                else ()
+            )
+            for view in (*routes, *cameras):
+                process = self._context.Process(target=view.show, daemon=True)
+                process.start()
+                resources.callback(_Close(process))
+            yield routes, cameras

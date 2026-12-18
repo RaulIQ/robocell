@@ -9,7 +9,7 @@ from hamcrest import assert_that, equal_to, has_entry
 from rclpy.context import Context
 from rclpy.node import Node
 from robocell_sim.ros.implementations.wiring.geared import Geared
-from sensor_msgs.msg import JointState  # type: ignore[import-untyped]  # ROS generates message modules without types
+from sensor_msgs.msg import JointState
 from std_msgs.msg import Header  # type: ignore[import-untyped]  # ROS generates message modules without types
 
 from test.settled import Settled

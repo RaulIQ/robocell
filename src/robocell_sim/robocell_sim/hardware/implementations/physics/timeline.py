@@ -1,11 +1,11 @@
-"""Wall-clock pacing and the simulated time consumed by each frame."""
+"""The simulated time consumed by each frame."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, final
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
     from threading import Event
 
     import mujoco
@@ -13,36 +13,19 @@ if TYPE_CHECKING:
     from robocell_sim.hardware.interfaces.physics import Physics
 
 
-def frames(
-    period: float,
-    duration: float,
-    now: Callable[[], float],
-    wait: Callable[[float], None],
-) -> Iterator[tuple[float, float]]:
-    """Yield frame starts and wall intervals until the run expires."""
-    previous = beginning = now()
-    while True:
-        current = now()
-        if duration and current - beginning >= duration:
-            return
-        yield current, current - previous
-        previous = current
-        wait(max(0.0, period - (now() - current)))
+@final
+@dataclass(frozen=True)
+class Timeline:
+    """Physics clock with partially consumed wall time."""
 
+    _data: mujoco.MjData
+    _pause: Event
+    _physics: Physics
+    _clock: float
 
-def timeline(
-    data: mujoco.MjData,
-    pause: Event,
-    physics: Physics,
-) -> Callable[[float], float]:
-    """Carry unfinished work forward and discard elapsed time while paused."""
-    clock = data.time
-
-    def advance(elapsed: float) -> float:
-        nonlocal clock
-        previous = data.time
-        clock = previous if pause.is_set() else clock + elapsed
-        physics.advance(clock)
-        return data.time - previous
-
-    return advance
+    def __call__(self, elapsed: float) -> tuple[Timeline, float]:
+        """Carry unfinished work forward and discard time while paused."""
+        previous = self._data.time
+        clock = previous if self._pause.is_set() else self._clock + elapsed
+        self._physics.advance(clock)
+        return replace(self, _clock=clock), self._data.time - previous

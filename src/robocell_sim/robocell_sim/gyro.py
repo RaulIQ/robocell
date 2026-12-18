@@ -14,8 +14,9 @@ from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.imu.calibrated import (
     Calibrated,
     String,
-    zeroed,
 )
+from robocell_sim.ros.implementations.imu.interval import Interval
+from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.implementations.settings.declared import Declared
 from robocell_sim.ros.interfaces.calibration import Imu, JointState
 
@@ -59,7 +60,7 @@ calibration = Calibrated(
     Timed(node),
     (limits, thresholds, names),
     (topic, status, log),
-    [(zeroed(limits), "", -1, False)],
+    Latest(((Interval(limits)(), "", -1, False),)),
 )
 feedback = JointState()
 status.publish(String(data="calibrating"))

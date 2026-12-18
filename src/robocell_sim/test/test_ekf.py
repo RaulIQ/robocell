@@ -15,7 +15,11 @@ def test_ekf_fuses_wheel_velocities_without_reusing_their_pose() -> None:
     assert_that(
         (
             config["odom0"],
-            [index for index, value in enumerate(config["odom0_config"]) if value],
+            [
+                index
+                for index, value in enumerate(config["odom0_config"])
+                if value
+            ],
         ),
         equal_to(("/wheel/odometry", [6, 11])),
         "filter did not select only forward and yaw velocities from the wheels",
@@ -30,7 +34,11 @@ def test_ekf_uses_the_gyro_without_orientation_or_acceleration() -> None:
     assert_that(
         (
             config["imu0"],
-            [index for index, value in enumerate(config["imu0_config"]) if value],
+            [
+                index
+                for index, value in enumerate(config["imu0_config"])
+                if value
+            ],
         ),
         equal_to(("/imu/calibrated", [11])),
         "filter did not select only the yaw rate from the IMU",
@@ -80,7 +88,8 @@ def test_ekf_publishes_the_planar_footprint_transform() -> None:
                 "base_link_frame": "base_footprint",
             }
         ),
-        "filter did not publish the planar footprint transform on simulated time",
+        "filter did not publish the planar footprint transform on "
+        "simulated time",
     )
 
 
@@ -90,7 +99,7 @@ def test_visual_mode_fuses_only_forward_camera_velocity() -> None:
     launch = ElementTree.parse(root / "launch/workshop.launch.xml")
     nodes = launch.findall("./node[@name='ekf_filter_node']")
     visual = {
-        param.get("name"): param.get("value")
+        param.attrib["name"]: param.attrib["value"]
         for param in nodes[1].findall("param")
         if param.get("name") is not None
     }
@@ -102,7 +111,9 @@ def test_visual_mode_fuses_only_forward_camera_velocity() -> None:
             visual["odom1"],
             [
                 index
-                for index, value in enumerate(yaml.safe_load(visual["odom1_config"]))
+                for index, value in enumerate(
+                    yaml.safe_load(visual["odom1_config"])
+                )
                 if value
             ],
         ),
@@ -115,5 +126,5 @@ def test_visual_mode_fuses_only_forward_camera_velocity() -> None:
                 [6],
             )
         ),
-        "visual mode enabled pose or yaw measurements from the camera",
+        "visual mode did not exclude camera pose and yaw",
     )

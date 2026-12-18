@@ -4,14 +4,14 @@ import math
 from dataclasses import dataclass
 from typing import final, override
 
-from geometry_msgs.msg import (  # type: ignore[import-untyped]  # ROS generates message modules without types
+from geometry_msgs.msg import (
     Quaternion,
     Transform,
     TransformStamped,
     Vector3,
 )
 from std_msgs.msg import Header  # type: ignore[import-untyped]  # ROS generates message modules without types
-from tf2_msgs.msg import TFMessage  # type: ignore[import-untyped]  # ROS generates message modules without types
+from tf2_msgs.msg import TFMessage
 
 from robocell_sim.hardware.interfaces.report import Report
 from robocell_sim.robot.interfaces.travel import Travel

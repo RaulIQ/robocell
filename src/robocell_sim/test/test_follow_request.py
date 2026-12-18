@@ -3,7 +3,7 @@
 import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
-from robocell_sim.robot.interfaces.pursuing import Decision, Outcome, Stage
+from robocell_sim.robot.interfaces.pursuing import Decision, Stage
 from robocell_sim.ros.implementations.command.requested import Requested
 from robocell_sim.ros.messages import PoseStamped
 
@@ -15,39 +15,58 @@ from robocell_sim.ros.messages import PoseStamped
 def test_stop_cannot_restart_follow_when_the_cube_reappears(
     stage: Stage, immediate: Decision
 ) -> None:
+    """Stop cannot restart follow when the cube reappears."""
     request = Requested(
         Pursuit(_intent="follow", _stage=stage, _visible=stage != "idle")
     )
     stopped = request.toggle()
-    result = Outcome(stopped.pursuit.goal("idle"), "ended")
+    result = (stopped.snapshot()[0].response().goal("idle"), "ended", False)
     ended = stopped.goal(result).offer(PoseStamped(), search=False)
     assert_that(
-        (stopped.pursuit.decision(), ended.pursuit.decision()),
+        (
+            stopped.snapshot()[0].status().decision(),
+            ended.snapshot()[0].status().decision(),
+        ),
         equal_to((immediate, "wait")),
         "Stop did not cancel Follow or a new sighting restarted it",
     )
 
 
 def test_losing_the_target_cannot_erase_the_latest_timestamp() -> None:
-    request = Requested(Pursuit(_intent="follow", _stage="idle", _visible=False))
+    """Losing the target cannot erase the latest timestamp."""
+    request = Requested(
+        Pursuit(_intent="follow", _stage="idle", _visible=False)
+    )
     observed = PoseStamped()
     observed.header.stamp.sec = 11
     lost = request.offer(observed, search=False).lose("lost")
     assert_that(
         lost.offer(PoseStamped(), search=True),
         equal_to(lost),
-        "a delayed viewpoint replaced the last sighting after loss",
+        "the last sighting did not survive a late viewpoint",
     )
 
 
 def test_operator_cancellation_cannot_leave_a_search_goal_active() -> None:
-    request = Requested(Pursuit(_intent="follow", _stage="idle", _visible=False))
+    """Operator cancellation cannot leave a search goal active."""
+    request = Requested(
+        Pursuit(_intent="follow", _stage="idle", _visible=False)
+    )
     visible = request.offer(PoseStamped(), search=False)
     offered = visible.offer(PoseStamped(), search=True)
-    search = offered.goal(offered.pursuit.event("sent").pursuit.event("accepted"))
+    search = offered.goal(
+        offered.snapshot()[0]
+        .response()
+        .event("sent")[0]
+        .response()
+        .event("accepted")
+    )
     canceled = search.toggle().offer(PoseStamped(), search=True)
     assert_that(
-        (canceled.pursuit.decision(), canceled.pursuit.goal("idle").decision()),
+        (
+            canceled.snapshot()[0].status().decision(),
+            canceled.snapshot()[0].response().goal("idle").status().decision(),
+        ),
         equal_to(("cancel", "wait")),
-        "operator cancellation left a viewpoint active or restarted the search",
+        "cancellation did not stop the viewpoint search",
     )

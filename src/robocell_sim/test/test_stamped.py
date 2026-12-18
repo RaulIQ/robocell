@@ -1,6 +1,6 @@
 """Keyboard input retains its source wall age across the ROS boundary."""
 
-from geometry_msgs.msg import Twist, TwistStamped, Vector3  # type: ignore[import-untyped]  # ROS generates message modules without types
+from geometry_msgs.msg import Twist, TwistStamped, Vector3
 from hamcrest import assert_that, equal_to
 from rclpy.time import Time
 from robocell_sim.ros.implementations.command.stamped import Stamped

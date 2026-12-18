@@ -3,75 +3,106 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from math import isfinite
-from typing import final
+from typing import Protocol, Self, final, override
+
+_LIFETIME = 0.65
+_INLIERS = 20
+_SPEED = 0.6
+_VARIANCE = 0.005
+_TRAVEL = 0.1
+_TURN = 0.2
+_STOPS = 2
+_SKEW = 0.05
+
+
+class _Motion(Protocol):
+    """Velocity evidence for detecting wheel slip."""
+
+    def trusted(self, age: float, inliers: int, *, lost: bool) -> bool: ...
+    def stopped(self, visual: Self, *, noisy: bool = False) -> bool: ...
+    def age(self, now: Self) -> float: ...
+    def slip(
+        self, history: Sequence[Self], evidence: Sequence[Self]
+    ) -> tuple[Self, ...]: ...
+    def variance(self, evidence: Sequence[Self]) -> float: ...
 
 
 @final
 @dataclass(frozen=True)
-class Velocity:
+class Velocity(_Motion):
     """Longitudinal and angular motion measured at one sensor timestamp."""
 
-    stamp: float
-    forward: float
-    yaw: float
-    variance: float
+    _stamp: float
+    _forward: float
+    _yaw: float
+    _variance: float
+
+    @override
+    def trusted(self, age: float, inliers: int, *, lost: bool) -> bool:
+        """Accept recent bounded motion after successful registration."""
+        return (
+            0 <= age <= _LIFETIME
+            and not lost
+            and inliers >= _INLIERS
+            and isfinite(self._forward)
+            and abs(self._forward) <= _SPEED
+            and isfinite(self._yaw)
+            and 0 < self._variance <= _VARIANCE
+        )
+
+    @override
+    def stopped(self, visual: Self, *, noisy: bool = False) -> bool:
+        """Detect wheel travel without corresponding visual motion."""
+        limit = self._forward / 2 if noisy else 0.04
+        return (
+            self._forward >= _TRAVEL
+            and abs(self._yaw) < _TURN
+            and abs(visual._forward) < limit
+            and abs(visual._yaw) < _TURN
+        )
+
+    @override
+    def age(self, now: Self) -> float:
+        """Measure the sample age on the sensor clock."""
+        return now._stamp - self._stamp
+
+    @override
+    def slip(
+        self, history: Sequence[Self], evidence: Sequence[Self]
+    ) -> tuple[Self, ...]:
+        """Pair a capture with the last wheel sample and retain stops."""
+        wheels = [sample for sample in history if sample.age(self) >= 0]
+        if not wheels or wheels[-1].age(self) >= _SKEW:
+            return ()
+        wheel = wheels[-1]
+        recent = tuple(
+            item for item in evidence if 0 <= item.age(self) <= _LIFETIME
+        )
+        stops: tuple[Self, ...] = ()
+        if wheel.stopped(self):
+            stops = (*recent[-1:], self)
+        elif _Stops(recent)(wheel) and wheel.stopped(self, noisy=True):
+            stops = recent
+        return stops
+
+    @override
+    def variance(self, evidence: Sequence[Self]) -> float:
+        """Restore wheel weight as soon as recent slip evidence expires."""
+        if _Stops(evidence)(self):
+            return max(self._variance, 1.0)
+        return self._variance
 
 
-def fresh(age: float) -> bool:
-    """Bound the age of both visual measurements and retained slip evidence."""
-    return 0 <= age <= 0.65
+@final
+@dataclass(frozen=True)
+class _Stops:
+    """Consecutive stationary observations at the latest wheel time."""
 
+    _evidence: Sequence[Velocity]
 
-def trusted(visual: Velocity, inliers: int, lost: bool) -> bool:
-    """Accept bounded velocity from a successful visual registration."""
-    return (
-        not lost
-        and inliers >= 20
-        and isfinite(visual.forward)
-        and abs(visual.forward) <= 0.6
-        and isfinite(visual.yaw)
-        and 0 < visual.variance <= 0.005
-    )
-
-
-def stopped(wheel: Velocity, visual: Velocity, *, limit: float = 0.04) -> bool:
-    """Detect straight wheel travel with visual speed below the given limit."""
-    return (
-        wheel.forward >= 0.1
-        and abs(wheel.yaw) < 0.2
-        and abs(visual.forward) < limit
-        and abs(visual.yaw) < 0.2
-    )
-
-
-def confirmed(wheel: Velocity, evidence: Sequence[Velocity]) -> bool:
-    """Require two stops that still describe the current motion."""
-    return len(evidence) == 2 and all(
-        fresh(wheel.stamp - visual.stamp) and stopped(wheel, visual)
-        for visual in evidence
-    )
-
-
-def slip(
-    history: Sequence[Velocity], evidence: tuple[Velocity, ...], visual: Velocity
-) -> tuple[Velocity, ...]:
-    """Pair a capture with the last wheel sample and retain consecutive stops."""
-    wheel = next(
-        (sample for sample in reversed(history) if sample.stamp <= visual.stamp),
-        None,
-    )
-    if wheel is None or visual.stamp - wheel.stamp >= 0.05:
-        return ()
-    recent = tuple(item for item in evidence if fresh(visual.stamp - item.stamp))
-    if stopped(wheel, visual):
-        return (*recent[-1:], visual)
-    if confirmed(wheel, recent) and stopped(wheel, visual, limit=wheel.forward / 2):
-        return recent
-    return ()
-
-
-def wheel_variance(wheel: Velocity, evidence: Sequence[Velocity]) -> float:
-    """Restore ordinary wheel weight as soon as recent slip evidence expires."""
-    if confirmed(wheel, evidence):
-        return max(wheel.variance, 1.0)
-    return wheel.variance
+    def __call__(self, wheel: Velocity) -> bool:
+        """Require two stops that still describe the current motion."""
+        return len(self._evidence) == _STOPS and all(
+            0 <= visual.age(wheel) <= _LIFETIME and wheel.stopped(visual)
+            for visual in self._evidence
+        )

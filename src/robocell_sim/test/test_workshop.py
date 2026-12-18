@@ -17,7 +17,60 @@ from hamcrest import (
     less_than,
 )
 
-from test.workshop import commands, run
+
+def commands(tmp_path: Path) -> Path:
+    """Create commands that capture launch arguments without starting ROS."""
+    executables = tmp_path / "bin"
+    executables.mkdir()
+    (executables / "python").write_text("#!/bin/bash\nexit 0\n")
+    (executables / "ros2").write_text(
+        '#!/bin/bash\nprintf \'%s\\n\' "$@" > "$CAPTURE"\n'
+    )
+    (executables / "mktemp").write_text(
+        "#!/bin/bash\nexec /usr/bin/mktemp "
+        '--tmpdir="$CAPTURE_DIR" database.XXXXXX\n'
+    )
+    for executable in executables.iterdir():
+        executable.chmod(0o755)
+    return executables
+
+
+def arguments(
+    directory: Path, mode: str, feature: str
+) -> tuple[str, dict[str, str]]:
+    """Collect arguments including cube defaults and database selection."""
+    capture = directory / "launch"
+    database = directory / "map.db"
+    if feature == "localize":
+        database.write_bytes(b"map")
+    environment = {
+        **os.environ,
+        "PATH": f"{commands(directory)}:{os.environ['PATH']}",
+        "CAPTURE": str(capture),
+        "ROBOCELL_MODE": mode,
+        "ROBOCELL_LOCALIZE": str(feature == "localize").lower(),
+        "ROBOCELL_RECOVER": str(feature == "recover").lower(),
+        "ROBOCELL_RTABMAP_DATABASE": str(database),
+    }
+    run(environment)
+    _, _, launch, *options = capture.read_text().splitlines()
+    return launch.removesuffix(".launch.xml"), dict(
+        argument.split(":=", 1) for argument in options
+    )
+
+
+def run(environment: dict[str, str]) -> None:
+    """Bound the shell invocation without forking the Python interpreter."""
+    script = Path(__file__).parents[3] / "docker/workshop.sh"
+    process = os.posix_spawn(
+        "/usr/bin/timeout",
+        ["timeout", "-k", "2", "10", "/bin/bash", str(script)],
+        environment,
+    )
+    status = os.waitstatus_to_exitcode(os.waitpid(process, 0)[1])
+    if status:
+        message = f"Workshop launcher exited with {status}"
+        raise RuntimeError(message)
 
 
 def test_workshop_walls_close_the_room() -> None:
@@ -55,7 +108,7 @@ def test_workshop_starts_the_robot_clear_of_everything() -> None:
     assert_that(
         [
             pair
-            for pair in data.contact.geom.tolist()
+            for pair in data.contact.geom
             if model.geom("floor").id not in pair
         ],
         equal_to([]),
@@ -98,6 +151,7 @@ def test_landmarks_provide_four_low_distinct_fixtures() -> None:
         for index in range(model.nbody)
         if model.body(index).name.startswith("landmark_")
     ]
+    ceiling = 0.4
     geometries = [
         index
         for index in range(model.ngeom)
@@ -110,7 +164,7 @@ def test_landmarks_provide_four_low_distinct_fixtures() -> None:
             all(
                 0.0
                 < data.geom(index).xpos[2] + model.geom(index).size[2]
-                <= 0.4
+                <= ceiling
                 for index in geometries
             ),
         ),
@@ -146,11 +200,11 @@ def test_landmarks_leave_the_initial_robot_clear() -> None:
     assert_that(
         [
             pair
-            for pair in data.contact.geom.tolist()
+            for pair in data.contact.geom
             if model.geom("floor").id not in pair
         ],
         equal_to([]),
-        "a landmark touched the robot at its starting pose",
+        "the starting pose did not clear the landmark",
     )
 
 
@@ -230,7 +284,7 @@ def test_workshop_preserves_planar_registration_for_existing_maps(
     assert_that(
         (tmp_path / "arguments-0").read_text().splitlines(),
         has_item("depth_cloud:=false"),
-        "existing maps lost their planar scan registration",
+        "existing maps did not retain planar scan registration",
     )
 
 
@@ -249,12 +303,12 @@ def test_workshop_can_continue_an_existing_cloud_map(tmp_path: Path) -> None:
 def test_workshop_can_select_planar_registration_for_a_fresh_map(
     tmp_path: Path,
 ) -> None:
-    """An explicit input selection takes precedence over the fresh-map default."""
+    """Prefer the requested input for a new map."""
     databases(tmp_path, 1, "", "false")
     assert_that(
         (tmp_path / "arguments-0").read_text().splitlines(),
         has_item("depth_cloud:=false"),
-        "fresh mapping ignored the explicit planar registration selection",
+        "fresh mapping did not use the selected planar registration",
     )
 
 

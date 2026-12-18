@@ -2,7 +2,9 @@
 
 from typing import Protocol
 
-from geometry_msgs.msg import Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
+from geometry_msgs.msg import Twist
+
+from robocell_sim.ros.messages import PoseStamped
 
 
 class Goal(Protocol):
@@ -18,4 +20,8 @@ class Goal(Protocol):
 
     def publish(self, moment: float, robot: tuple[float, float, float]) -> None:
         """Send the current target at the given simulation time."""
+        ...
+
+    def send(self, goal: PoseStamped, moment: float) -> None:
+        """Transform a target into the navigation frame."""
         ...

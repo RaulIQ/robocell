@@ -18,16 +18,15 @@ from test.kept import Kept
 class _Reading(Reading):
     """Independent accelerometer and gyroscope readings in SI units."""
 
-    _rate: tuple[float, float, float]
-    _acceleration: tuple[float, float, float]
+    _sample: tuple[tuple[float, float, float], tuple[float, float, float]]
 
     @override
     def rate(self) -> tuple[float, float, float]:
-        return self._rate
+        return self._sample[0]
 
     @override
     def acceleration(self) -> tuple[float, float, float]:
-        return self._acceleration
+        return self._sample[1]
 
 
 def test_inertial_keeps_the_frame_of_the_header() -> None:
@@ -35,10 +34,10 @@ def test_inertial_keeps_the_frame_of_the_header() -> None:
     frame = f"imu_{secrets.token_hex(4)}"
     messages: list[Any] = []
     Inertial(
-        _Reading((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+        _Reading(((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))),
         Header(frame_id=frame),
         (1e-6, 4e-4),
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         messages[-1].header.frame_id,
@@ -51,10 +50,10 @@ def test_inertial_marks_the_orientation_as_unknown() -> None:
     """The board sends no orientation, so its covariance starts with -1."""
     messages: list[Any] = []
     Inertial(
-        _Reading((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+        _Reading(((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))),
         Header(frame_id="imu_link"),
         (1e-6, 4e-4),
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         messages[-1].orientation_covariance[0],
@@ -72,10 +71,10 @@ def test_inertial_carries_the_angular_velocity() -> None:
     )
     messages: list[Any] = []
     Inertial(
-        _Reading(rates, (0.0, 0.0, 0.0)),
+        _Reading((rates, (0.0, 0.0, 0.0))),
         Header(frame_id="imu_link"),
         (1e-6, 4e-4),
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         math.dist(
@@ -100,10 +99,10 @@ def test_inertial_carries_the_linear_acceleration() -> None:
     )
     messages: list[Any] = []
     Inertial(
-        _Reading((0.0, 0.0, 0.0), rates),
+        _Reading(((0.0, 0.0, 0.0), rates)),
         Header(frame_id="imu_link"),
         (1e-6, 4e-4),
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         math.dist(
@@ -125,10 +124,10 @@ def test_inertial_puts_the_variances_on_the_diagonals() -> None:
     accelerometer = secrets.SystemRandom().uniform(1e-6, 1e-2)
     messages: list[Any] = []
     Inertial(
-        _Reading((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+        _Reading(((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))),
         Header(frame_id="imu_link"),
         (gyro, accelerometer),
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         (

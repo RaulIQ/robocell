@@ -25,7 +25,7 @@ if [ "$event" = "PostToolUse" ]; then
     *apply_patch) ;;
     *)
       case "$(field tool_input.file_path)" in
-        *.py|*.toml|*.ini|*.cfg) ;;
+        *.py|*.pyi|*.toml|*.ini|*.cfg) ;;
         *) exit 0 ;;
       esac
       ;;

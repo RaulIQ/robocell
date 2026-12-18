@@ -37,20 +37,24 @@ class Cube(Prop):
     @override
     def move(self, velocity: tuple[float, float], elapsed: float) -> None:
         """Advance a planar command within the scene's prop bounds."""
-        linear, angular = velocity
+        distance, turn = velocity[0] * elapsed, velocity[1] * elapsed
         west, east, south, north = self._data.model.numeric("prop_bounds").data
         position = self._data.mocap_pos[self._index]
         rotation = self._data.mocap_quat[self._index]
         heading = 2 * math.atan2(rotation[3], rotation[0])
-        middle = heading + angular * elapsed / 2
+        middle = heading + turn / 2
         position[0] = max(
-            west, min(east, position[0] + linear * elapsed * math.cos(middle))
+            west, min(east, position[0] + distance * math.cos(middle))
         )
         position[1] = max(
-            south, min(north, position[1] + linear * elapsed * math.sin(middle))
+            south, min(north, position[1] + distance * math.sin(middle))
         )
-        heading += angular * elapsed
-        rotation[:] = (math.cos(heading / 2), 0, 0, math.sin(heading / 2))
+        rotation[:] = (
+            math.cos((heading + turn) / 2),
+            0,
+            0,
+            math.sin((heading + turn) / 2),
+        )
 
     @override
     def pose(self) -> tuple[float, float, float]:

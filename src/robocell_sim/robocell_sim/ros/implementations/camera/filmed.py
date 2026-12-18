@@ -6,7 +6,7 @@ from typing import final, override
 import mujoco
 import numpy as np
 from rclpy.time import Time
-from sensor_msgs.msg import Image  # type: ignore[import-untyped]  # ROS generates message modules without types
+from sensor_msgs.msg import Image
 from std_msgs.msg import Header  # type: ignore[import-untyped]  # ROS generates message modules without types
 
 from robocell_sim.hardware.interfaces.camera import Camera
@@ -53,6 +53,8 @@ class Filmed(Report):
                     (depth >= _MIN_DEPTH) & (depth <= _MAX_DEPTH), depth, 0
                 )
                 * 1000
-            ).astype("<u2", order="C").view(np.uint8)
+            )
+            .astype("<u2", order="C")
+            .view(np.uint8)
         )
         self._depth.publish(distance)

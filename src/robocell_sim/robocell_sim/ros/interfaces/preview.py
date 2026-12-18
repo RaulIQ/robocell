@@ -4,7 +4,7 @@ from typing import Protocol
 
 from robocell_sim.robot.interfaces.detection import Rendering
 from robocell_sim.robot.interfaces.target_observation import Reading
-from robocell_sim.ros.messages import CameraInfo, Image
+from robocell_sim.ros.messages import CameraInfo, Image, PoseStamped
 
 
 class Preview(Protocol):
@@ -20,8 +20,12 @@ class Preview(Protocol):
         """Report why the unaltered image could not be used."""
         ...
 
-    def show(
-        self, image: Image, reading: Reading, render: Rendering
-    ) -> None:
+    def show(self, image: Image, reading: Reading, render: Rendering) -> None:
         """Submit the position and render a preview on demand."""
+        ...
+
+    def pose(
+        self, image: Image, source: str, position: tuple[float, float, float]
+    ) -> PoseStamped:
+        """Locate the marker in the camera frame."""
         ...

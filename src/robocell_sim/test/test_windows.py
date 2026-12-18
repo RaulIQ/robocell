@@ -9,10 +9,11 @@ import mujoco
 import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.display.implementations.route.window import Window
-from robocell_sim.display.implementations.windows import windows
+from robocell_sim.display.implementations.windows import Windows
 
 
-def _show(started: Event, stop: Event) -> None:
+def show(started: Event, stop: Event) -> None:
+    """Keep the child window open until the test requests shutdown."""
     started.set()
     stop.wait(timeout=10)
 
@@ -23,14 +24,12 @@ def test_a_route_window_cannot_outlive_the_workshop(
     """Close a real child even when its window is still waiting for events."""
     context = multiprocessing.get_context("spawn")
     started = context.Event()
-    monkeypatch.setattr(
-        Window, "show", partial(_show, started, context.Event())
-    )
+    monkeypatch.setattr(Window, "show", partial(show, started, context.Event()))
     before = set(multiprocessing.active_children())
     options = Namespace(route="true", camera="false")
-    with windows(
+    with Windows(
         options, mujoco.MjModel.from_xml_string("<mujoco/>"), (31, 23), context
-    ):
+    )():
         opened = started.wait(timeout=3)
     assert_that(
         (opened, set(multiprocessing.active_children()) - before),

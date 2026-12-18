@@ -2,7 +2,7 @@
 
 from typing import Protocol
 
-from sensor_msgs.msg import Imu, JointState  # type: ignore[import-untyped]  # ROS generates message modules without types
+from sensor_msgs.msg import Imu, JointState
 
 from robocell_sim.robot.interfaces.zero import Zero
 
@@ -28,4 +28,8 @@ class Calibration(Protocol):
         self, zero: Zero, message: Imu, feedback: JointState, moment: int
     ) -> Zero:
         """Fit the stationary bias sample or restart the interval."""
+        ...
+
+    def announce(self, zero: Zero) -> None:
+        """Publish the new calibration status."""
         ...

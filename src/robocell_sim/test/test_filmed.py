@@ -4,12 +4,13 @@ import secrets
 from dataclasses import dataclass
 from pathlib import Path
 from struct import pack
-from typing import Any, final
+from typing import Any, final, override
 
 import mujoco
 import numpy as np
 import numpy.typing as npt
 from hamcrest import assert_that, close_to, equal_to
+from robocell_sim.hardware.interfaces.camera import Camera
 from robocell_sim.ros.implementations.camera.filmed import Filmed
 from robocell_sim.ros.messages import Header, Image
 
@@ -34,7 +35,12 @@ def test_filmed_publishes_the_pixels_the_camera_shot() -> None:
         ),
     )
     messages: list[Any] = []
-    Filmed(mujoco.MjData(model), camera, Kept(messages), Kept([])).publish()
+    Filmed(
+        mujoco.MjData(model),
+        camera,
+        Kept(messages.append),
+        Kept(list[object]().append),
+    ).publish()
     assert_that(
         bytes(messages[-1].data),
         equal_to(camera.shot().tobytes()),
@@ -53,7 +59,10 @@ def test_filmed_publishes_the_size_of_the_shot() -> None:
     )
     messages: list[Any] = []
     Filmed(
-        mujoco.MjData(model), Painted((0, 0, 0), size), Kept(messages), Kept([])
+        mujoco.MjData(model),
+        Painted((0, 0, 0), size),
+        Kept(messages.append),
+        Kept(list[object]().append),
     ).publish()
     assert_that(
         (messages[-1].width, messages[-1].height),
@@ -72,8 +81,8 @@ def test_filmed_packs_three_bytes_per_pixel_in_a_row() -> None:
     Filmed(
         mujoco.MjData(model),
         Painted((0, 0, 0), (width, 48)),
-        Kept(messages),
-        Kept([]),
+        Kept(messages.append),
+        Kept(list[object]().append),
     ).publish()
     assert_that(
         messages[-1].step,
@@ -91,8 +100,8 @@ def test_filmed_encodes_the_picture_as_rgb() -> None:
     Filmed(
         mujoco.MjData(model),
         Painted((9, 99, 199), (64, 48)),
-        Kept(messages),
-        Kept([]),
+        Kept(messages.append),
+        Kept(list[object]().append),
     ).publish()
     assert_that(
         messages[-1].encoding,
@@ -110,8 +119,8 @@ def test_filmed_places_the_picture_in_the_optical_frame() -> None:
     Filmed(
         mujoco.MjData(model),
         Painted((9, 99, 199), (64, 48)),
-        Kept(messages),
-        Kept([]),
+        Kept(messages.append),
+        Kept(list[object]().append),
     ).publish()
     assert_that(
         messages[-1].header.frame_id,
@@ -129,7 +138,10 @@ def test_filmed_stamps_the_picture_with_the_simulated_time() -> None:
     mujoco.mj_step(model, data, nstep=secrets.SystemRandom().randint(2, 900))
     messages: list[Any] = []
     Filmed(
-        data, Painted((9, 99, 199), (64, 48)), Kept(messages), Kept([])
+        data,
+        Painted((9, 99, 199), (64, 48)),
+        Kept(messages.append),
+        Kept(list[object]().append),
     ).publish()
     assert_that(
         messages[-1].header.stamp.sec
@@ -149,8 +161,8 @@ def test_filmed_publishes_depth_in_its_own_frame_at_the_rgb_time() -> None:
     Filmed(
         data,
         Painted((17, 92, 153), (11, 7), 0.6254),
-        Kept(pictures),
-        Kept(depths),
+        Kept(pictures.append),
+        Kept(depths.append),
     ).publish()
     assert_that(
         depths[-1],
@@ -176,7 +188,10 @@ def test_filmed_marks_depth_below_the_d415_hd_minimum_invalid() -> None:
     data = mujoco.MjData(mujoco.MjModel.from_xml_string("<mujoco/>"))
     messages: list[Any] = []
     Filmed(
-        data, Painted((31, 76, 182), (9, 5), 0.424), Kept([]), Kept(messages)
+        data,
+        Painted((31, 76, 182), (9, 5), 0.424),
+        Kept(list[object]().append),
+        Kept(messages.append),
     ).publish()
     assert_that(
         bytes(messages[0].data),
@@ -187,29 +202,37 @@ def test_filmed_marks_depth_below_the_d415_hd_minimum_invalid() -> None:
 
 @final
 @dataclass(frozen=True)
-class Pair:
+class Pair(Camera):
     """Camera with reusable color and depth buffers of different resolutions."""
 
-    color: npt.NDArray[np.uint8]
-    depth: npt.NDArray[np.float32]
+    _color: npt.NDArray[np.uint8]
+    _depth: npt.NDArray[np.float32]
 
+    @override
     def frame(self) -> tuple[npt.NDArray[np.uint8], npt.NDArray[np.float32]]:
-        return self.color, self.depth
+        return self._color, self._depth
 
 
-def test_filmed_keeps_packed_pixels_after_the_camera_reuses_its_arrays() -> None:
+def test_filmed_keeps_packed_pixels_after_the_camera_reuses_its_arrays() -> (
+    None
+):
+    """Filmed keeps packed pixels after the camera reuses its arrays."""
     rgb = np.arange(72, dtype=np.uint8).reshape((3, 8, 3))[:, ::2]
-    depth = np.array([[0.449, 0.45, 0.6245, 65.535, 65.536, np.nan]], dtype=np.float32)
+    depth = np.array(
+        [[0.449, 0.45, 0.6245, 65.535, 65.536, np.nan]], dtype=np.float32
+    )
     expected = rgb.tobytes()
     frames: list[Image] = []
     Filmed(
         mujoco.MjData(mujoco.MjModel.from_xml_string("<mujoco/>")),
-        Pair(rgb, depth), Kept(frames), Kept(frames),
+        Pair(rgb, depth),
+        Kept(frames.append),
+        Kept(frames.append),
     ).publish()
     rgb.fill(0)
     depth.fill(0)
     assert_that(
         [(image.step, bytes(image.data)) for image in frames],
         equal_to([(12, expected), (12, pack("<6H", 0, 450, 624, 65535, 0, 0))]),
-        "reusing the camera arrays changed the packed RGB or millimetres",
+        "the packed frames did not survive camera buffer reuse",
     )

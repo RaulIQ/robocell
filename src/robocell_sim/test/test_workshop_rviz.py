@@ -32,7 +32,7 @@ def test_workshop_rviz_skips_raw_scan_displays() -> None:
             if display["Class"] == "rviz_default_plugins/LaserScan"
         ],
         equal_to([]),
-        "RViz enabled the optional laser display by default",
+        "RViz did not disable the optional laser display by default",
     )
 
 

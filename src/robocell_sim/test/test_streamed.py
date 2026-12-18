@@ -3,39 +3,72 @@
 import queue
 import threading
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
 import mujoco
 import numpy as np
 import pytest
-from hamcrest import assert_that, calling, close_to, equal_to, less_than, raises
+from hamcrest import (
+    assert_that,
+    close_to,
+    contains_exactly,
+    contains_string,
+    equal_to,
+    less_than,
+)
 from robocell_sim.hardware.implementations.camera.pinhole import Pinhole
 from robocell_sim.ros.implementations.camera.streamed import Snapshot, Streamed
 
 from test.kept import Kept
 
 
-def test_streamed_replaces_a_stale_snapshot_without_waiting() -> None:
-    """A full queue yields to the newest complete state of the scene."""
+def workshop() -> mujoco.MjData:
+    """Place the robot at the starting pose in the workshop."""
     model = mujoco.MjModel.from_xml_path(
         str(Path(__file__).parents[1] / "models" / "waffle_pi" / "workshop.xml")
     )
     data = mujoco.MjData(model)
     mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
-    frames: queue.Queue[Snapshot | None] = queue.Queue(maxsize=1)
-    camera = Streamed(data, frames, (64, 48), (80, 60), Kept([]), Kept([]))
-    camera.publish()
+    return data
+
+
+def silent(
+    data: mujoco.MjData, frames: queue.Queue[Snapshot | tuple[()]]
+) -> Streamed:
+    """Collect snapshots without rendering any images."""
+    return Streamed(
+        data,
+        frames,
+        (
+            ((64, 48), (80, 60)),
+            (Kept(list[object]().append), Kept(list[object]().append)),
+        ),
+    )
+
+
+def move(data: mujoco.MjData) -> None:
+    """Change each part of the simulated pose."""
     data.time = 1.25
     data.qpos[0] = 0.75
     data.qvel[0] = 0.5
     data.mocap_pos[0, 0] = 1.5
     data.mocap_quat[0, 3] = 0.25
+
+
+def test_streamed_replaces_a_stale_snapshot_without_waiting() -> None:
+    """A full queue yields to the newest complete state of the scene."""
+    data = workshop()
+    frames: queue.Queue[Snapshot | tuple[()]] = queue.Queue(maxsize=1)
+    camera = silent(data, frames)
+    camera.publish()
+    move(data)
     camera.publish()
     snapshot = frames.get_nowait()
-    assert snapshot is not None
     assert_that(
-        (
+        snapshot
+        and (
             frames.qsize(),
             snapshot[0],
             np.array_equal(snapshot[2], data.qpos),
@@ -48,66 +81,61 @@ def test_streamed_replaces_a_stale_snapshot_without_waiting() -> None:
     )
 
 
-def test_streamed_publishes_a_synchronized_pair_from_the_worker() -> None:
-    """The worker renders both native encodings at the snapshot timestamp."""
-    model = mujoco.MjModel.from_xml_path(
-        str(Path(__file__).parents[1] / "models" / "waffle_pi" / "workshop.xml")
-    )
-    data = mujoco.MjData(model)
-    mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
+def capture(
+    pictures: list[Any], depths: list[Any], calibration: list[Any]
+) -> float:
+    """Render a pair and measure how long it takes to publish."""
+    data = workshop()
     data.time = 1.25
-    pictures: list[Any] = []
-    depths: list[Any] = []
-    frames: queue.Queue[Snapshot | None] = queue.Queue(maxsize=1)
-    calibration: list[Any] = []
     camera = Streamed(
         data,
-        frames,
-        (64, 48),
-        (80, 60),
-        Kept(pictures),
-        Kept(depths),
+        queue.Queue(maxsize=1),
+        (((64, 48), (80, 60)), (Kept(pictures.append), Kept(depths.append))),
         (
-            (Pinhole(1.0, 64, 48), Kept(calibration), "rgb"),
-            (Pinhole(1.0, 80, 60), Kept(calibration), "depth"),
+            (
+                (Pinhole(1.0, 64, 48), Kept(calibration.append), "rgb"),
+                (Pinhole(1.0, 80, 60), Kept(calibration.append), "depth"),
+            ),
+            False,
         ),
     )
     started = time.monotonic()
     with camera.streaming() as stream:
         stream.publish()
-        deadline = started + 5
-        while (not pictures or not depths) and time.monotonic() < deadline:
+        while (not pictures or not depths) and time.monotonic() < started + 5:
             time.sleep(0.005)
-    assert_that(
-        [msg.header.stamp for msg in calibration],
-        equal_to([pictures[0].header.stamp, depths[0].header.stamp]),
-        "rendered frames lost their matching calibration",
-    )
-    assert_that(len(pictures), equal_to(1), "worker did not publish RGB")
-    assert_that(len(depths), equal_to(1), "worker did not publish depth")
+    return time.monotonic() - started
+
+
+def test_streamed_publishes_a_synchronized_pair_from_the_worker() -> None:
+    """The worker renders both native encodings at the snapshot timestamp."""
+    pictures: list[Any] = []
+    depths: list[Any] = []
+    calibration: list[Any] = []
+    elapsed = capture(pictures, depths, calibration)
+    stamp = pictures[0].header.stamp
     assert_that(
         (
-            pictures[0].width,
-            pictures[0].height,
-            pictures[0].encoding,
-            depths[0].width,
-            depths[0].height,
-            depths[0].encoding,
+            len(pictures),
+            len(depths),
+            [msg.header.stamp for msg in calibration],
+            (pictures[0].width, pictures[0].height, pictures[0].encoding),
+            (depths[0].width, depths[0].height, depths[0].encoding),
+            stamp.sec + stamp.nanosec * 1e-9,
+            depths[0].header.stamp,
+            elapsed,
         ),
-        equal_to((64, 48, "rgb8", 80, 60, "16UC1")),
-        "worker changed the RGB-D formats or resolutions",
-    )
-    stamp = pictures[0].header.stamp.sec + pictures[0].header.stamp.nanosec * 1e-9
-    assert_that(stamp, close_to(1.25, 1e-9), "RGB lost the snapshot time")
-    assert_that(
-        depths[0].header.stamp,
-        equal_to(pictures[0].header.stamp),
-        "RGB and depth no longer share one timestamp",
-    )
-    assert_that(
-        time.monotonic() - started,
-        less_than(5.0),
-        "worker took too long to deliver the pair",
+        contains_exactly(
+            1,
+            1,
+            [stamp, stamp],
+            (64, 48, "rgb8"),
+            (80, 60, "16UC1"),
+            close_to(1.25, 1e-9),
+            stamp,
+            less_than(5.0),
+        ),
+        "the camera did not deliver one calibrated RGB-D pair on time",
     )
 
 
@@ -116,21 +144,15 @@ def test_camera_shutdown_cannot_wait_forever_for_a_stalled_frame(
 ) -> None:
     """Report a camera that missed the shutdown deadline."""
     data = mujoco.MjData(mujoco.MjModel.from_xml_string("<mujoco/>"))
-    camera = Streamed(
-        data, queue.Queue(1), (64, 48), (80, 60), Kept([]), Kept([])
-    )
+    camera = silent(data, queue.Queue(1))
     blocked = threading.Event()
     monkeypatch.setattr(Streamed, "show", lambda _: blocked.wait(timeout=1))
-
-    def close() -> None:
-        try:
-            with camera.streaming(timeout=0.05):
-                pass
-        finally:
-            blocked.set()
-
+    with ExitStack() as stack:
+        stack.callback(blocked.set)
+        error = stack.enter_context(pytest.raises(RuntimeError))
+        stack.enter_context(camera.streaming(timeout=0.05))
     assert_that(
-        calling(close),
-        raises(RuntimeError, "Camera thread did not stop"),
+        str(error.value),
+        contains_string("Camera thread did not stop"),
         "the camera did not report the missed shutdown deadline",
     )

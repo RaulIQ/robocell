@@ -2,6 +2,7 @@
 
 import math
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from defusedxml import ElementTree
@@ -11,12 +12,15 @@ from launch.conditions import IfCondition
 from launch.frontend.parse_substitution import parse_substitution
 from launch.utilities import perform_substitutions
 
+if TYPE_CHECKING:
+    from xml.etree.ElementTree import ElementTree as Tree
+
 
 def test_workshop_launch_enables_graphical_control_by_default() -> None:
     """The workshop offers graphical control at its maximum initial speeds."""
     assert_that(
         {
-            argument.get("name"): argument.get("default")
+            argument.attrib["name"]: argument.get("default", "")
             for argument in ElementTree.parse(
                 Path(__file__).parents[1] / "launch/workshop.launch.xml"
             ).iter("arg")
@@ -53,7 +57,8 @@ def test_workshop_launch_opens_an_optional_control_panel() -> None:
                     None,
                     {
                         "fake_target": "$(var fake_target)",
-                        "slam": "$(and $(equals $(var workshop_mode) follow) $(var slam))",
+                        "slam": "$(and $(equals $(var workshop_mode) "
+                        "follow) $(var slam))",
                         "speed": "$(var speed)",
                         "turn": "$(var turn)",
                         "use_sim_time": "true",
@@ -69,7 +74,7 @@ def test_workshop_launch_disables_extra_windows_by_default() -> None:
     """The plots remain opt-in alongside the viewer, RViz and panel."""
     assert_that(
         {
-            argument.get("name"): argument.get("default")
+            argument.attrib["name"]: argument.get("default", "")
             for argument in ElementTree.parse(
                 Path(__file__).parents[1] / "launch/workshop.launch.xml"
             ).iter("arg")
@@ -149,7 +154,8 @@ def test_workshop_launch_starts_odom_where_the_robot_starts() -> None:
         for value in next(
             key.get("qpos", "")
             for key in ElementTree.parse(
-                Path(__file__).parents[1] / "models/waffle_pi/workshop_interior.xml"
+                Path(__file__).parents[1]
+                / "models/waffle_pi/workshop_interior.xml"
             ).iter("key")
             if key.get("name") == "start"
         ).split()
@@ -163,7 +169,7 @@ def test_workshop_launch_starts_odom_where_the_robot_starts() -> None:
         if node.get("exec") == "static_transform_publisher"
     )
     defaults = {
-        argument.get("name"): argument.get("default")
+        argument.attrib["name"]: argument.get("default", "")
         for argument in launch.iter("arg")
     }
     args[args.index("--yaw") + 1] = defaults["robot_yaw"]
@@ -239,7 +245,7 @@ def test_workshop_launch_defaults_the_variances_to_the_noises_squared() -> None:
     """Unless set by hand, the driver reports the variance the board adds."""
     assert_that(
         {
-            argument.get("name"): argument.get("default")
+            argument.attrib["name"]: argument.get("default", "")
             for argument in ElementTree.parse(
                 Path(__file__).parents[1] / "launch/workshop.launch.xml"
             ).iter("arg")
@@ -315,18 +321,74 @@ def test_workshop_launch_starts_gyro_calibration_on_simulated_time() -> None:
     )
 
 
-def test_the_simulator_remaps_both_images_and_both_calibrations_together() -> None:
-    launch = ElementTree.parse(Path(__file__).parents[1] / "launch/workshop.launch.xml")
+def test_the_simulator_remaps_both_images_and_both_calibrations_together() -> (
+    None
+):
+    """The simulator remaps both images and both calibrations together."""
+    launch = ElementTree.parse(
+        Path(__file__).parents[1] / "launch/workshop.launch.xml"
+    )
     assert_that(
         {
             remap.attrib["from"]: remap.attrib["to"]
             for remap in launch.findall("./node[@exec='main.py']/remap")
         },
-        equal_to({
-            f"/camera/{suffix}": f"$(var camera_prefix)/{suffix}"
-            for suffix in ("image_raw", "depth/image_raw", "camera_info", "depth/camera_info")
-        }),
-        "the simulator exposed a stream outside the selected camera namespace",
+        equal_to(
+            {
+                f"/camera/{suffix}": f"$(var camera_prefix)/{suffix}"
+                for suffix in (
+                    "image_raw",
+                    "depth/image_raw",
+                    "camera_info",
+                    "depth/camera_info",
+                )
+            }
+        ),
+        "the streams did not stay in the selected camera namespace",
+    )
+
+
+def resolve(context: LaunchContext, expression: str) -> str:
+    """Evaluate the workshop expression in its parent context."""
+    return perform_substitutions(context, parse_substitution(expression))
+
+
+def camera(value: str, launch: "Tree", workshop: "Tree") -> LaunchContext:
+    """Resolve the relay and simulator prefix in launch order."""
+    context = LaunchContext()
+    context.launch_configurations.update(
+        camera_relay=value, fake_target="false", slam="false"
+    )
+    for setting in launch.findall("./let"):
+        context.launch_configurations[setting.attrib["name"]] = resolve(
+            context, setting.attrib["value"]
+        )
+    relay = launch.findall("./include/arg[@name='relay']")[0]
+    context.launch_configurations["relay"] = resolve(
+        context, relay.attrib["value"]
+    )
+    prefix = workshop.findall("./let[@name='camera_prefix']")[0]
+    context.launch_configurations["camera_prefix"] = resolve(
+        context, prefix.attrib["value"]
+    )
+    return context
+
+
+def relay(mode: str, launch: "Tree", context: LaunchContext) -> bool:
+    """Check whether the requested launch starts a camera relay."""
+    if mode == "mapping":
+        argument = launch.findall("./include/arg[@name='camera_relay']")[0]
+        context.launch_configurations["camera_relay"] = resolve(
+            context, argument.attrib["value"]
+        )
+        launch = ElementTree.parse(
+            Path(__file__).parents[1] / "launch/rtabmap.launch.xml"
+        )
+    component = launch.findall(
+        "./node_container/composable_node[@name='camera_relay']"
+    )[0]
+    return IfCondition(parse_substitution(component.attrib["if"])).evaluate(
+        context
     )
 
 
@@ -335,37 +397,25 @@ def test_the_simulator_remaps_both_images_and_both_calibrations_together() -> No
 def test_depth_launches_choose_one_publisher_for_each_camera_topic(
     mode: str, value: str
 ) -> None:
+    """Depth launches choose one publisher for each camera topic."""
     root = Path(__file__).parents[1] / "launch"
     launch = ElementTree.parse(root / f"{mode}.launch.xml")
     workshop = ElementTree.parse(root / "workshop.launch.xml")
-    context = LaunchContext()
-    context.launch_configurations.update(
-        camera_relay=value, fake_target="false", slam="false"
-    )
-
-    def resolve(expression: str) -> str:
-        return perform_substitutions(context, parse_substitution(expression))
-
-    for setting in launch.findall("./let"):
-        context.launch_configurations[setting.attrib["name"]] = resolve(setting.attrib["value"])
-    relay = launch.findall("./include/arg[@name='relay']")[0]
-    context.launch_configurations["relay"] = resolve(relay.attrib["value"])
-    prefix = workshop.findall("./let[@name='camera_prefix']")[0]
-    context.launch_configurations["camera_prefix"] = resolve(prefix.attrib["value"])
-    if mode == "mapping":
-        argument = launch.findall("./include/arg[@name='camera_relay']")[0]
-        context.launch_configurations["camera_relay"] = resolve(argument.attrib["value"])
-        launch = ElementTree.parse(root / "rtabmap.launch.xml")
-    component = launch.findall("./node_container/composable_node[@name='camera_relay']")[0]
-    enabled = IfCondition(parse_substitution(component.attrib["if"])).evaluate(context)
+    context = camera(value, launch, workshop)
+    enabled = relay(mode, launch, context)
     topics = workshop.findall("./node[@exec='main.py']/remap")
-    expected = value in ("true", "True", "1")
+    expected = value in {"true", "True", "1"}
     assert_that(
-        (enabled, [resolve(topic.attrib["to"]) for topic in topics]),
-        equal_to((
-            expected,
-            [("/sim" if expected else "") + topic.attrib["from"] for topic in topics],
-        )),
+        (enabled, [resolve(context, topic.attrib["to"]) for topic in topics]),
+        equal_to(
+            (
+                expected,
+                [
+                    ("/sim" if expected else "") + topic.attrib["from"]
+                    for topic in topics
+                ],
+            )
+        ),
         "the camera relay and simulator did not agree on the public publisher",
     )
 
@@ -373,10 +423,19 @@ def test_depth_launches_choose_one_publisher_for_each_camera_topic(
 @pytest.mark.parametrize("mode", ["workshop", "mapping", "follow"])
 def test_launch_has_no_legacy_scan_options(mode: str) -> None:
     """The camera is the only source of range data."""
-    launch = ElementTree.parse(Path(__file__).parents[1] / f"launch/{mode}.launch.xml")
+    launch = ElementTree.parse(
+        Path(__file__).parents[1] / f"launch/{mode}.launch.xml"
+    )
     assert_that(
         {a.get("name") for a in launch.iter("arg")}
-        & {"scan_source", "lidar_port", "lidar_range_max", "radar", "survey", "slam_params_file"},
+        & {
+            "scan_source",
+            "lidar_port",
+            "lidar_range_max",
+            "radar",
+            "survey",
+            "slam_params_file",
+        },
         equal_to(set()),
-        "the launch file still exposes controls for a removed sensor",
+        "the launch file did not remove obsolete sensor controls",
     )

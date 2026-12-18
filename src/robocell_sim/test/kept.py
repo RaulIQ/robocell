@@ -1,28 +1,23 @@
 """Topic that keeps its messages in memory."""
 
-from collections.abc import Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, final, override
 
-from robocell_sim.ros.interfaces.topic import Diagnostic
+from robocell_sim.ros.interfaces.topic import Topic
 
 
 @final
 @dataclass(frozen=True)
-class Kept(Diagnostic):
+class Kept(Topic):
     """Topic that appends every message to a list instead of sending it.
 
     The list receives the messages in the order they were published, so a
     test reads what a ROS 2 subscriber would have received.
     """
 
-    _messages: list[Any]
-    _audience: Sequence[str] = ("test",)
-
-    @override
-    def get_subscription_count(self) -> int:
-        return len(self._audience)
+    _messages: Callable[[Any], None]
 
     @override
     def publish(self, message: object, /) -> None:
-        self._messages.append(message)
+        self._messages(message)

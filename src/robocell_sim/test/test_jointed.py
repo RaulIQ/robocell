@@ -27,7 +27,7 @@ def test_jointed_names_the_wheel_joints_of_the_urdf() -> None:
             "wheel_left_joint": Simulated(data, "wheel_left_encoder", 4096),
             "wheel_right_joint": Simulated(data, "wheel_right_encoder", 4096),
         },
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         list(messages[-1].name),
@@ -59,7 +59,7 @@ def test_jointed_publishes_the_angles_the_encoders_read() -> None:
                 data, "wheel_right_encoder", resolution
             ),
         },
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         math.dist(
@@ -85,7 +85,7 @@ def test_jointed_stamps_the_joints_with_the_simulated_time() -> None:
     Jointed(
         data,
         {"wheel_left_joint": Simulated(data, "wheel_left_encoder", 4096)},
-        Kept(messages),
+        Kept(messages.append),
     ).publish()
     assert_that(
         messages[-1].header.stamp.sec

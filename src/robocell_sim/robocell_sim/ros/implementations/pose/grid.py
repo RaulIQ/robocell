@@ -4,13 +4,12 @@ from dataclasses import dataclass
 from math import floor
 from typing import final, override
 
-from nav_msgs.msg import OccupancyGrid
-
 from robocell_sim.robot.implementations.following.boundary import Boundary
 from robocell_sim.robot.interfaces.searching import Point
 from robocell_sim.robot.interfaces.space import Cell
 from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
 from robocell_sim.ros.interfaces.terrain import Terrain
+from robocell_sim.ros.messages import OccupancyGrid
 
 
 @final

@@ -3,22 +3,29 @@
 
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import final
 
 import cv2
 import rclpy
 from cv_bridge import CvBridge
-from message_filters import ApproximateTimeSynchronizer, SimpleFilter, Subscriber  # type: ignore[import-untyped]  # ROS generates message modules without types
+from message_filters import (  # type: ignore[import-untyped]  # ROS generates message modules without types
+    ApproximateTimeSynchronizer,
+    SimpleFilter,
+    Subscriber,
+)
 from rclpy.impl.rcutils_logger import RcutilsLogger
+from rclpy.publisher import Publisher
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
 from rclpy.utilities import try_shutdown
-from sensor_msgs.msg import TimeReference
 
 from robocell_sim.robot.implementations.detection.detection import Detected
 from robocell_sim.robot.implementations.detection.projection import Projected
 from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.ros.implementations.camera.surveyed import Surveyed
 from robocell_sim.ros.implementations.clock.timed import Timed
+from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.implementations.pose.located import Located
 from robocell_sim.ros.implementations.pose.observed import Observed
 from robocell_sim.ros.implementations.pose.sighted import (
@@ -32,10 +39,49 @@ from robocell_sim.ros.messages import (
     CameraInfo,
     Image,
     PoseStamped,
+    TimeReference,
     TransformListener,
 )
 
 _MARKERS = 50
+
+
+@final
+@dataclass(frozen=True)
+class _Capture:
+    """Forward camera frames with their transport timing."""
+
+    _frames: Publisher
+    _forward: Callable[[Image], None]
+
+    def __call__(self, image: Image, info: dict[str, int]) -> None:
+        """Relay a frame and record its transport timestamp."""
+        if self._frames.get_subscription_count():
+            self._frames.publish(
+                TimeReference(
+                    header=image.header,
+                    time_ref=Time(
+                        nanoseconds=info["source_timestamp"]
+                    ).to_msg(),
+                )
+            )
+        self._forward(image)
+
+
+@final
+@dataclass(frozen=True)
+class _Trace:
+    """Record the measured pose on demand."""
+
+    _locate: Callable[[PoseStamped], None]
+    _camera: Publisher
+
+    def __call__(self, goal: PoseStamped) -> None:
+        """Observe the pose before publishing a diagnostic copy."""
+        self._locate(goal)
+        if self._camera.get_subscription_count():
+            self._camera.publish(goal)
+
 
 rclpy.init()
 node = rclpy.create_node("aruco")
@@ -53,7 +99,14 @@ if not 0 <= identifier < _MARKERS:
 frame = settings.text("target_frame", "odom")
 bridge = CvBridge()
 observed = Observed(
-    Detected(cv2.aruco.DICT_4X4_50, identifier, Projected((3, 3))), bridge
+    Detected(
+        cv2.aruco.ArucoDetector(
+            cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        ),
+        identifier,
+        Projected((3, 3)),
+    ),
+    bridge,
 )
 output = node.create_publisher(PoseStamped, "/target/pose", 1)
 annotated = node.create_publisher(
@@ -70,9 +123,9 @@ buffer = Buffer(node=node)
 listener = TransformListener(buffer, node)
 target = Sighted(
     Timed(node),
-    (status, points, output),
+    (status, (points, points.get_subscription_count), output),
     (identifier, info, warning),
-    [("waiting", 0)],
+    Latest((("waiting", 0),)),
 )
 located = Located(buffer, frame, target, deque(maxlen=16))
 node.create_timer(0.02, lambda: located.flush(recent))
@@ -82,24 +135,15 @@ if settings.flag("profile", default=False):
     frames = node.create_publisher(TimeReference, "/profile/rgb", 10)
     images = SimpleFilter()
 
-    def receive(image: Image, info: dict[str, int]) -> None:
-        if frames.get_subscription_count():
-            frames.publish(
-                TimeReference(
-                    header=image.header,
-                    time_ref=Time(nanoseconds=info["source_timestamp"]).to_msg(),
-                )
-            )
-        images.signalMessage(image)
+    subscribe: Callable[..., object] = node.create_subscription
+    subscribe(
+        Image,
+        "/camera/image_raw",
+        _Capture(frames, images.signalMessage),
+        qos_profile_sensor_data,
+    )
 
-    node.create_subscription(Image, "/camera/image_raw", receive, qos_profile_sensor_data)
-
-    def trace(goal: PoseStamped) -> None:
-        located(goal)
-        if camera.get_subscription_count():
-            camera.publish(goal)
-
-    observe = trace
+    observe = _Trace(located, camera)
 else:
     images = Subscriber(
         node, Image, "/camera/image_raw", qos_profile=qos_profile_sensor_data
@@ -107,7 +151,7 @@ else:
 survey = Surveyed(
     recent,
     observed,
-    (bridge, annotated),
+    (bridge, (annotated, annotated.get_subscription_count)),
     (observe, target.report),
 )
 
