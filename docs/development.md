@@ -26,12 +26,18 @@ eo_site=$(.venv-eo/bin/python -c 'import sysconfig; print(sysconfig.get_path("pu
 printf '%s\n' "$PWD/typings" > "$eo_site/robocell-typings.pth"
 ```
 
+If you already have `.venv-eo`, rerun
+`.venv-eo/bin/python -m pip install --group eo` to upgrade to pytest-eo 0.7.0.
+After edits and before stopping, Codex and Claude Code run the full check.
+The hook shows up to 120 findings, starting with EO violations in changed
+Python files. Run the command below to see the complete report.
+
 Install the Python runtime dependencies listed in the
 [Dockerfile](../docker/Dockerfile) in the host environment. With ROS still
 sourced, run the style and type checks from the repository root:
 
 ```console
-.venv-eo/bin/python -m pytest --eo -o python_files= -q --tb=short
+.venv-eo/bin/python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --tb=short
 ```
 
 ## Tests

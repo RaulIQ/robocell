@@ -3,10 +3,8 @@
 from dataclasses import dataclass, replace
 from typing import Self, final, override
 
-from robocell_sim.robot.implementations.following.approached import (
-    Approached,
-    route,
-)
+from robocell_sim.robot.implementations.following.approached import Approached
+from robocell_sim.robot.implementations.following.traced import Traced
 from robocell_sim.robot.implementations.following.viewpoint import settled
 from robocell_sim.robot.interfaces.searching import Point, Searching
 from robocell_sim.robot.interfaces.seeking import Action, Locate, Seeking, View
@@ -85,7 +83,7 @@ class Session(Seeking):
         self, distance: float, target: Point, robot: Point
     ) -> tuple[Point, str]:
         history, trail, _ = self._search.track()
-        points = route(trail, distance, target, robot)
+        points = Traced(trail, distance)(target, robot)
         if points:
             return points[0], "trail"
         direct = Approached(distance, history)
