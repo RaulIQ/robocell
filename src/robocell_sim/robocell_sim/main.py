@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from robocell_sim.ros.interfaces.motion import Motion
 
     Reading = tuple[tuple[int, int], Odometry]
+    Activity = tuple[Callable[[], bool], Callable[[], bool]]
 
 
 _RESOLUTION = 4096
@@ -173,7 +174,7 @@ class _Simulation:
 
     _node: Node
     _pause: threading.Event
-    _running: Callable[[], bool]
+    _running: Activity
 
     def __call__(
         self,
@@ -184,7 +185,9 @@ class _Simulation:
     ) -> Iterator[Reading]:
         """Run complete frames until the window closes or ROS stops."""
         for elapsed in frames:
-            if not self._running() or not self._node.context.ok():
+            if not self._node.context.ok() or not all(
+                active() for active in self._running
+            ):
                 break
             rclpy.spin_once(self._node, timeout_sec=0)
             reading = next(readings)
@@ -209,7 +212,7 @@ class _Workshop:
         buffer: Buffer,
         images: Streamed,
         frames: Iterable[float],
-        running: Callable[[], bool],
+        running: Activity,
     ) -> None:
         """Wire the drive, targets and diagnostics to the simulation."""
         targets = Targets(self._node, self._data)
@@ -222,17 +225,25 @@ class _Workshop:
             gyro,
             Gyroscopic(drive, _RESOLUTION, targets.pose(), (0, 0, 0.0)),
         )
-        slip = Compared(
-            drive, _RESOLUTION, 0.3, ((0, 0, 0.0, 0.0), (0, 0, 0.0, 0.0))
-        )
         advance = _Clock(self._data, self._pause)(
             direct, _Reports(self._node, self._data)(joints, images)
         )
-        Diagnostics(self._data, self._views, gyro, slip)(
-            _Simulation(self._node, self._pause, running)(
-                frames, advance, move, readings
+        with suppress(KeyboardInterrupt, ExternalShutdownException):
+            Diagnostics(
+                self._data,
+                self._views,
+                gyro,
+                Compared(
+                    drive,
+                    _RESOLUTION,
+                    0.3,
+                    ((0, 0, 0.0, 0.0), (0, 0, 0.0, 0.0)),
+                ),
+            )(
+                _Simulation(self._node, self._pause, running)(
+                    frames, advance, move, readings
+                )
             )
-        )
 
 
 @final
@@ -283,7 +294,7 @@ class _Run:
                     )
                 )
             )
-            images = resources.enter_context(
+            camera = (
                 Sensors(self._data)
                 .camera(
                     Wired(node),
@@ -293,7 +304,10 @@ class _Run:
                 .streaming()
             )
             _Workshop(node, self._data, pause, views)(
-                buffer, images, display, running
+                buffer,
+                resources.enter_context(camera),
+                display,
+                (running, camera.running),
             )
 
 
@@ -314,12 +328,9 @@ def main() -> None:
         int(width) // options.rgb_decimation,
         int(height) // options.rgb_decimation,
     )
-    with (
-        suppress(KeyboardInterrupt, ExternalShutdownException),
-        Windows(
-            options, model, color, multiprocessing.get_context("fork")
-        )() as views,
-    ):
+    with Windows(
+        options, model, color, multiprocessing.get_context("fork")
+    )() as views:
         _Run(options, data, color)(views)
 
 

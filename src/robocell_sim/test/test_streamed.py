@@ -4,7 +4,9 @@ import queue
 import threading
 import time
 from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import mujoco
@@ -155,4 +157,81 @@ def test_camera_shutdown_cannot_wait_forever_for_a_stalled_frame(
         str(error.value),
         contains_string("Camera thread did not stop"),
         "the camera did not report the missed shutdown deadline",
+    )
+
+
+def test_camera_reports_an_oversized_frame_before_publication() -> None:
+    """The owner sees MuJoCo reject a width beyond the framebuffer."""
+    data = mujoco.MjData(mujoco.MjModel.from_xml_string("<mujoco/>"))
+    camera = Streamed(
+        data,
+        queue.Queue(1),
+        (
+            ((8192, 48), (80, 60)),
+            (Kept(list[object]().append), Kept(list[object]().append)),
+        ),
+    )
+    with (
+        pytest.raises(ValueError, match="framebuffer width 640") as error,
+        camera.streaming(),
+    ):
+        pass
+    assert_that(
+        str(error.value),
+        contains_string("8192"),
+        "the owner did not receive the rejected frame width",
+    )
+
+
+def fail(frames: queue.Queue[Snapshot | tuple[()]], error: Exception) -> None:
+    """Fail after the owner has signaled the end of the stream."""
+    if not frames.get(timeout=2):
+        raise error
+
+
+def test_camera_preserves_a_failure_while_releasing_the_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner must observe exceptions even after the last capture."""
+    frames: queue.Queue[Snapshot | tuple[()]] = queue.Queue(1)
+    camera = silent(workshop(), frames)
+    failure = RuntimeError("Failed to release the renderer")
+    monkeypatch.setattr(Streamed, "show", partial(fail, frames, failure))
+    with pytest.raises(RuntimeError) as error, camera.streaming():
+        pass
+    assert_that(
+        error.value,
+        equal_to(failure),
+        "the owner did not receive the original shutdown error",
+    )
+
+
+def render(
+    closed: threading.Event,
+    failure: RuntimeError,
+    _model: mujoco.MjModel,
+    _height: int,
+    width: int,
+) -> SimpleNamespace:
+    """Open the color renderer but reject the wider depth stream."""
+    limit = 64
+    if width > limit:
+        raise failure
+    return SimpleNamespace(close=closed.set)
+
+
+def test_camera_closes_the_first_renderer_when_the_second_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Partial startup must release the acquired color context."""
+    closed = threading.Event()
+    failure = RuntimeError("Depth initialization failed")
+    monkeypatch.setattr(mujoco, "Renderer", partial(render, closed, failure))
+    camera = silent(workshop(), queue.Queue(1))
+    with pytest.raises(RuntimeError) as error, camera.streaming():
+        pass
+    assert_that(
+        (closed.is_set(), error.value),
+        equal_to((True, failure)),
+        "camera startup did not release color and report the depth failure",
     )

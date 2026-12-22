@@ -209,9 +209,11 @@ class _Close:
     def __call__(self) -> None:
         """Send zero before releasing the window and ROS resources."""
         if not self._closed.is_set():
-            self._stop()
-            self._closed.set()
-            self._window.destroy()
+            try:
+                self._stop()
+            finally:
+                self._closed.set()
+                self._window.destroy()
 
 
 @final
@@ -224,9 +226,9 @@ class _Pulse:
     _navigation: tuple[Deferred, tuple[tuple[Navigation, Feedback], ...]]
     _drive: tuple[threading.Event, Intent, _Publish]
 
-    def __call__(self) -> None:
+    def __call__(self, active: Callable[[], bool]) -> None:
         """Dispatch ROS events and refresh manual motion every 50 ms."""
-        if not self._shutdown[0].context.ok():
+        if not active() or not self._shutdown[0].context.ok():
             self._shutdown[1]()
             return
         self._navigation[0].dispatch()
@@ -236,7 +238,7 @@ class _Pulse:
         focused, intent, publish = self._drive
         if focused.is_set() and intent().velocity() != (0.0, 0.0):
             publish()
-        self._window.after(50, self)
+        self._window.after(50, self, active)
 
 
 @final
@@ -412,9 +414,10 @@ class _Run:
     def __call__(self, close: _Close, pulse: _Pulse) -> None:
         """Stop on window closure or ROS shutdown."""
         self._window.protocol("WM_DELETE_WINDOW", close)
-        self._window.after(50, pulse)
-        with Spinning(self._node)(), ExitStack() as resources:
+        spin = Spinning(self._node)()
+        with spin, ExitStack() as resources:
             resources.callback(close)
+            self._window.after(50, pulse, spin.running)
             with suppress(KeyboardInterrupt, ExternalShutdownException):
                 self._window.mainloop()
 
