@@ -521,6 +521,38 @@ def test_home_waits_for_follow_acceptance_and_completion(
     )
 
 
+def recovering(run: Session) -> Goal:
+    """Interrupt a handover while Follow cancellation is refused."""
+    begin_follow(run)
+    run[0].toggle("home")
+    goal = accept_goal(run)
+    refuse(goal)
+    run[2]["/localization/recovery"](String(data="recovering"))
+    advance_clock(run)
+    return goal
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("first", ["ready", "result"])
+def test_home_waits_for_both_follow_release_and_recovery(
+    first: str, *, deferred: bool
+) -> None:
+    """Deliver localization and the Follow result in either order."""
+    run = started_session(deferred=deferred)
+    steps = partial(resume, run, "ready"), partial(finish_goal, recovering(run))
+    before, after = steps if first == "ready" else reversed(steps)
+    before()
+    advance_clock(run)
+    waiting = run[1].goals()
+    after()
+    advance_clock(run)
+    assert_that(
+        (waiting, run[1].goals()),
+        equal_to(([""], ["", "home.xml"])),
+        "Home did not wait for both localization and the Follow result",
+    )
+
+
 @pytest.mark.parametrize("deferred", [False, True])
 @pytest.mark.parametrize("outcome", ["ready", "failed", "stale", "stop"])
 def test_only_successful_recovery_repeats_home(

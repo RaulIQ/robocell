@@ -64,10 +64,7 @@ def test_both_clients_receive_search_and_release_navigation_on_expiry(
     callbacks["/follow/expired"](expiry(node, pose))
     events.dispatch()
     assert_that(
-        (
-            request.status().snapshot()[0].status().released(),
-            request.status().snapshot()[1],
-        ),
+        (request.released(), request.status()[1]),
         equal_to((True, "expired")),
         "expired search did not release the shared Follow session",
     )
@@ -81,7 +78,7 @@ def decision(
     """Deliver a fresh observation before advancing the clock."""
     receive["/goal_update"](message)
     request.update()
-    return request.status().snapshot()[0].status().decision()
+    return request.status()[0].decision()
 
 
 def simulated_node() -> Node:
@@ -102,7 +99,7 @@ def test_follow_ages_observations_on_the_simulation_clock() -> None:
     request.update()
     receive["/goal_update"](message)
     assert_that(
-        (paused, request.status().snapshot()[0].status().decision()),
+        (paused, request.status()[0].decision()),
         equal_to(("start", "wait")),
         "Follow did not respect the original observation deadline",
     )

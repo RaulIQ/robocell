@@ -26,6 +26,7 @@ from robocell_sim.robot.interfaces.returning import Event
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.command import homed
 from robocell_sim.ros.implementations.command.controls import Controls
+from robocell_sim.ros.implementations.command.current import Current
 from robocell_sim.ros.implementations.command.follow import Follow
 from robocell_sim.ros.implementations.command.shutdown import Shutdown
 from robocell_sim.ros.implementations.command.trace import Trace
@@ -161,7 +162,7 @@ class _Drive(_Motion):
 class _Route(_Journey):
     """Deliver operator, action and localization events to the current trip."""
 
-    _trip: Latest[Coordinating]
+    _trip: Current[Coordinating]
     _follow: FollowRequest
     _clock: Clock
     _motion: _Motion
@@ -172,22 +173,22 @@ class _Route(_Journey):
 
     @override
     def status(self) -> HomeStatus:
-        return self._trip.read()[0].status()
+        return self._trip.read().status()
 
     @override
     def goal(self, event: Event, label: str) -> None:
-        self._trip.write(self._trip.read()[0].goal(event, label))
+        self._trip.record(self._trip.read().goal(event, label))
 
     @override
     def change(self, event: Change) -> None:
         self._motion.observe()
-        trip, decision = self._trip.read()[0].change(
+        trip, decision = self._trip.read().change(
             event,
             fresh=self._motion.available(),
-            released=self._follow.status().snapshot()[0].status().released(),
+            released=self._follow.released(),
             now=self._clock.now(),
         )
-        self._trip.write(trip)
+        self._trip.record(trip)
         self._motion.apply(decision, self)
         if decision == "follow":
             self._follow.toggle()
@@ -233,9 +234,9 @@ class _Commands(Navigation):
 
     @override
     def status(self) -> Status:
-        pursuit, target, _, _ = self._follow.status().snapshot()
+        pursuit, target = self._follow.status()
         home, event = self._trip.status()
-        return Status(pursuit.status(), target, home, event)
+        return Status(pursuit, target, home, event)
 
 
 class _Connection(Protocol):
@@ -289,7 +290,7 @@ class Nav2(_Connection):
         origin: Latest[Home] = Latest()
         drive = _Drive(origin, stop, transport, trace)
         trip = _Route(
-            Latest[Coordinating]((Trip(Return()),)),
+            Current[Coordinating](Trip(Return())),
             pursuit,
             Timed(self._node),
             drive,
