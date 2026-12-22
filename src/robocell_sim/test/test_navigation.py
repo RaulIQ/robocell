@@ -1,14 +1,11 @@
 """The control panel and experiments share one navigation lifecycle."""
 
 import queue
-import secrets
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
 from functools import partial
 from itertools import pairwise
 from types import SimpleNamespace
-from typing import Protocol, final, override
 
 import pytest
 from action_msgs.msg import GoalStatus
@@ -16,13 +13,10 @@ from action_msgs.srv import CancelGoal
 from hamcrest import assert_that, contains_exactly, equal_to, less_than
 from nav2_msgs.action import NavigateToPose
 from rclpy.action.server import ActionServer, ServerGoalHandle
-from rclpy.context import Context
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.parameter import Parameter
 from rclpy.task import Future
 from rclpy.time import Time
-from rclpy.wait_for_message import wait_for_message
 from robocell_sim.display.implementations.control.deferred import Deferred
 from robocell_sim.ros.implementations.command.navigation import (
     Controls,
@@ -31,144 +25,27 @@ from robocell_sim.ros.implementations.command.navigation import (
     Trace,
 )
 from robocell_sim.ros.interfaces.follow_request import String
-from robocell_sim.ros.interfaces.navigation import Endpoint, Mode, Navigation
-from robocell_sim.ros.messages import Bool, Buffer, Clock, GoalInfo, PoseStamped
+from robocell_sim.ros.interfaces.navigation import Mode, Navigation
+from robocell_sim.ros.messages import Bool, GoalInfo, PoseStamped
 
 from test.held import Held
-from test.navigation_session import Goal, Session
-from test.test_homed import mapped
-
-
-def session(node: Node) -> GoalInfo:
-    """Read the session actually published by the client."""
-    topic = node.resolve_topic_name("/follow/enabled")
-    wait: Callable[..., tuple[bool, GoalInfo]] = wait_for_message
-    received, session = wait(
-        GoalInfo,
-        node,
-        topic,
-        qos_profile=next(
-            p.qos_profile for p in node.publishers if p.topic_name == topic
-        ),
-        time_to_wait=2.0,
-    )
-    if not received:
-        error = "Follow did not publish its session"
-        raise TimeoutError(error)
-    return session
-
-
-def expiry(node: Node, observation: PoseStamped) -> GoalInfo:
-    """Echo the original request and the planner's sighting."""
-    return GoalInfo(
-        goal_id=session(node).goal_id,
-        stamp=observation.header.stamp,
-    )
-
-
-def simulated(node: Node, seconds: int) -> None:
-    """Deliver a clock tick to the simulation time source."""
-    callbacks = {item.topic_name: item.callback for item in node.subscriptions}
-    callbacks["/clock"](Clock(clock=Time(seconds=seconds).to_msg()))
-
-
-def finish_goal(goal: Goal, status: int = GoalStatus.STATUS_CANCELED) -> None:
-    """Finish goal."""
-    goal[0].set_result(
-        NavigateToPose.Impl.GetResultService.Response(status=status)
-    )
-
-
-class _Controlled(Endpoint, Protocol):
-    """Expose manual goal replies to a navigation fixture."""
-
-    def goals(self) -> list[str]: ...
-    def reply(self, reply: object) -> None: ...
-    def fail(self, *, canceled: bool = False) -> None: ...
-
-
-@final
-@dataclass(frozen=True)
-class Nav2Stub(_Controlled):
-    """Keep goal acceptance independent of result and cancellation timing."""
-
-    _goals: list[str]
-    _pending: list[Future]
-    _positions: list[float] = field(default_factory=list)
-
-    @override
-    def goals(self) -> list[str]:
-        """Capture the behavior trees submitted so far."""
-        return self._goals.copy()
-
-    @override
-    def reply(self, reply: object) -> None:
-        """Resolve the oldest pending action request."""
-        self._pending.pop(0).set_result(reply)
-
-    @override
-    def fail(self, *, canceled: bool = False) -> None:
-        """Lose the acceptance response after submitting the goal."""
-        future = self._pending.pop(0)
-        if canceled:
-            future.cancel()
-        else:
-            future.set_exception(RuntimeError("Nav2 failed"))
-
-    @override
-    def server_is_ready(self) -> bool:
-        """Advertise availability without accepting overlapping goals."""
-        return not self._pending
-
-    @override
-    def send_goal_async(self, goal: NavigateToPose.Goal) -> Future:
-        """Record the selected behavior tree."""
-        self._goals.append(goal.behavior_tree.split("/")[-1])
-        self._positions.append(goal.pose.pose.position.x)
-        self._pending.append(Future())
-        return self._pending[-1]
-
-
-def acknowledge(endpoint: Nav2Stub, *results: Future) -> Goal:
-    """Accept the pending goal and record cancellation requests."""
-    goal: Goal = Future(), []
-
-    def cancel() -> Future:
-        goal[1].append(Future())
-        return goal[1][-1]
-
-    endpoint.reply(
-        SimpleNamespace(
-            accepted=True,
-            get_result_async=partial(next, iter((goal[0], *results))),
-            cancel_goal_async=cancel,
-        )
-    )
-    return goal
-
-
-def created_node() -> Node:
-    """Create an isolated navigation node."""
-    context = Context()
-    context.init(domain_id=secrets.SystemRandom().randint(0, 101))
-    return Node(
-        f"navigation{secrets.token_hex(4)}",
-        context=context,
-        cli_args=["--ros-args", "-r", "/follow/enabled:=~/enabled"],
-    )
-
-
-@pytest.fixture
-def robot() -> Node:
-    """Provide an isolated node for observing the client's request."""
-    return created_node()
-
-
-def mapped_buffer(node: Node) -> Buffer:
-    """Map the current simulation time."""
-    buffer = Buffer()
-    buffer.set_transform(mapped(node.get_clock().now().nanoseconds), "test")
-    return buffer
+from test.navigation_session import (
+    Goal,
+    Nav2Stub,
+    Session,
+    accept_goal,
+    acknowledge,
+    advance_clock,
+    begin_follow,
+    connected,
+    created_node,
+    expiry,
+    finish_goal,
+    mapped_buffer,
+    session,
+    simulation,
+    stamped_pose,
+)
 
 
 def started_session(
@@ -186,75 +63,16 @@ def started_session(
     )
 
 
-def simulation(
-    context: tuple[Node, Deferred],
-    positions: list[float],
-    *,
-    deferred: bool,
-    stop: Callable[[], None] = lambda: None,
-) -> Session:
-    """Track submitted positions and ROS messages on one simulated clock."""
-    return connected(
-        context,
-        positions,
-        Controls(
-            stop, context[1].callback if deferred else lambda callback: callback
-        ),
-        trace=Trace(),
-    )
-
-
-def connected(
-    context: tuple[Node, Deferred],
-    positions: list[float],
-    controls: Controls,
-    *,
-    trace: Trace,
-) -> Session:
-    """Connect navigation to the test clock and action server."""
-    node, events = context
-    node.set_parameters([Parameter("use_sim_time", value=True)])
-    simulated(node, 13)
-    buffer = mapped_buffer(node)
-    endpoint = Nav2Stub([], [], positions)
-    commands = Nav2(node).navigation(
-        endpoint,
-        controls,
-        mapping=(buffer,),
-        trace=trace,
-    )
-    commands.update()
-    callbacks = {item.topic_name: item.callback for item in node.subscriptions}
-    return commands, endpoint, callbacks, events, buffer
-
-
-def advance_clock(run: Session) -> None:
-    """Advance clock."""
-    commands, _, _, events, _ = run
-    events.dispatch()
-    commands.update()
-
-
-def accept_goal(run: Session) -> Goal:
-    """Accept goal."""
-    _, endpoint, _, _, _ = run
-    goal = acknowledge(endpoint)
-    advance_clock(run)
-    return goal
+@pytest.fixture
+def robot() -> Node:
+    """Provide an isolated node for observing the client's request."""
+    return created_node()
 
 
 def complete(run: Session, goal: Goal) -> None:
     """Deliver pending observations and then a terminal goal result."""
     advance_clock(run)
     finish_goal(goal)
-    advance_clock(run)
-
-
-def begin_follow(run: Session, tick: int = 0) -> None:
-    """Begin follow."""
-    commands, _, callbacks, _, _ = run
-    commands.toggle("follow")
-    callbacks["/goal_update"](stamped_pose(tick))
     advance_clock(run)
 
 
@@ -369,7 +187,10 @@ def test_a_later_search_publication_cannot_hide_a_fresh_capture(
     """Resume Follow with the first camera goal after losing the cube."""
     positions: list[float] = []
     run = simulation(
-        (robot, Deferred(queue.SimpleQueue())), positions, deferred=deferred
+        (robot, Deferred(queue.SimpleQueue())),
+        positions,
+        stop=lambda: None,
+        deferred=deferred,
     )
     search = reacquire(run, order)
     assert_that(
@@ -452,7 +273,10 @@ def test_another_loss_preserves_both_observation_orders(
     """Reject old captures and viewpoints before seeking a new position."""
     positions: list[float] = []
     run = simulation(
-        (robot, Deferred(queue.SimpleQueue())), positions, deferred=deferred
+        (robot, Deferred(queue.SimpleQueue())),
+        positions,
+        stop=lambda: None,
+        deferred=deferred,
     )
     lose_again(run, "view detected goal")
     assert_that(
@@ -811,7 +635,8 @@ def test_a_replayed_home_callback_cannot_release_another_trip(
     """A replayed home callback cannot release another trip."""
     callbacks: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
     events = Deferred(callbacks)
-    endpoint = Nav2Stub([], [])
+    goals: list[str] = []
+    endpoint = Nav2Stub(goals.append, goals.copy, list[float]().append)
     commands = home_client(endpoint, events)
     first, repeat = record_home(commands, endpoint, callbacks, response)
     second = replay_home(commands, endpoint, events, repeat)
@@ -938,7 +763,12 @@ def test_home_cannot_retry_early_or_after_completion(
 def test_a_replayed_refusal_cannot_overlap_a_home_retry() -> None:
     """Reject duplicate responses for an earlier cancellation attempt."""
     callbacks: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
-    run = simulation((created_node(), Deferred(callbacks)), [], deferred=True)
+    run = simulation(
+        (created_node(), Deferred(callbacks)),
+        [],
+        stop=lambda: None,
+        deferred=True,
+    )
     goal = stopped(run)
     refusal = callbacks.get_nowait()
     refusal()
@@ -998,15 +828,6 @@ def viewpoint(tick: int, position: float) -> PoseStamped:
     """Choose a different viewpoint at the given simulation tick."""
     pose = stamped_pose(tick)
     pose.pose.position.x = position
-    return pose
-
-
-def stamped_pose(tick: int) -> PoseStamped:
-    """Stamp a pose at the given simulation tick."""
-    pose = PoseStamped()
-    pose.header.stamp = Time(
-        seconds=12, nanoseconds=(tick + 1) * 50_000_000
-    ).to_msg()
     return pose
 
 
@@ -1210,7 +1031,11 @@ def test_rejection_reports_the_viewpoint_and_waits_for_a_replacement(
     )
     positions: list[float] = []
     events = Deferred(queue.SimpleQueue())
-    replace(simulation((node, events), positions, deferred=deferred))
+    replace(
+        simulation(
+            (node, events), positions, stop=lambda: None, deferred=deferred
+        )
+    )
     spin(node, reports)
     assert_that(
         (reports, positions),
@@ -1771,7 +1596,12 @@ def test_a_replayed_refusal_cannot_replace_the_current_attempt(
 ) -> None:
     """Ignore the original cancellation callback during its replacement."""
     callbacks: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
-    run = simulation((created_node(), Deferred(callbacks)), [], deferred=True)
+    run = simulation(
+        (created_node(), Deferred(callbacks)),
+        [],
+        stop=lambda: None,
+        deferred=True,
+    )
     goal = withdraw(run, mode)
     refuse(goal)
     repeat = callbacks.get_nowait()

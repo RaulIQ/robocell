@@ -15,8 +15,9 @@ from robocell_sim.ros.implementations.command.transport import Transport
 from robocell_sim.ros.interfaces.follow_request import FollowRequest, String
 from robocell_sim.ros.messages import PoseStamped
 
-from test.navigation_session import Goal, Session
-from test.test_navigation import (
+from test.navigation_session import (
+    Goal,
+    Session,
     accept_goal,
     advance_clock,
     begin_follow,
@@ -139,7 +140,10 @@ def test_expiry_cannot_restart_a_cached_follow_request(
     """Expire the new request after replaying the old request's deadline."""
     node = created_node()
     run = simulation(
-        (node, Deferred(queue.SimpleQueue())), [], deferred=deferred
+        (node, Deferred(queue.SimpleQueue())),
+        [],
+        stop=lambda: None,
+        deferred=deferred,
     )
     first = withdraw(run, node)
     second = expire(run, node)
@@ -158,7 +162,9 @@ def test_expiry_cannot_restart_a_cached_follow_request(
 def completion() -> tuple[Session, Callable[[], None]]:
     """Record the dispatched completion of a canceled goal."""
     events: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
-    run = simulation((created_node(), Deferred(events)), [], deferred=True)
+    run = simulation(
+        (created_node(), Deferred(events)), [], stop=lambda: None, deferred=True
+    )
     begin_follow(run)
     run[0].stop()
     finish_goal(accept_goal(run))

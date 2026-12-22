@@ -20,17 +20,7 @@ from robocell_sim.ros.interfaces.transforms import Transforms
 from robocell_sim.ros.messages import Buffer, Header, PoseStamped
 
 from test.instant import Instant
-
-
-def mapped(stamp: int, x: float = 0.0) -> TransformStamped:
-    """Create a map correction at an explicit ROS timestamp."""
-    transform = TransformStamped(
-        header=Header(stamp=Time(nanoseconds=stamp).to_msg(), frame_id="map"),
-        child_frame_id="odom",
-    )
-    transform.transform.translation.x = x
-    transform.transform.rotation.w = 1.0
-    return transform
+from test.mapping import mapped
 
 
 def origin() -> tuple[Buffer, TransformStamped]:

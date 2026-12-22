@@ -19,63 +19,7 @@ from hamcrest import (
     less_than,
 )
 
-
-def commands(tmp_path: Path) -> Path:
-    """Create commands that capture launch arguments without starting ROS."""
-    executables = tmp_path / "bin"
-    executables.mkdir()
-    (executables / "python").write_text("#!/bin/bash\nexit 0\n")
-    (executables / "ros2").write_text(
-        '#!/bin/bash\nprintf \'%s\\n\' "$@" > "$CAPTURE"\n'
-    )
-    (executables / "mktemp").write_text(
-        "#!/bin/bash\nexec /usr/bin/mktemp "
-        '--tmpdir="$CAPTURE_DIR" database.XXXXXX\n'
-    )
-    for executable in executables.iterdir():
-        executable.chmod(0o755)
-    return executables
-
-
-def arguments(
-    directory: Path, mode: str, feature: str
-) -> tuple[str, dict[str, str]]:
-    """Collect arguments including cube defaults and database selection."""
-    capture = directory / "launch"
-    database = directory / "map.db"
-    if feature == "localize":
-        database.write_bytes(b"map")
-    environment = {
-        **os.environ,
-        "PATH": f"{commands(directory)}:{os.environ['PATH']}",
-        "CAPTURE": str(capture),
-        "ROBOCELL_MODE": mode,
-        "ROBOCELL_LOCALIZE": str(feature == "localize").lower(),
-        "ROBOCELL_RECOVER": str(feature == "recover").lower(),
-        "ROBOCELL_RTABMAP_DATABASE": str(database),
-    }
-    run(environment)
-    _, _, launch, *options = capture.read_text().splitlines()
-    return launch.removesuffix(".launch.xml"), dict(
-        argument.split(":=", 1) for argument in options
-    )
-
-
-def run(
-    environment: dict[str, str],
-    root: Path = Path(__file__).parents[3],
-) -> None:
-    """Bound the shell invocation without forking the Python interpreter."""
-    script = root / "docker/workshop.sh"
-    process = os.posix_spawn(
-        "/usr/bin/timeout",
-        ["timeout", "-k", "2", "10", "/bin/bash", str(script)],
-        environment,
-    )
-    status = os.waitstatus_to_exitcode(os.waitpid(process, 0)[1])
-    if status:
-        message = f"Workshop launcher exited with {status}"
-        raise RuntimeError(message)
+from test.workshop import commands, run
 
 
 def test_workshop_walls_close_the_room() -> None:
