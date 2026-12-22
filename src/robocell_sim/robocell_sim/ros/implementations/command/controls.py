@@ -1,29 +1,27 @@
 """Inputs shared by Follow and Home on one navigation event loop."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from typing import Protocol, final, override
+from dataclasses import dataclass
+from typing import TypeVar, final, override
 
-from robocell_sim.ros.implementations.command.trace import Trace
-from robocell_sim.ros.interfaces.follow_request import Dispatch
+from robocell_sim.ros.interfaces.dispatch import Dispatch
+from robocell_sim.ros.interfaces.inputs import Inputs
 
-
-class _Inputs(Protocol):
-    """Bind the ports used by a navigation client."""
-
-    def ports(self) -> tuple[Callable[[], None], Dispatch, Trace]: ...
+_T = TypeVar("_T")
 
 
 @final
 @dataclass(frozen=True)
-class Controls(_Inputs):
-    """Manual stop, event delivery and optional measurements."""
+class Controls(Inputs):
+    """Manual priority and callback delivery for both navigation modes."""
 
     _stop: Callable[[], None]
     _dispatch: Dispatch
-    _trace: Trace = field(default_factory=Trace)
 
     @override
-    def ports(self) -> tuple[Callable[[], None], Dispatch, Trace]:
-        """Connect the event loop, manual priority and measurements."""
-        return self._stop, self._dispatch, self._trace
+    def __call__(self, reply: Callable[[_T], None], /) -> Callable[[_T], None]:
+        return self._dispatch(reply)
+
+    @override
+    def stop(self) -> None:
+        self._stop()

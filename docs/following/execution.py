@@ -725,7 +725,7 @@ def execute(
         node.create_subscription(JointState, "/joint_states", ready, 10),
     ])
     requested = navigation.navigation(
-        action, Controls(stop, lambda callback: callback, trace),
+        action, Controls(stop, lambda callback: callback), trace=trace,
         mapping=(home_buffer,) if home_buffer is not None else (),
     )
     completed = False

@@ -4,7 +4,7 @@ import logging
 import queue
 import time
 from collections.abc import Iterator
-from contextlib import closing, suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from functools import partial
 from typing import Protocol, Self, final, override
@@ -13,15 +13,11 @@ import mujoco
 import numpy as np
 import numpy.typing as npt
 
-from robocell_sim.hardware.implementations.camera.paired import Paired
-from robocell_sim.hardware.implementations.camera.rendered import Rendered
-from robocell_sim.hardware.interfaces.intrinsics import Intrinsics
 from robocell_sim.hardware.interfaces.report import Report
-from robocell_sim.ros.implementations.camera.calibrated import Calibrated
-from robocell_sim.ros.implementations.camera.filmed import Filmed
+from robocell_sim.ros.implementations.camera.capture import Capture
 from robocell_sim.ros.implementations.clock.background import Background
 from robocell_sim.ros.interfaces.lifetime import Lifetime
-from robocell_sim.ros.interfaces.topic import Topic
+from robocell_sim.ros.interfaces.stream import Stream
 
 Snapshot = tuple[
     float,
@@ -31,8 +27,6 @@ Snapshot = tuple[
     npt.NDArray[np.float64],
     npt.NDArray[np.float64],
 ]
-_Size = tuple[int, int]
-_Calibration = tuple[tuple[Intrinsics, Topic, str], ...]
 _Frames = queue.Queue[Snapshot | tuple[()]]
 
 
@@ -147,13 +141,8 @@ class _Sequence(_Rendering):
         for report in self._reports:
             report.publish()
 
-    def __call__(
-        self, frames: _Delivery, contexts: tuple[mujoco.Renderer, ...]
-    ) -> None:
+    def __call__(self, frames: _Delivery) -> None:
         """Publish snapshots until the simulation releases the stream."""
-        for context in contexts:
-            context.scene.flags[mujoco.mjtRndFlag.mjRND_SHADOW] = False
-            context.scene.flags[mujoco.mjtRndFlag.mjRND_REFLECTION] = False
         step = self._data.model.opt.timestep
         period = round(self._period / step) * step
         statistics = _Statistics()
@@ -163,28 +152,20 @@ class _Sequence(_Rendering):
         statistics.report()
 
 
-class _Camera(Report, Protocol):
-    """A stream bound to the rendering thread's lifetime."""
-
-    def period(self) -> float: ...
-    def streaming(self, *, timeout: float = 5.0) -> Lifetime[Self]: ...
-    def show(self) -> None: ...
-
-
 @final
 @dataclass(frozen=True)
-class Streamed(_Camera):
+class Streamed(Stream):
     """Render the newest simulation snapshot in a worker of its own."""
 
     _data: mujoco.MjData
     _frames: _Frames
-    _images: tuple[tuple[_Size, _Size], tuple[Topic, Topic]]
-    _settings: tuple[_Calibration, bool] = ((), False)
+    _capture: Capture
+    _interactive: bool
 
     @override
     def period(self) -> float:
         """Return the requested interval between simulated RGB-D captures."""
-        return 0.068 if self._settings[1] else 1 / 30
+        return 0.068 if self._interactive else 1 / 30
 
     @override
     def publish(self) -> None:
@@ -214,26 +195,8 @@ class Streamed(_Camera):
     def show(self) -> None:
         """Render snapshots with OpenGL resources local to this thread."""
         data = mujoco.MjData(self._data.model)
-        (color, depth), topics = self._images
-        calibration, interactive = self._settings
-        with (
-            closing(
-                mujoco.Renderer(data.model, color[1], color[0])
-            ) as renderer,
-            closing(mujoco.Renderer(data.model, depth[1], depth[0])) as sensor,
-        ):
-            images = Filmed(
-                data,
-                Paired(Rendered(renderer, data, "camera_rgb"), sensor, data),
-                *topics,
+        with ExitStack() as resources:
+            reports = self._capture(
+                data, resources, interactive=self._interactive
             )
-            reports = tuple(
-                Calibrated(data, lens, size, (topic, frame))
-                for size, (lens, topic, frame) in zip(
-                    (color, depth), calibration, strict=False
-                )
-            )
-            _Sequence(data, (images, *reports), self.period())(
-                _Snapshots(self._frames),
-                (renderer, sensor) if interactive else (),
-            )
+            _Sequence(data, reports, self.period())(_Snapshots(self._frames))

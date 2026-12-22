@@ -200,11 +200,16 @@ def simulation(
         Controls(
             stop, context[1].callback if deferred else lambda callback: callback
         ),
+        trace=Trace(),
     )
 
 
 def connected(
-    context: tuple[Node, Deferred], positions: list[float], controls: Controls
+    context: tuple[Node, Deferred],
+    positions: list[float],
+    controls: Controls,
+    *,
+    trace: Trace,
 ) -> Session:
     """Connect navigation to the test clock and action server."""
     node, events = context
@@ -216,6 +221,7 @@ def connected(
         endpoint,
         controls,
         mapping=(buffer,),
+        trace=trace,
     )
     commands.update()
     callbacks = {item.topic_name: item.callback for item in node.subscriptions}
@@ -752,9 +758,9 @@ def begin_home(node: Node, outcomes: list[int]) -> Navigation:
         Controls(
             lambda: None,
             lambda callback: callback,
-            Trace(_completed=(outcomes.append,)),
         ),
         mapping=(mapped_buffer(node),),
+        trace=Trace(_completed=(outcomes.append,)),
     )
     commands.toggle("home")
     return commands
@@ -1642,8 +1648,8 @@ def traced(
         Controls(
             lambda: stops.append(0.0),
             events.callback if deferred else lambda callback: callback,
-            Trace(_completed=(outcomes.append,)),
         ),
+        trace=Trace(_completed=(outcomes.append,)),
     )
 
 

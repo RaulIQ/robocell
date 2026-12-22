@@ -39,6 +39,8 @@ from robocell_sim.ros.interfaces.follow_request import (
     String,
 )
 from robocell_sim.ros.interfaces.home import Home
+from robocell_sim.ros.interfaces.inputs import Inputs
+from robocell_sim.ros.interfaces.measurements import Measurements
 from robocell_sim.ros.interfaces.navigation import (
     Endpoint,
     Mode,
@@ -49,6 +51,9 @@ from robocell_sim.ros.interfaces.replies import Replies
 from robocell_sim.ros.messages import Bool, Buffer, GoalStatus, PoseStamped
 
 __all__ = ["Controls", "Nav2", "Shutdown", "Trace"]
+
+
+_SILENT = Trace()
 
 
 class _Journey(Protocol):
@@ -67,7 +72,7 @@ class _Home(Replies):
     """Apply action replies to the trip and its measurements."""
 
     _trip: _Journey
-    _trace: Trace
+    _trace: Measurements
 
     @override
     def accepted(self, watch: Callable[[], None]) -> None:
@@ -123,7 +128,7 @@ class _Drive(_Motion):
     _origin: Latest[Home]
     _stop: Callable[[], None]
     _goal: Action
-    _trace: Trace
+    _trace: Measurements
 
     @override
     def send(self, trip: _Journey, pose: PoseStamped) -> None:
@@ -254,8 +259,10 @@ class _Connection(Protocol):
     def navigation(
         self,
         action: Endpoint,
-        controls: Controls,
+        controls: Inputs,
         mapping: tuple[Buffer, ...] = (),
+        *,
+        trace: Measurements = _SILENT,
     ) -> Navigation: ...
 
 
@@ -280,15 +287,16 @@ class Nav2(_Connection):
     def navigation(
         self,
         action: Endpoint,
-        controls: Controls,
+        controls: Inputs,
         mapping: tuple[Buffer, ...] = (),
+        *,
+        trace: Measurements = _SILENT,
     ) -> Navigation:
         """Keep the Home trip local to the same event loop as the pursuit."""
-        stop, dispatch, trace = controls.ports()
-        transport = Transport(action, dispatch)
-        pursuit = Follow(self._node, transport)(stop, dispatch)
+        transport = Transport(action, controls)
+        pursuit = Follow(self._node, transport)(controls.stop, controls)
         origin: Latest[Home] = Latest()
-        drive = _Drive(origin, stop, transport, trace)
+        drive = _Drive(origin, controls.stop, transport, trace)
         trip = _Route(
             Current[Coordinating](Trip(Return())),
             pursuit,
@@ -300,7 +308,7 @@ class Nav2(_Connection):
                 trip,
                 origin,
                 (partial(drive.send, trip), mapping[0]),
-                dispatch,
+                controls,
             )
         return _Commands(pursuit, trip)
 

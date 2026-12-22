@@ -1,7 +1,11 @@
-"""Panel shutdown when the callback thread fails during operation."""
+"""Navigation ticks and shutdown in the operator panel."""
 
+import sys
 import tkinter as tk
+from collections.abc import Callable
 from functools import partial
+from tkinter import ttk
+from types import SimpleNamespace
 
 import pytest
 import rclpy
@@ -12,6 +16,11 @@ from robocell_sim.display.implementations.control.buttons import Buttons
 from robocell_sim.display.implementations.control.layout import Layout
 from robocell_sim.display.implementations.control.readings import Readings
 from robocell_sim.panel import main
+from robocell_sim.robot.implementations.following.pursuit import Pursuit
+from robocell_sim.robot.implementations.following.returning import Return
+from robocell_sim.ros.implementations.command.manual import Manual
+from robocell_sim.ros.implementations.command.navigation import Controls, Nav2
+from robocell_sim.ros.interfaces.navigation import Status
 
 
 def loop(window: tk.Tk, events: list[str]) -> None:
@@ -22,7 +31,7 @@ def loop(window: tk.Tk, events: list[str]) -> None:
     events.append(window.getvar("exit"))
 
 
-def display(patch: pytest.MonkeyPatch, events: list[str]) -> None:
+def display(patch: pytest.MonkeyPatch, events: list[str]) -> tk.Tk:
     """Keep Tcl event delivery without requiring a graphical display."""
     window = tk.Tk(useTk=False)
     window.tk.eval("proc bind {args} {}; proc wm {args} {}")
@@ -32,6 +41,7 @@ def display(patch: pytest.MonkeyPatch, events: list[str]) -> None:
     patch.setattr(Layout, "__call__", lambda _: (window,) * 4)
     patch.setattr(Buttons, "__call__", lambda *_: None)
     patch.setattr(Readings, "__call__", lambda *_: None)
+    return window
 
 
 def crash(error: RuntimeError, node: Node) -> None:
@@ -54,4 +64,127 @@ def test_panel_closes_on_spin_failure_before_the_next_refresh(
         (events, error.value, ok()),
         equal_to((["closed"], failure, False)),
         "the panel did not close during the event loop with the original error",
+    )
+
+
+def navigation(
+    log: list[object],
+    _client: object,
+    controls: Controls,
+    *,
+    mapping: object,
+) -> SimpleNamespace:
+    """Queue an action event and trace the navigation decisions."""
+    controls(log.append)("dispatch")
+    return SimpleNamespace(
+        toggle=lambda _: None,
+        update=partial(log.append, "update"),
+        stop=partial(log.append, "stop"),
+        available=lambda: bool(mapping),
+        status=lambda: Status(
+            Pursuit(_intent="stop", _stage="idle", _visible=False).status(),
+            "ready",
+            Return(),
+            "ready",
+        ),
+    )
+
+
+def simulate(keys: dict[str, Callable[..., None]], log: list[object]) -> None:
+    """Hold forward through the first tick and press Stop before the next."""
+    keys["<FocusIn>"](tk.Event())
+    keys["<KeyPress>"](SimpleNamespace(keysym="Up"))
+    log.clear()
+    keys["tick"]()
+    keys["stop"]()
+    keys["tick"]()
+
+
+def schedule(
+    bindings: dict[str, Callable[..., None]],
+    log: list[object],
+    delay: int,
+    callback: Callable[[], None],
+) -> None:
+    """Retain the next tick without depending on wall time."""
+    log.append(delay)
+    bindings["tick"] = callback
+
+
+def panel(patch: pytest.MonkeyPatch, log: list[object]) -> None:
+    """Exercise the real panel bindings without a graphical display."""
+    window = display(patch, [])
+    bindings: dict[str, Callable[..., None]] = {}
+    patch.setattr(window, "bind", bindings.__setitem__)
+    patch.setattr(window, "focus_displayof", lambda: window)
+    patch.setattr(window, "after_idle", lambda callback: callback())
+    patch.setattr(window, "mainloop", partial(simulate, bindings, log))
+    patch.setattr(
+        window,
+        "after",
+        lambda delay, callback, *args: schedule(
+            bindings, log, delay, partial(callback, *args)
+        ),
+    )
+    patch.setattr(
+        Buttons,
+        "__call__",
+        lambda _, _keys, stop: bindings.update(stop=stop),
+    )
+    patch.setattr(Manual, "__call__", lambda _, speed: log.append(speed[0]))
+
+
+@pytest.mark.parametrize("home", [True, False])
+def test_panel_refreshes_navigation_before_repeating_held_motion(
+    monkeypatch: pytest.MonkeyPatch, *, home: bool
+) -> None:
+    """Stop publishes zero before cancellation and prevents another drive."""
+    log: list[object] = []
+    panel(monkeypatch, log)
+    widget = SimpleNamespace(
+        grid=lambda **_: None,
+        state=lambda _: None,
+        configure=lambda **options: log.append(options["text"]),
+    )
+    for kind in ("Button", "Radiobutton", "Label"):
+        monkeypatch.setattr(ttk, kind, lambda *_, **_options: widget)
+    monkeypatch.setattr(Nav2, "navigation", partial(navigation, log))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "panel",
+            "--ros-args",
+            "-p",
+            "fake_target:=true",
+            "-p",
+            "speed:=0.19",
+            "-p",
+            f"slam:={str(home).lower()}",
+        ],
+    )
+    main()
+    refresh = [
+        "update",
+        "Follow cube",
+        "Target ready",
+        *(["Home", "Home ready"] if home else []),
+    ]
+    assert_that(
+        log,
+        equal_to(
+            [
+                "dispatch",
+                *refresh,
+                0.19,
+                50,
+                0.0,
+                "stop",
+                *refresh,
+                50,
+                0.0,
+                "stop",
+            ]
+        ),
+        "the panel did not refresh in order or repeated motion after Stop",
     )
