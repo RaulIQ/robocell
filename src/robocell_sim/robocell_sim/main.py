@@ -225,17 +225,25 @@ class _Workshop:
             gyro,
             Gyroscopic(drive, _RESOLUTION, targets.pose(), (0, 0, 0.0)),
         )
-        slip = Compared(
-            drive, _RESOLUTION, 0.3, ((0, 0, 0.0, 0.0), (0, 0, 0.0, 0.0))
-        )
         advance = _Clock(self._data, self._pause)(
             direct, _Reports(self._node, self._data)(joints, images)
         )
-        Diagnostics(self._data, self._views, gyro, slip)(
-            _Simulation(self._node, self._pause, running)(
-                frames, advance, move, readings
+        with suppress(KeyboardInterrupt, ExternalShutdownException):
+            Diagnostics(
+                self._data,
+                self._views,
+                gyro,
+                Compared(
+                    drive,
+                    _RESOLUTION,
+                    0.3,
+                    ((0, 0, 0.0, 0.0), (0, 0, 0.0, 0.0)),
+                ),
+            )(
+                _Simulation(self._node, self._pause, running)(
+                    frames, advance, move, readings
+                )
             )
-        )
 
 
 @final
@@ -320,12 +328,9 @@ def main() -> None:
         int(width) // options.rgb_decimation,
         int(height) // options.rgb_decimation,
     )
-    with (
-        suppress(KeyboardInterrupt, ExternalShutdownException),
-        Windows(
-            options, model, color, multiprocessing.get_context("fork")
-        )() as views,
-    ):
+    with Windows(
+        options, model, color, multiprocessing.get_context("fork")
+    )() as views:
         _Run(options, data, color)(views)
 
 

@@ -14,8 +14,10 @@ from types import SimpleNamespace
 
 import mujoco.viewer
 import pytest
+import rclpy
 from hamcrest import assert_that, equal_to
-from rclpy.utilities import ok
+from rclpy.executors import ExternalShutdownException
+from rclpy.utilities import ok, try_shutdown
 from robocell_sim.main import main
 from robocell_sim.ros.implementations.camera.streamed import Streamed
 
@@ -124,10 +126,11 @@ def test_cube_and_obstacle_can_share_the_interactive_workshop(
     )
 
 
-def broken(error: RuntimeError, thread: Future[threading.Thread]) -> None:
+def broken(error: BaseException, thread: Future[threading.Thread]) -> None:
     """Fail before accepting the first camera frame."""
     thread.set_result(threading.current_thread())
-    raise error
+    if ok():
+        raise error
 
 
 def ready(thread: Future[threading.Thread], events: list[str]) -> bool:
@@ -158,13 +161,24 @@ def viewport(
         events.append("closed" if ok() else "late")
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RuntimeError("Renderer failed"),
+        ExternalShutdownException(),
+        KeyboardInterrupt(),
+    ],
+    ids=["renderer", "external", "keyboard"],
+)
 @pytest.mark.parametrize("state", ["paused", "running"])
 def test_main_stops_at_the_first_frame_after_a_camera_failure(
-    state: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    state: str,
+    failure: BaseException,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     """Both the live and paused simulator must close before ROS shutdown."""
     Booted(("--duration=5",), tmp_path, monkeypatch).environment()
-    failure = RuntimeError("Renderer failed")
     thread: Future[threading.Thread] = Future()
     events: list[str] = []
     monkeypatch.setattr(Streamed, "show", partial(broken, failure, thread))
@@ -173,10 +187,34 @@ def test_main_stops_at_the_first_frame_after_a_camera_failure(
         "launch_passive",
         partial(viewport, thread, events, state),
     )
-    with pytest.raises(RuntimeError) as error:
+    with pytest.raises(
+        (RuntimeError, ExternalShutdownException, KeyboardInterrupt)
+    ) as error:
         main()
     assert_that(
-        (error.value, events, ok()),
-        equal_to((failure, ["closed"], False)),
+        (error.value is failure, events, ok()),
+        equal_to((True, ["closed"], False)),
         "the simulator did not close the viewport and propagate the failure",
+    )
+
+
+def stop(stopped: threading.Event, _node: object, **_options: object) -> None:
+    """Close the owner context while dispatching callbacks."""
+    try_shutdown()
+    stopped.set()
+    raise ExternalShutdownException
+
+
+def test_main_handles_external_shutdown_in_the_owner_loop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Normal ROS shutdown should finish the simulation quietly."""
+    Booted(("--headless", "--duration=3"), tmp_path, monkeypatch).environment()
+    stopped = threading.Event()
+    monkeypatch.setattr(rclpy, "spin_once", partial(stop, stopped))
+    main()
+    assert_that(
+        (stopped.is_set(), ok()),
+        equal_to((True, False)),
+        "the owner did not complete external ROS shutdown",
     )
