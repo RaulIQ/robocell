@@ -2,11 +2,11 @@
 
 import logging
 import queue
-import threading
 import time
-from collections.abc import Generator, Iterator
-from contextlib import AbstractContextManager, closing, contextmanager, suppress
+from collections.abc import Iterator
+from contextlib import closing, suppress
 from dataclasses import dataclass
+from functools import partial
 from typing import Protocol, Self, final, override
 
 import mujoco
@@ -19,6 +19,8 @@ from robocell_sim.hardware.interfaces.intrinsics import Intrinsics
 from robocell_sim.hardware.interfaces.report import Report
 from robocell_sim.ros.implementations.camera.calibrated import Calibrated
 from robocell_sim.ros.implementations.camera.filmed import Filmed
+from robocell_sim.ros.implementations.clock.background import Background
+from robocell_sim.ros.interfaces.lifetime import Lifetime
 from robocell_sim.ros.interfaces.topic import Topic
 
 Snapshot = tuple[
@@ -165,10 +167,7 @@ class _Camera(Report, Protocol):
     """A stream bound to the rendering thread's lifetime."""
 
     def period(self) -> float: ...
-    def streaming(
-        self, *, timeout: float = 5.0
-    ) -> AbstractContextManager[Self]: ...
-    def stop(self, worker: threading.Thread, timeout: float) -> None: ...
+    def streaming(self, *, timeout: float = 5.0) -> Lifetime[Self]: ...
     def show(self) -> None: ...
 
 
@@ -202,24 +201,14 @@ class Streamed(_Camera):
         )
 
     @override
-    @contextmanager
-    def streaming(self, *, timeout: float = 5.0) -> Generator[Self]:
-        """Run the renderer until the simulation releases this resource."""
-        worker = threading.Thread(target=self.show, daemon=True)
-        worker.start()
-        try:
-            yield self
-        finally:
-            self.stop(worker, timeout)
-
-    @override
-    def stop(self, worker: threading.Thread, timeout: float) -> None:
-        """Bound the wait for the renderer to release its context."""
-        _Snapshots(self._frames).offer(())
-        worker.join(timeout=timeout)
-        if worker.is_alive():
-            message = "Camera thread did not stop before ROS shutdown"
-            raise RuntimeError(message)
+    def streaming(self, *, timeout: float = 5.0) -> Lifetime[Self]:
+        """Monitor rendering until the simulation releases the stream."""
+        return Background(
+            self.show,
+            partial(_Snapshots(self._frames).offer, ()),
+            timeout,
+            "Camera thread did not stop before ROS shutdown",
+        )(self)
 
     @override
     def show(self) -> None:

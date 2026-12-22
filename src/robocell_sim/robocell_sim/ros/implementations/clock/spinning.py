@@ -1,8 +1,5 @@
 """Continuous ROS callback processing on a background thread."""
 
-import threading
-from collections.abc import Generator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Protocol, Self, final, override
 
@@ -12,12 +9,14 @@ from rclpy.impl.implementation_singleton import rclpy_implementation
 from rclpy.node import Node
 from rclpy.utilities import try_shutdown
 
+from robocell_sim.ros.implementations.clock.background import Background
+from robocell_sim.ros.interfaces.lifetime import Lifetime
+
 
 class _Callbacks(Protocol):
     """Run callbacks until the ROS context closes."""
 
     def spin(self) -> None: ...
-    def stop(self, thread: threading.Thread) -> None: ...
 
 
 @final
@@ -27,25 +26,14 @@ class Spinning(_Callbacks):
 
     _node: Node
 
-    @contextmanager
-    def __call__(self) -> Generator[Self]:
-        """Run one background loop until the panel releases the node."""
-        thread = threading.Thread(target=self.spin, daemon=True)
-        thread.start()
-        try:
-            yield self
-        finally:
-            self.stop(thread)
-
-    @override
-    def stop(self, thread: threading.Thread) -> None:
-        """Shut down ROS and wait for the background loop to exit."""
-        node = self._node.get_name()
-        try_shutdown()
-        thread.join(timeout=2)
-        if thread.is_alive():
-            message = f"ROS spin thread for {node} did not stop"
-            raise RuntimeError(message)
+    def __call__(self) -> Lifetime[Self]:
+        """Monitor callbacks until the panel releases the node."""
+        return Background(
+            self.spin,
+            try_shutdown,
+            2,
+            f"ROS spin thread for {self._node.get_name()} did not stop",
+        )(self)
 
     @override
     def spin(self) -> None:

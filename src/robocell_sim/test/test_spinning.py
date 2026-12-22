@@ -8,8 +8,10 @@ from contextlib import ExitStack, contextmanager
 from functools import partial
 from itertools import count
 
+import pytest
 import rclpy
-from hamcrest import assert_that, equal_to
+from hamcrest import assert_that, contains_string, equal_to
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.publisher import Publisher
@@ -138,4 +140,105 @@ def test_background_spinning_distinguishes_live_and_stopped_slam() -> None:
         (live, stopped),
         equal_to((True, False)),
         "background callbacks did not distinguish live and stopped TF",
+    )
+
+
+def fail(error: Exception, spin: Future[threading.Thread], node: Node) -> None:
+    """Fail in a live ROS context and expose the thread for synchronization."""
+    spin.set_result(threading.current_thread())
+    if node.context.ok():
+        raise error
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [RuntimeError("ROS callback failed"), ExternalShutdownException()],
+)
+def test_spinning_keeps_an_active_callback_failure(
+    failure: Exception,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A completed join cannot erase the original error."""
+    rclpy.init()
+    thread: Future[threading.Thread] = Future()
+    monkeypatch.setattr(rclpy, "spin", partial(fail, failure, thread))
+    node = rclpy.create_node("failed_spin")
+    with (
+        pytest.raises((RuntimeError, ExternalShutdownException)) as error,
+        Spinning(node)(),
+    ):
+        thread.result(timeout=2).join(timeout=2)
+    assert_that(
+        (error.value, node.context.ok()),
+        equal_to((failure, False)),
+        "spinning did not propagate the original failure after shutdown",
+    )
+
+
+def abort(stopped: threading.Event, error: Exception, _node: Node) -> None:
+    """Finish with an exception only after shutdown starts."""
+    if not stopped.wait(timeout=4):
+        message = "ROS shutdown did not release spin"
+        raise TimeoutError(message)
+    raise error
+
+
+def test_spinning_reports_a_callback_failure_during_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Closing the node cannot discard unrelated callback errors."""
+    rclpy.init()
+    node = rclpy.create_node("spin_race")
+    stopped = threading.Event()
+    node.context.on_shutdown(stopped.set)
+    failure = RuntimeError("Final callback failed")
+    monkeypatch.setattr(rclpy, "spin", partial(abort, stopped, failure))
+    with pytest.raises(RuntimeError) as error, Spinning(node)():
+        pass
+    assert_that(
+        error.value,
+        equal_to(failure),
+        "spinning did not preserve the failure during shutdown",
+    )
+
+
+def test_spinning_accepts_external_ros_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A closed ROS context makes an external shutdown expected."""
+    rclpy.init()
+    node = rclpy.create_node("external_shutdown")
+    stopped = threading.Event()
+    node.context.on_shutdown(stopped.set)
+    monkeypatch.setattr(
+        rclpy,
+        "spin",
+        partial(abort, stopped, ExternalShutdownException()),
+    )
+    service = Spinning(node)
+    with service() as spin:
+        try_shutdown()
+    assert_that(
+        (stopped.is_set(), spin),
+        equal_to((True, service)),
+        "ROS did not close normally",
+    )
+
+
+def test_spinning_bounds_shutdown_when_a_callback_stalls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stalled callback must not hold the panel open."""
+    rclpy.init()
+    node = rclpy.create_node("stalled")
+    blocked = threading.Event()
+    monkeypatch.setattr(rclpy, "spin", lambda _: blocked.wait(timeout=5))
+    with ExitStack() as stack:
+        stack.callback(blocked.set)
+        error = stack.enter_context(pytest.raises(RuntimeError))
+        stack.enter_context(Spinning(node)())
+    assert_that(
+        str(error.value),
+        contains_string("ROS spin thread for stalled did not stop"),
+        "the panel did not report the missed shutdown deadline",
     )
