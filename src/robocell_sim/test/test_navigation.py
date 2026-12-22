@@ -31,7 +31,7 @@ from robocell_sim.ros.implementations.command.navigation import (
     Trace,
 )
 from robocell_sim.ros.interfaces.follow_request import String
-from robocell_sim.ros.interfaces.navigation import Endpoint, Navigation
+from robocell_sim.ros.interfaces.navigation import Endpoint, Mode, Navigation
 from robocell_sim.ros.messages import Bool, Buffer, Clock, GoalInfo, PoseStamped
 
 from test.held import Held
@@ -84,6 +84,7 @@ class _Controlled(Endpoint, Protocol):
 
     def goals(self) -> list[str]: ...
     def reply(self, reply: object) -> None: ...
+    def fail(self, *, canceled: bool = False) -> None: ...
 
 
 @final
@@ -106,6 +107,15 @@ class Nav2Stub(_Controlled):
         self._pending.pop(0).set_result(reply)
 
     @override
+    def fail(self, *, canceled: bool = False) -> None:
+        """Lose the acceptance response after submitting the goal."""
+        future = self._pending.pop(0)
+        if canceled:
+            future.cancel()
+        else:
+            future.set_exception(RuntimeError("Nav2 failed"))
+
+    @override
     def server_is_ready(self) -> bool:
         """Advertise availability without accepting overlapping goals."""
         return not self._pending
@@ -119,7 +129,7 @@ class Nav2Stub(_Controlled):
         return self._pending[-1]
 
 
-def acknowledge(endpoint: Nav2Stub) -> Goal:
+def acknowledge(endpoint: Nav2Stub, *results: Future) -> Goal:
     """Accept the pending goal and record cancellation requests."""
     goal: Goal = Future(), []
 
@@ -130,7 +140,7 @@ def acknowledge(endpoint: Nav2Stub) -> Goal:
     endpoint.reply(
         SimpleNamespace(
             accepted=True,
-            get_result_async=lambda: goal[0],
+            get_result_async=partial(next, iter((goal[0], *results))),
             cancel_goal_async=cancel,
         )
     )
@@ -184,6 +194,19 @@ def simulation(
     stop: Callable[[], None] = lambda: None,
 ) -> Session:
     """Track submitted positions and ROS messages on one simulated clock."""
+    return connected(
+        context,
+        positions,
+        Controls(
+            stop, context[1].callback if deferred else lambda callback: callback
+        ),
+    )
+
+
+def connected(
+    context: tuple[Node, Deferred], positions: list[float], controls: Controls
+) -> Session:
+    """Connect navigation to the test clock and action server."""
     node, events = context
     node.set_parameters([Parameter("use_sim_time", value=True)])
     simulated(node, 13)
@@ -191,10 +214,7 @@ def simulation(
     endpoint = Nav2Stub([], [], positions)
     commands = Nav2(node).navigation(
         endpoint,
-        Controls(
-            stop,
-            events.callback if deferred else lambda callback: callback,
-        ),
+        controls,
         mapping=(buffer,),
     )
     commands.update()
@@ -630,22 +650,13 @@ def advance(run: Session, elapsed: int) -> None:
     advance_clock(run)
 
 
-def late(run: Session) -> Goal:
-    """Accept Home after duplicate Stop requests."""
-    commands, *_ = run
-    commands.toggle("home")
-    commands.stop()
-    commands.stop()
-    return accept_goal(run)
-
-
 @pytest.mark.parametrize("deferred", [False, True])
 def test_each_refusal_delays_the_next_attempt_after_late_acceptance(
     *, deferred: bool
 ) -> None:
     """Measure each retry from the preceding cancellation attempt."""
     run = started_session(deferred=deferred)
-    goal = late(run)
+    goal = withdraw(run, "home")
     counts = []
     for start in (0, 250):
         refuse(goal)
@@ -952,19 +963,22 @@ def test_follow_restart_waits_for_the_withdrawn_goal_to_finish(
 
 
 @pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize(
+    ("mode", "tree"), [("home", "home.xml"), ("follow", "")]
+)
 def test_rejection_cannot_resubmit_the_same_request_immediately(
-    *, deferred: bool
+    mode: Mode, tree: str, *, deferred: bool
 ) -> None:
     """Rejection cannot resubmit the same request immediately."""
     run = started_session(deferred=deferred)
     commands, endpoint, _, _, _ = run
-    begin_follow(run)
+    submit(run, mode)
     reject(run)
     commands.stop()
     assert_that(
         (endpoint.goals(), commands.status().released()),
-        equal_to(([""], True)),
-        "Follow did not release a rejected request without retrying",
+        equal_to(([tree], True)),
+        "Nav2 did not release a rejected request without retrying",
     )
 
 
@@ -1361,3 +1375,268 @@ def renew(run: Session, previous: Goal) -> Goal:
     run[2]["/goal_update"](stamped_pose(39))
     advance_clock(run)
     return accept_goal(run)
+
+
+def submit(run: Session, mode: Mode) -> None:
+    """Leave a requested goal pending at the action server."""
+    run[0].toggle(mode)
+    run[2]["/goal_update"](stamped_pose(19))
+    advance_clock(run)
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("mode", ["home", "follow"])
+def test_failed_acceptance_holds_zero_before_and_after_stop(
+    mode: Mode, caplog: pytest.LogCaptureFixture, *, deferred: bool
+) -> None:
+    """Keep control when Nav2 may have accepted an unidentified goal."""
+    stops: list[float] = []
+    run = started_session(deferred=deferred, stop=lambda: stops.append(0.0))
+    submit(run, mode)
+    run[1].fail()
+    run[3].dispatch()
+    held = held_stop(run, stops)
+    run[0].stop()
+    submit(run, "home" if mode == "follow" else "follow")
+    assert_that(
+        (
+            held,
+            held_stop(run, stops),
+            run[0].status().released(),
+            len(run[1].goals()),
+            caplog.messages,
+        ),
+        equal_to(
+            (
+                True,
+                True,
+                False,
+                1,
+                [f"Nav2 {mode} acceptance failed: Nav2 failed"],
+            )
+        ),
+        "uncertain acceptance did not report the fault and hold zero",
+    )
+
+
+def lost(run: Session, mode: Mode, confirmation: Future) -> Goal:
+    """Lose the first result and keep its replacement under test control."""
+    submit(run, mode)
+    goal = acknowledge(run[1], confirmation)
+    advance_clock(run)
+    goal[0].set_exception(RuntimeError("Nav2 failed"))
+    run[3].dispatch()
+    return confirmation, goal[1]
+
+
+def handover(run: Session, goal: Goal, mode: Mode) -> None:
+    """Request a competing goal after Nav2 acknowledges cancellation."""
+    goal[1][0].set_result(CancelGoal.Response(goals_canceling=[GoalInfo()]))
+    submit(run, "home" if mode == "follow" else "follow")
+    run[0].stop()
+
+
+def traced(
+    stops: list[float], outcomes: list[int], *, deferred: bool
+) -> Session:
+    """Record both manual priority and actual Home completions."""
+    events = Deferred(queue.SimpleQueue())
+    return connected(
+        (created_node(), events),
+        [],
+        Controls(
+            lambda: stops.append(0.0),
+            events.callback if deferred else lambda callback: callback,
+            Trace(_completed=(outcomes.append,)),
+        ),
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("mode", ["home", "follow"])
+def test_failed_result_preserves_cancellation_until_confirmed_completion(
+    mode: Mode, caplog: pytest.LogCaptureFixture, *, deferred: bool
+) -> None:
+    """Only a terminal Nav2 response can free motion after a lost result."""
+    stops: list[float] = []
+    outcomes: list[int] = []
+    run = traced(stops, outcomes, deferred=deferred)
+    goal = lost(run, mode, Future())
+    held = held_stop(run, stops)
+    handover(run, goal, mode)
+    waiting = len(run[1].goals()), held_stop(run, stops), outcomes.copy()
+    complete(run, goal)
+    assert_that(
+        (
+            held,
+            len(goal[1]),
+            waiting,
+            run[0].status().released(),
+            caplog.messages,
+        ),
+        equal_to(
+            (
+                True,
+                1,
+                (1, True, []),
+                True,
+                [f"Nav2 {mode} result failed: Nav2 failed"],
+            )
+        ),
+        "a failed result did not retain the goal until terminal confirmation",
+    )
+
+
+def withdraw(run: Session, mode: Mode) -> Goal:
+    """Accept a goal after two Stop requests."""
+    submit(run, mode)
+    run[0].stop()
+    run[0].stop()
+    return accept_goal(run)
+
+
+def failed(run: Session, mode: Mode) -> Goal:
+    """Lose a cancellation reply and repeat Stop before the retry."""
+    goal = withdraw(run, mode)
+    goal[1][0].set_exception(RuntimeError("Nav2 failed"))
+    run[3].dispatch()
+    run[0].stop()
+    advance(run, 249_000_000)
+    return goal
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize(("mode", "attempts"), [("home", 1), ("follow", 2)])
+def test_failed_cancellation_of_a_late_goal_retries_while_holding_zero(
+    mode: Mode,
+    attempts: int,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    deferred: bool,
+) -> None:
+    """Repeated Stop must preserve the cancellation deadline and handle."""
+    stops: list[float] = []
+    run = started_session(deferred=deferred, stop=lambda: stops.append(0.0))
+    goal = failed(run, mode)
+    first = len(goal[1])
+    advance(run, 250_000_000)
+    held = held_stop(run, stops)
+    complete(run, goal)
+    assert_that(
+        (
+            first,
+            len(goal[1]),
+            held,
+            run[0].status().released(),
+            caplog.messages,
+        ),
+        equal_to(
+            (
+                attempts,
+                2,
+                True,
+                True,
+                [f"Nav2 {mode} cancellation failed: Nav2 failed"],
+            )
+        ),
+        "a lost cancellation did not retry safely until the result",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("mode", ["home", "follow"])
+def test_a_delayed_refusal_cannot_disturb_the_next_goal(
+    mode: Mode, *, deferred: bool
+) -> None:
+    """Deliver the old refusal after the next goal has been accepted."""
+    run = started_session(deferred=deferred)
+    goal = withdraw(run, mode)
+    complete(run, goal)
+    submit(run, mode)
+    current = accept_goal(run)
+    refuse(goal)
+    advance(run, 500_000_000)
+    run[0].stop()
+    assert_that(
+        len(current[1]),
+        equal_to(1),
+        "a stale refusal did not leave the current goal available for Stop",
+    )
+
+
+@pytest.mark.parametrize("mode", ["home", "follow"])
+def test_a_replayed_refusal_cannot_replace_the_current_attempt(
+    mode: Mode,
+) -> None:
+    """Ignore the original cancellation callback during its replacement."""
+    callbacks: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
+    run = simulation((created_node(), Deferred(callbacks)), [], deferred=True)
+    goal = withdraw(run, mode)
+    refuse(goal)
+    repeat = callbacks.get_nowait()
+    for tick in (250_000_000, 500_000_000):
+        repeat()
+        advance(run, tick)
+    assert_that(
+        len(goal[1]),
+        equal_to(2),
+        "a replayed refusal did not leave the second attempt pending",
+    )
+
+
+def inhibit(run: Session, node: Node, locks: list[Bool]) -> float:
+    """Measure shutdown independently of subsequent ROS message delivery."""
+    start = time.monotonic()
+    Shutdown(run[0], run[3].dispatch, Nav2(node).inhibit())()
+    elapsed = time.monotonic() - start
+    spin(node, locks)
+    return elapsed
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("mode", ["home", "follow"])
+def test_shutdown_inhibits_motion_when_result_confirmation_fails(
+    mode: Mode, *, deferred: bool
+) -> None:
+    """Bound even a synchronous failure of the replacement result."""
+    node = created_node()
+    locks: list[Bool] = []
+    node.create_subscription(Bool, "/navigation/inhibit", locks.append, 1)
+    run = started_session(deferred=deferred)
+    retry = Future()
+    retry.set_exception(RuntimeError("Confirmation failed"))
+    goal = lost(run, mode, retry)
+    elapsed = inhibit(run, node, locks)
+    assert_that(
+        (elapsed, len(goal[1]), run[0].status().released(), locks),
+        contains_exactly(
+            less_than(1.5), 1, equal_to(obj=False), [Bool(data=True)]
+        ),
+        "shutdown did not inhibit an unconfirmed goal within the deadline",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("mode", ["home", "follow"])
+@pytest.mark.parametrize("response", ["acceptance", "result"])
+def test_missing_confirmation_cannot_release_motion(
+    mode: Mode, response: str, *, deferred: bool
+) -> None:
+    """Distinguish a missing handle or unknown status from a refusal."""
+    stops: list[float] = []
+    run = started_session(deferred=deferred, stop=lambda: stops.append(0.0))
+    submit(run, mode)
+    if response == "acceptance":
+        run[1].fail(canceled=True)
+    else:
+        finish_goal(acknowledge(run[1], Future()), GoalStatus.STATUS_UNKNOWN)
+    advance_clock(run)
+    assert_that(
+        (
+            run[0].status().released(),
+            held_stop(run, stops),
+            len(run[1].goals()),
+        ),
+        equal_to((False, True, 1)),
+        "an unknown action response did not preserve ownership",
+    )

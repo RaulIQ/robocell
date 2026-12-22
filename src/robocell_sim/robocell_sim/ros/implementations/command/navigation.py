@@ -1,5 +1,6 @@
 """Shared Nav2 ownership for interactive and headless clients."""
 
+import logging
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future as Destination
 from dataclasses import dataclass
@@ -100,12 +101,77 @@ class _Pending(_Responses):
             response.clear()
 
 
+class _Result(Protocol):
+    """Distinguish terminal responses from a lost result."""
+
+    def watch(self, *, retry: bool) -> None: ...
+    def finish(self, future: Future, *, retry: bool) -> None: ...
+    def complete(self, status: int) -> None: ...
+
+
+@final
+@dataclass(frozen=True)
+class _Confirmation(_Result):
+    """Keep the Home handle available until Nav2 confirms termination."""
+
+    _trip: _Journey
+    _pending: _Responses
+    _handle: Latest[ClientGoalHandle]
+    _trace: Trace
+
+    @override
+    def watch(self, *, retry: bool) -> None:
+        self._pending.expect(
+            "result",
+            self._handle.read()[0].get_result_async(),
+            partial(self.finish, retry=retry),
+        )
+
+    @override
+    def finish(self, future: Future, *, retry: bool) -> None:
+        if (
+            (error := future.exception()) is not None
+            or (response := future.result()) is None
+            or response.status
+            not in {
+                GoalStatus.STATUS_CANCELED,
+                GoalStatus.STATUS_ABORTED,
+                GoalStatus.STATUS_SUCCEEDED,
+            }
+        ):
+            logging.getLogger().error(
+                "Nav2 home result failed: %s",
+                error or "unknown status",
+            )
+            self._trip.goal("stop", "canceling")
+            self._trip.change("refresh")
+            if retry:
+                self.watch(retry=False)
+        else:
+            self.complete(response.status)
+
+    @override
+    def complete(self, status: int) -> None:
+        self._pending.clear()
+        self._handle.clear()
+        success = status == GoalStatus.STATUS_SUCCEEDED
+        self._trip.goal(
+            "succeeded" if success else "finished",
+            {
+                GoalStatus.STATUS_SUCCEEDED: "reached",
+                GoalStatus.STATUS_CANCELED: "canceled",
+            }.get(status, "ended"),
+        )
+        self._trace.completed(status)
+        self._trip.change("refresh")
+
+
 class _Action(Protocol):
     """Dispatch one Home action and receive its asynchronous responses."""
 
     def send(self, trip: _Journey, pose: PoseStamped) -> None: ...
     def accept(self, trip: _Journey, future: Future) -> None: ...
-    def finish(self, trip: _Journey, future: Future) -> None: ...
+    def watch(self, trip: _Journey, goal: ClientGoalHandle) -> None: ...
     def cancel(self, trip: _Journey) -> None: ...
     def canceled(self, trip: _Journey, future: Future) -> None: ...
 
@@ -132,38 +198,28 @@ class _Goal(_Action):
 
     @override
     def accept(self, trip: _Journey, future: Future) -> None:
-        goal = future.result()
-        if goal is None or not goal.accepted:
+        if (error := future.exception()) is not None or (
+            goal := future.result()
+        ) is None:
+            logging.getLogger().error(
+                "Nav2 home acceptance failed: %s",
+                error or "missing handle",
+            )
+            trip.goal("stop", "canceling")
+        elif not goal.accepted:
             trip.goal("rejected", "rejected")
             self._trace.rejected()
         else:
             trip.goal("accepted", "returning")
-            self._handle.write(goal)
-            self._pending.expect(
-                "result", goal.get_result_async(), partial(self.finish, trip)
-            )
+            self.watch(trip, goal)
         trip.change("refresh")
 
     @override
-    def finish(self, trip: _Journey, future: Future) -> None:
-        self._pending.clear()
-        self._handle.clear()
-        response = future.result()
-        status = (
-            response.status
-            if response is not None
-            else GoalStatus.STATUS_UNKNOWN
+    def watch(self, trip: _Journey, goal: ClientGoalHandle) -> None:
+        self._handle.write(goal)
+        _Confirmation(trip, self._pending, self._handle, self._trace).watch(
+            retry=True
         )
-        success = status == GoalStatus.STATUS_SUCCEEDED
-        trip.goal(
-            "succeeded" if success else "finished",
-            {
-                GoalStatus.STATUS_SUCCEEDED: "reached",
-                GoalStatus.STATUS_CANCELED: "canceled",
-            }.get(status, "ended"),
-        )
-        self._trace.completed(status)
-        trip.change("refresh")
 
     @override
     def cancel(self, trip: _Journey) -> None:
@@ -175,9 +231,16 @@ class _Goal(_Action):
 
     @override
     def canceled(self, trip: _Journey, future: Future) -> None:
-        response = future.result()
-        if response is None or not response.goals_canceling:
-            trip.goal("refused", "refused")
+        if (error := future.exception()) is not None or (
+            response := future.result()
+        ) is None:
+            logging.getLogger().error(
+                "Nav2 home cancellation failed: %s",
+                error or "missing response",
+            )
+        elif response.goals_canceling:
+            return
+        trip.goal("refused", "refused")
 
 
 class _Motion(Protocol):
