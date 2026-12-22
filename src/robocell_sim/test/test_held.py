@@ -113,3 +113,28 @@ def test_held_requires_release_and_a_new_press_after_focus_loss() -> None:
         equal_to((0.073, 0.0)),
         "focus reset did not permit a genuinely fresh movement press",
     )
+
+
+def test_held_ignores_an_unbound_key() -> None:
+    """An unrelated key leaves both commanded axes unchanged."""
+    assert_that(
+        Held(frozenset({"Down", "Left"}), frozenset(), 0.173, 0.921)
+        .press("q")
+        .velocity(),
+        equal_to((-0.173, 0.921)),
+        "an unbound key did not preserve the held motion",
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"), [("x", (0.163, 0.921)), ("c", (0.173, 0.821))]
+)
+def test_held_lowers_one_speed_by_one_step(
+    key: str, expected: tuple[float, float]
+) -> None:
+    """Each decrease affects only the selected axis."""
+    assert_that(
+        Held(frozenset(), frozenset(), 0.173, 0.921).press(key).speeds(),
+        equal_to(expected),
+        "the selected speed did not decrease by a single step",
+    )

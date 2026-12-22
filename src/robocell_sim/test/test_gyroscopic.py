@@ -129,3 +129,16 @@ def test_gyroscopic_turns_its_heading_by_the_gyro() -> None:
         close_to(start + angle, 1e-9),
         "heading did not turn by the angle of the gyro",
     )
+
+
+def test_gyroscopic_uses_the_change_since_the_previous_angle() -> None:
+    """Opposing wheel and gyro turns leave heading with the gyro alone."""
+    assert_that(
+        Gyroscopic(
+            Differential(0.037, 0.31), 3584, (0.7, -0.3, 0.8), (17, -19, 1.3)
+        )
+        .read(17, 877, 0.9)
+        .heading(),
+        close_to(0.4, 1e-9),
+        "the previous gyro angle was not subtracted from the new reading",
+    )

@@ -2,7 +2,10 @@
 
 import math
 import secrets
+import tkinter as tk
+from functools import partial
 from pathlib import Path
+from queue import SimpleQueue
 from threading import Event
 
 import mujoco
@@ -10,13 +13,19 @@ from hamcrest import assert_that, equal_to
 from rclpy.context import Context
 from rclpy.node import Node
 from rclpy.time import Time
+from robocell_sim.display.implementations.control.intent import Intent
+from robocell_sim.display.implementations.control.keyboard import Keyboard
 from robocell_sim.hardware.implementations.imu.accumulated import Accumulated
+from robocell_sim.hardware.interfaces.report import Report
+from robocell_sim.robot.implementations.command.held import Held
 from robocell_sim.robot.implementations.drive.differential import Differential
 from robocell_sim.robot.implementations.odometry.gyroscopic import Gyroscopic
-from robocell_sim.ros.implementations.command.manual import Twist
+from robocell_sim.ros.implementations.command.manual import Manual, Twist
 from robocell_sim.ros.implementations.wiring.wheels import Wheels
 from robocell_sim.ros.interfaces.calibration import JointState
 from robocell_sim.ros.messages import Header, Vector3
+
+from test.kept import Kept
 
 
 def created_node() -> Node:
@@ -112,4 +121,63 @@ def test_replayed_joints_cannot_move_the_gyro_pose() -> None:
             + [((1792, 1792), round(math.pi * 0.04, 9))]
         ),
         "replayed wheel counts were not excluded from the gyro estimate",
+    )
+
+
+def controls(data: mujoco.MjData, node: Node) -> tuple[Keyboard, Kept, Report]:
+    """Route manual commands to the live velocity subscription."""
+    direct, _ = Wheels(node)(data, Event(), Differential(0.04, 0.3))
+    topic = Kept(
+        next(
+            s.callback for s in node.subscriptions if s.topic_name == "/cmd_vel"
+        )
+    )
+    manual = Manual(node.context, (topic,))
+    commands: SimpleQueue[Held] = SimpleQueue()
+    commands.put(Held(frozenset(), frozenset(), 0.16, 0.4))
+    focus = Event()
+    focus.set()
+    return (
+        Keyboard(
+            tk.Tk(useTk=False),
+            commands,
+            (focus, {}),
+            lambda: manual(Intent(commands)().velocity()),
+        ),
+        topic,
+        direct,
+    )
+
+
+def arrow(key: str) -> "tk.Event[tk.Misc]":
+    """Create an arrow press for the panel."""
+    event: tk.Event[tk.Misc] = tk.Event()
+    event.keysym = key
+    return event
+
+
+def test_manual_commands_replace_the_latest_twist_and_stop() -> None:
+    """Panel input and incoming twists share a single pair of actuators."""
+    data = built_scene()
+    keyboard, topic, direct = controls(data, created_node())
+    targets = []
+    for send in (
+        partial(keyboard.press, arrow("Up")),
+        partial(topic.publish, Twist(linear=Vector3(x=0.08))),
+        partial(
+            topic.publish,
+            Twist(linear=Vector3(x=-0.16), angular=Vector3(z=0.4)),
+        ),
+        partial(keyboard.press, arrow("Left")),
+        keyboard.stop,
+    ):
+        send()
+        direct.publish()
+        targets.append(tuple(data.ctrl))
+    assert_that(
+        targets,
+        equal_to(
+            [(4.0, 4.0), (2.0, 2.0), (-5.5, -2.5), (2.5, 5.5), (0.0, 0.0)]
+        ),
+        "wheel targets did not follow successive commands through Stop",
     )
