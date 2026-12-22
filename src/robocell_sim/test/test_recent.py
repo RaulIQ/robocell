@@ -34,10 +34,13 @@ def test_recent_accepts_only_the_configured_clock_skew() -> None:
 @pytest.mark.parametrize(
     ("age", "valid"),
     [
+        (-10_001_000, False),
         (-10_000_001, False),
         (-10_000_000, True),
+        (0, True),
         (500_000_000, True),
         (500_000_001, False),
+        (500_001_000, False),
     ],
 )
 def test_a_paused_clock_preserves_capture_freshness(

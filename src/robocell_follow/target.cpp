@@ -39,8 +39,11 @@ class TargetCritic final : public CriticFunction
     }
     const auto & position = target->pose.position;
     const auto now = parent_.lock()->now();
-    const double age = (now - rclcpp::Time(target->header.stamp, now.get_clock_type())).seconds();
-    if (age < 0.0 || age > 0.5 || !std::isfinite(position.x) || !std::isfinite(position.y)) {
+    const auto stamp = rclcpp::Time(target->header.stamp, now.get_clock_type());
+    const auto age = (now - stamp).nanoseconds();
+    if (age < -10000000 || age > 500000000 ||
+      !std::isfinite(position.x) || !std::isfinite(position.y))
+    {
       return;
     }
     if (trace_) {
