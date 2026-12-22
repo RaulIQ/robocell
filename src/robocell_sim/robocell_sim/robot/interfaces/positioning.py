@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from typing import Protocol
 
+from robocell_sim.robot.interfaces.searching import Point
 from robocell_sim.robot.interfaces.space import Cell, Space, Steps
 
 Projection = Callable[[float, float], Cell]
@@ -13,7 +14,7 @@ class Positioning(Protocol):
     """Choose a viewpoint along the continuation of an observed track."""
 
     def choose(
-        self, robot: Cell, previous: Cell, last: Cell
+        self, robot: Cell, last: Cell, *, direction: Point
     ) -> tuple[Cell, ...]:
         """Offer a viewpoint or a reachable frontier."""
         ...

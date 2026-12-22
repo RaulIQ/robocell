@@ -16,6 +16,11 @@ localize=${ROBOCELL_LOCALIZE:-false}
 recover=${ROBOCELL_RECOVER:-false}
 landmarks=${ROBOCELL_LANDMARKS:-false}
 database=${ROBOCELL_RTABMAP_DATABASE:-}
+if [[ -n "$database" && "$database" != /* ]]; then
+    database=$PWD/$database
+fi
+root=$(realpath -- "$(dirname -- "${BASH_SOURCE[0]}")/..")
+cd -- "$root"
 validate_boolean() {
     case "$2" in
         true|false) ;;
@@ -36,7 +41,7 @@ set -- "landmarks:=$landmarks" "$@"
 if [[ "$mode" != workshop ]]; then
     if [[ "$localize" == true ]]; then
         if [[ -z "$database" ]]; then
-            reference=/ws/src/robocell_sim/maps/workshop-depth.db
+            reference=$root/src/robocell_sim/maps/workshop-depth.db
             if [[ ! -s "$reference" ]]; then
                 printf 'Bundled RTAB-Map database %s is missing or empty\n' "$reference" >&2
                 exit 2
@@ -48,8 +53,8 @@ if [[ "$mode" != workshop ]]; then
             exit 2
         fi
     elif [[ -z "$database" ]]; then
-        mkdir -p /ws/log
-        database=$(mktemp --suffix=.db /ws/log/rtabmap.XXXXXX)
+        mkdir -p -- "$root/log"
+        database=$(mktemp --suffix=.db "$root/log/rtabmap.XXXXXX")
         rm -- "$database"
     fi
     mkdir -p -- "$(dirname -- "$database")"
@@ -73,7 +78,6 @@ elif [[ "$localize" == true || "$recover" == true ]]; then
     printf 'ROBOCELL_LOCALIZE and ROBOCELL_RECOVER require mapping, follow or cube mode\n' >&2
     exit 2
 fi
-cd /ws
 source /opt/ros/jazzy/setup.bash
 python -m colcon build --symlink-install --packages-up-to robocell_sim
 source install/setup.bash

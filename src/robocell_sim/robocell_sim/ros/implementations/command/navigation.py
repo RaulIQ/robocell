@@ -1,17 +1,16 @@
 """Shared Nav2 ownership for interactive and headless clients."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from concurrent.futures import Future as Destination
 from dataclasses import dataclass
 from functools import partial
-from typing import Literal, Protocol, final, override
+from typing import Protocol, final, override
 
 from nav2_msgs.action import NavigateToPose
-from rclpy.action.client import ActionClient, ClientGoalHandle
+from rclpy.action.client import ActionClient
 from rclpy.node import Node
 from rclpy.publisher import Publisher
 from rclpy.qos import DurabilityPolicy, QoSProfile
-from rclpy.task import Future
 
 from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.robot.implementations.following.returning import Return
@@ -27,26 +26,34 @@ from robocell_sim.robot.interfaces.returning import Event
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.command import homed
 from robocell_sim.ros.implementations.command.controls import Controls
+from robocell_sim.ros.implementations.command.current import Current
 from robocell_sim.ros.implementations.command.follow import Follow
-from robocell_sim.ros.implementations.command.navigated import Goal
 from robocell_sim.ros.implementations.command.shutdown import Shutdown
 from robocell_sim.ros.implementations.command.trace import Trace
+from robocell_sim.ros.implementations.command.transport import Transport
 from robocell_sim.ros.implementations.latest import Latest
+from robocell_sim.ros.interfaces.action import Action
 from robocell_sim.ros.interfaces.follow_request import (
     Dispatch,
     FollowRequest,
     String,
 )
 from robocell_sim.ros.interfaces.home import Home
+from robocell_sim.ros.interfaces.inputs import Inputs
+from robocell_sim.ros.interfaces.measurements import Measurements
 from robocell_sim.ros.interfaces.navigation import (
     Endpoint,
     Mode,
     Navigation,
     Status,
 )
+from robocell_sim.ros.interfaces.replies import Replies
 from robocell_sim.ros.messages import Bool, Buffer, GoalStatus, PoseStamped
 
 __all__ = ["Controls", "Nav2", "Shutdown", "Trace"]
+
+
+_SILENT = Trace()
 
 
 class _Journey(Protocol):
@@ -59,125 +66,48 @@ class _Journey(Protocol):
     def available(self) -> bool: ...
 
 
-Role = Literal["acceptance", "result", "cancellation"]
-Response = Callable[[Future], None]
-
-
-class _Responses(Protocol):
-    """Match each delivered response to its original request."""
-
-    def expect(self, role: Role, future: Future, receive: Response) -> None: ...
-    def deliver(
-        self, role: Role, receive: Response, future: Future
-    ) -> None: ...
-    def clear(self) -> None: ...
-
-
 @final
 @dataclass(frozen=True)
-class _Pending(_Responses):
-    """Retain only responses belonging to the current goal and attempt."""
+class _Home(Replies):
+    """Apply action replies to the trip and its measurements."""
 
-    _dispatch: Dispatch
-    _pending: Mapping[Role, Latest[Future]]
-
-    @override
-    def expect(self, role: Role, future: Future, receive: Response) -> None:
-        self._pending[role].write(future)
-        future.add_done_callback(
-            self._dispatch(partial(self.deliver, role, receive))
-        )
+    _trip: _Journey
+    _trace: Measurements
 
     @override
-    def deliver(self, role: Role, receive: Response, future: Future) -> None:
-        if self._pending[role].read() == (future,):
-            self._pending[role].clear()
-            receive(future)
+    def accepted(self, watch: Callable[[], None]) -> None:
+        self._trip.goal("accepted", "returning")
+        watch()
+        self._trip.change("refresh")
 
     @override
-    def clear(self) -> None:
-        for response in self._pending.values():
-            response.clear()
-
-
-class _Action(Protocol):
-    """Dispatch one Home action and receive its asynchronous responses."""
-
-    def send(self, trip: _Journey, pose: PoseStamped) -> None: ...
-    def accept(self, trip: _Journey, future: Future) -> None: ...
-    def finish(self, trip: _Journey, future: Future) -> None: ...
-    def cancel(self, trip: _Journey) -> None: ...
-    def canceled(self, trip: _Journey, future: Future) -> None: ...
-
-
-@final
-@dataclass(frozen=True)
-class _Goal(_Action):
-    """Own the Nav2 resources for one Home goal until it terminates."""
-
-    _action: Endpoint
-    _trace: Trace
-    _pending: _Responses
-    _handle: Latest[ClientGoalHandle]
+    def rejected(self) -> None:
+        self._trip.goal("rejected", "rejected")
+        self._trace.rejected()
+        self._trip.change("refresh")
 
     @override
-    def send(self, trip: _Journey, pose: PoseStamped) -> None:
-        trip.goal("sent", "returning")
-        self._trace.sent(pose)
-        self._pending.expect(
-            "acceptance",
-            self._action.send_goal_async(Goal(pose)("home")),
-            partial(self.accept, trip),
-        )
+    def fault(self) -> None:
+        self._trip.goal("stop", "canceling")
+        self._trip.change("refresh")
 
     @override
-    def accept(self, trip: _Journey, future: Future) -> None:
-        goal = future.result()
-        if goal is None or not goal.accepted:
-            trip.goal("rejected", "rejected")
-            self._trace.rejected()
-        else:
-            trip.goal("accepted", "returning")
-            self._handle.write(goal)
-            self._pending.expect(
-                "result", goal.get_result_async(), partial(self.finish, trip)
-            )
-        trip.change("refresh")
+    def refused(self, *, failed: bool) -> None:
+        self._trip.goal("refused", "refused")
 
     @override
-    def finish(self, trip: _Journey, future: Future) -> None:
-        self._pending.clear()
-        self._handle.clear()
-        response = future.result()
-        status = (
-            response.status
-            if response is not None
-            else GoalStatus.STATUS_UNKNOWN
-        )
-        success = status == GoalStatus.STATUS_SUCCEEDED
-        trip.goal(
-            "succeeded" if success else "finished",
+    def completed(self, status: int) -> None:
+        self._trip.goal(
+            "succeeded"
+            if status == GoalStatus.STATUS_SUCCEEDED
+            else "finished",
             {
                 GoalStatus.STATUS_SUCCEEDED: "reached",
                 GoalStatus.STATUS_CANCELED: "canceled",
             }.get(status, "ended"),
         )
         self._trace.completed(status)
-        trip.change("refresh")
-
-    @override
-    def cancel(self, trip: _Journey) -> None:
-        self._pending.expect(
-            "cancellation",
-            self._handle.read()[0].cancel_goal_async(),
-            partial(self.canceled, trip),
-        )
-
-    @override
-    def canceled(self, trip: _Journey, future: Future) -> None:
-        response = future.result()
-        if response is None or not response.goals_canceling:
-            trip.goal("refused", "refused")
+        self._trip.change("refresh")
 
 
 class _Motion(Protocol):
@@ -187,6 +117,7 @@ class _Motion(Protocol):
     def available(self) -> bool: ...
     def apply(self, decision: Decision, trip: _Journey) -> None: ...
     def start(self, trip: _Journey) -> None: ...
+    def send(self, trip: _Journey, pose: PoseStamped) -> None: ...
 
 
 @final
@@ -195,9 +126,15 @@ class _Drive(_Motion):
     """Hold manual priority and dispatch Home only while Nav2 is ready."""
 
     _origin: Latest[Home]
-    _ready: Callable[[], bool]
     _stop: Callable[[], None]
-    _goal: _Action
+    _goal: Action
+    _trace: Measurements
+
+    @override
+    def send(self, trip: _Journey, pose: PoseStamped) -> None:
+        trip.goal("sent", "returning")
+        self._trace.sent(pose)
+        self._goal.send(pose, "home", _Home(trip, self._trace))
 
     @override
     def observe(self) -> None:
@@ -213,13 +150,13 @@ class _Drive(_Motion):
         if decision in {"stop", "hold", "cancel"}:
             self._stop()
         if decision == "cancel":
-            self._goal.cancel(trip)
+            self._goal.cancel()
         elif decision == "start" and self._origin.read():
             self.start(trip)
 
     @override
     def start(self, trip: _Journey) -> None:
-        if self._ready():
+        if self._goal.ready():
             self._origin.read()[0].home()
         else:
             trip.goal("stop", "unavailable")
@@ -230,7 +167,7 @@ class _Drive(_Motion):
 class _Route(_Journey):
     """Deliver operator, action and localization events to the current trip."""
 
-    _trip: Latest[Coordinating]
+    _trip: Current[Coordinating]
     _follow: FollowRequest
     _clock: Clock
     _motion: _Motion
@@ -241,22 +178,22 @@ class _Route(_Journey):
 
     @override
     def status(self) -> HomeStatus:
-        return self._trip.read()[0].status()
+        return self._trip.read().status()
 
     @override
     def goal(self, event: Event, label: str) -> None:
-        self._trip.write(self._trip.read()[0].goal(event, label))
+        self._trip.record(self._trip.read().goal(event, label))
 
     @override
     def change(self, event: Change) -> None:
         self._motion.observe()
-        trip, decision = self._trip.read()[0].change(
+        trip, decision = self._trip.read().change(
             event,
             fresh=self._motion.available(),
-            released=self._follow.status().snapshot()[0].status().released(),
+            released=self._follow.released(),
             now=self._clock.now(),
         )
-        self._trip.write(trip)
+        self._trip.record(trip)
         self._motion.apply(decision, self)
         if decision == "follow":
             self._follow.toggle()
@@ -302,9 +239,9 @@ class _Commands(Navigation):
 
     @override
     def status(self) -> Status:
-        pursuit, target, _, _ = self._follow.status().snapshot()
+        pursuit, target = self._follow.status()
         home, event = self._trip.status()
-        return Status(pursuit.status(), target, home, event)
+        return Status(pursuit, target, home, event)
 
 
 class _Connection(Protocol):
@@ -315,15 +252,17 @@ class _Connection(Protocol):
         self,
         trip: _Journey,
         origin: Latest[Home],
-        destination: tuple[_Action, Buffer],
+        destination: tuple[Callable[[PoseStamped], None], Buffer],
         dispatch: Dispatch,
     ) -> None: ...
     def client(self) -> ActionClient: ...
     def navigation(
         self,
         action: Endpoint,
-        controls: Controls,
+        controls: Inputs,
         mapping: tuple[Buffer, ...] = (),
+        *,
+        trace: Measurements = _SILENT,
     ) -> Navigation: ...
 
 
@@ -348,35 +287,29 @@ class Nav2(_Connection):
     def navigation(
         self,
         action: Endpoint,
-        controls: Controls,
+        controls: Inputs,
         mapping: tuple[Buffer, ...] = (),
+        *,
+        trace: Measurements = _SILENT,
     ) -> Navigation:
         """Keep the Home trip local to the same event loop as the pursuit."""
-        stop, dispatch, trace = controls.ports()
-        pursuit = Follow(self._node, action)(stop, dispatch)
-        clock = Timed(self._node)
-        goal = _Goal(
-            action,
-            trace,
-            _Pending(
-                dispatch,
-                {
-                    "acceptance": Latest(),
-                    "result": Latest(),
-                    "cancellation": Latest(),
-                },
-            ),
-            Latest(),
-        )
+        transport = Transport(action, controls)
+        pursuit = Follow(self._node, transport)(controls.stop, controls)
         origin: Latest[Home] = Latest()
+        drive = _Drive(origin, controls.stop, transport, trace)
         trip = _Route(
-            Latest[Coordinating]((Trip(Return()),)),
+            Current[Coordinating](Trip(Return())),
             pursuit,
-            clock,
-            _Drive(origin, action.server_is_ready, stop, goal),
+            Timed(self._node),
+            drive,
         )
         if mapping:
-            self.connect(trip, origin, (goal, mapping[0]), dispatch)
+            self.connect(
+                trip,
+                origin,
+                (partial(drive.send, trip), mapping[0]),
+                controls,
+            )
         return _Commands(pursuit, trip)
 
     @override
@@ -384,7 +317,7 @@ class Nav2(_Connection):
         self,
         trip: _Journey,
         origin: Latest[Home],
-        destination: tuple[_Action, Buffer],
+        destination: tuple[Callable[[PoseStamped], None], Buffer],
         dispatch: Dispatch,
     ) -> None:
         """Bind Home to the same event loop when a map is available."""
@@ -392,7 +325,7 @@ class Nav2(_Connection):
         origin.write(
             homed.Homed(
                 buffer,
-                partial(goal.send, trip),
+                goal,
                 Destination(),
                 Recent(
                     Timed(self._node),

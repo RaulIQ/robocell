@@ -1,9 +1,12 @@
 """Odometry that turns by the gyro and moves by the wheel encoders."""
 
-import math
 from dataclasses import dataclass
 from typing import final, override
 
+from robocell_sim.robot.implementations.odometry.displacement import (
+    Displacement,
+)
+from robocell_sim.robot.implementations.odometry.wheel_motion import WheelMotion
 from robocell_sim.robot.interfaces.kinematics import Kinematics
 from robocell_sim.robot.interfaces.odometry import Odometry
 
@@ -26,17 +29,14 @@ class Gyroscopic(Odometry):
 
     @override
     def read(self, left: int, right: int, angle: float) -> Odometry:
-        distance, _ = self._kinematics.velocity(
-            (left - self._reading[0]) * 2 * math.pi / self._resolution,
-            (right - self._reading[1]) * 2 * math.pi / self._resolution,
+        distance, _ = WheelMotion(self._kinematics, self._resolution)(
+            left - self._reading[0], right - self._reading[1]
         )
-        heading = self._pose[2] + (angle - self._reading[2]) / 2
         return Gyroscopic(
             self._kinematics,
             self._resolution,
             (
-                self._pose[0] + distance * math.cos(heading),
-                self._pose[1] + distance * math.sin(heading),
+                *Displacement(self._pose)(distance, angle - self._reading[2]),
                 self._pose[2] + angle - self._reading[2],
             ),
             (left, right, angle),

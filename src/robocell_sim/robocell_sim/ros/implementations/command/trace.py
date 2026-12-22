@@ -2,22 +2,15 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol, final, override
+from typing import final, override
 
+from robocell_sim.ros.interfaces.measurements import Measurements
 from robocell_sim.ros.messages import PoseStamped
-
-
-class _Measurements(Protocol):
-    """Observe the lifecycle of the Home action."""
-
-    def sent(self, pose: PoseStamped) -> None: ...
-    def completed(self, status: int) -> None: ...
-    def rejected(self) -> None: ...
 
 
 @final
 @dataclass(frozen=True)
-class Trace(_Measurements):
+class Trace(Measurements):
     """Optional measurements of the Home action for experiments."""
 
     _sent: tuple[Callable[[PoseStamped], None], ...] = ()

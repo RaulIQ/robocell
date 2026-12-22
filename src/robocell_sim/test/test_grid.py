@@ -3,7 +3,7 @@
 from hamcrest import assert_that, equal_to
 from robocell_sim.ros.implementations.pose.grid import Grid
 
-from test.test_frontier import grid
+from test.mapping import grid
 
 
 def test_a_point_below_the_origin_cannot_wrap_to_the_last_row() -> None:

@@ -11,7 +11,7 @@ from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from functools import partial
 from tkinter import ttk
-from typing import TYPE_CHECKING, final
+from typing import TYPE_CHECKING, Protocol, final, override
 
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -41,11 +41,12 @@ from robocell_sim.ros.messages import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, MutableSequence, Sequence
+    from collections.abc import Callable, Mapping, MutableSequence, Sequence
 
     from rclpy.node import Node
     from rclpy.publisher import Publisher
 
+    from robocell_sim.display.interfaces.keys import Keys
     from robocell_sim.ros.interfaces.navigation import Mode, Navigation
     from robocell_sim.ros.interfaces.topic import Topic
 
@@ -74,14 +75,31 @@ class _Initial:
         return Held(frozenset(), frozenset(), speed, turn)
 
 
+class _Motion(Protocol):
+    """Update the operator's display and repeat a held command."""
+
+    def display(self) -> None: ...
+    def repeat(self) -> None: ...
+
+
 @final
 @dataclass(frozen=True)
-class _Publish:
+class _Publish(_Motion):
     """Selected velocity and panel readouts from one keyboard state."""
 
     _manual: Manual
     _readings: Readings
     _intent: Intent
+    _focused: threading.Event
+
+    @override
+    def display(self) -> None:
+        self._readings(self._intent())
+
+    @override
+    def repeat(self) -> None:
+        if self._focused.is_set() and self._intent().velocity() != (0.0, 0.0):
+            self()
 
     def __call__(self) -> None:
         """Send and display the current command."""
@@ -95,16 +113,15 @@ class _Publish:
 class _Select:
     """Destination of the current keyboard commands."""
 
-    _keys: Keyboard
+    _keys: Keys
     _selection: tk.StringVar
     _selected: MutableSequence[Topic]
-    _topics: tuple[Topic, Topic]
+    _topics: Mapping[str, Topic]
 
     def __call__(self) -> None:
         """Stop the previous source before changing the destination."""
         self._keys.stop()
-        robot, cube = self._topics
-        self._selected[0] = cube if self._selection.get() == "Cube" else robot
+        self._selected[0] = self._topics[self._selection.get()]
 
 
 @final
@@ -113,24 +130,23 @@ class _Observe:
     """Stop when focus leaves the application."""
 
     _window: tk.Tk
-    _keys: Keyboard
-    _flags: tuple[threading.Event, threading.Event]
-    _labels: tuple[ttk.Label, Readings, Intent]
+    _keys: Keys
+    _focused: threading.Event
+    _closed: threading.Event
 
-    def __call__(self) -> None:
+    def __call__(self, status: ttk.Label, motion: _Motion) -> None:
         """Refresh focus without resuming old intent."""
-        if self._flags[1].is_set():
+        if self._closed.is_set():
             return
-        status, readings, intent = self._labels
         if self._window.focus_displayof() is None:
-            self._flags[0].clear()
+            self._focused.clear()
             self._keys.stop()
             status.configure(
                 text="Stopped · release keys before taking control"
             )
         else:
-            self._flags[0].set()
-        readings(intent())
+            self._focused.set()
+        motion.display()
 
 
 @final
@@ -139,7 +155,7 @@ class _Focus:
     """Focus changes between child widgets."""
 
     _window: tk.Tk
-    _observe: _Observe
+    _observe: Callable[[], None]
 
     def __call__(self, _event: tk.Event[tk.Misc]) -> None:
         """Wait for Tk to transfer focus before checking the application."""
@@ -152,7 +168,7 @@ class _Halt:
     """A manual stop for both the selected destination and the robot."""
 
     _node: Node
-    _keys: Keyboard
+    _keys: Keys
     _selected: Sequence[Topic]
     _robot: Topic
 
@@ -185,7 +201,7 @@ class _Stop:
 class _Press:
     """Emergency shortcuts shared by manual and autonomous motion."""
 
-    _keys: Keyboard
+    _keys: Keys
     _focused: threading.Event
     _stop: _Stop
 
@@ -209,9 +225,11 @@ class _Close:
     def __call__(self) -> None:
         """Send zero before releasing the window and ROS resources."""
         if not self._closed.is_set():
-            self._stop()
-            self._closed.set()
-            self._window.destroy()
+            try:
+                self._stop()
+            finally:
+                self._closed.set()
+                self._window.destroy()
 
 
 @final
@@ -220,23 +238,41 @@ class _Pulse:
     """Navigation updates and held commands independent of key repeat."""
 
     _window: tk.Tk
-    _shutdown: tuple[Node, _Close]
-    _navigation: tuple[Deferred, tuple[tuple[Navigation, Feedback], ...]]
-    _drive: tuple[threading.Event, Intent, _Publish]
+    _dispatch: Callable[[], None]
+    _refresh: tuple[Callable[[], None], ...]
+    _drive: _Motion
+
+    def __call__(
+        self,
+        active: Callable[[], bool],
+        ready: Callable[[], bool],
+        close: _Close,
+    ) -> None:
+        """Dispatch ROS events and refresh manual motion every 50 ms."""
+        if not active() or not ready():
+            close()
+            return
+        self._dispatch()
+        for refresh in self._refresh:
+            refresh()
+        self._drive.repeat()
+        self._window.after(50, self, active, ready, close)
+
+
+@final
+@dataclass(frozen=True)
+class _Refresh:
+    """Navigation decisions rendered after every batch of ROS callbacks."""
+
+    _request: Navigation
+    _feedback: Feedback
 
     def __call__(self) -> None:
-        """Dispatch ROS events and refresh manual motion every 50 ms."""
-        if not self._shutdown[0].context.ok():
-            self._shutdown[1]()
-            return
-        self._navigation[0].dispatch()
-        for request, feedback in self._navigation[1]:
-            request.update()
-            feedback(request.status(), available=request.available())
-        focused, intent, publish = self._drive
-        if focused.is_set() and intent().velocity() != (0.0, 0.0):
-            publish()
-        self._window.after(50, self)
+        """Update both modes before displaying their shared status."""
+        self._request.update()
+        self._feedback(
+            self._request.status(), available=self._request.available()
+        )
 
 
 @final
@@ -269,14 +305,16 @@ class _Autonomy:
     _mapping: tuple[Buffer, ...]
 
     def __call__(
-        self, keys: Keyboard, halt: _Halt, selected: MutableSequence[Topic]
-    ) -> tuple[tuple[Navigation, Feedback], ...]:
+        self, keys: Keys, halt: _Halt, selected: MutableSequence[Topic]
+    ) -> tuple[Navigation, ...]:
         """Install Follow and Home only when their inputs exist."""
         if not Declared(self._node).flag("fake_target", default=False):
             return ()
         cube = self._node.create_publisher(Twist, "/cube/cmd_vel", 1)
         selection = tk.StringVar(self._frame, value="Robot")
-        select = _Select(keys, selection, selected, (selected[0], cube))
+        select = _Select(
+            keys, selection, selected, {"Robot": selected[0], "Cube": cube}
+        )
         for column, name in enumerate(("Robot", "Cube")):
             ttk.Radiobutton(
                 self._frame,
@@ -291,7 +329,7 @@ class _Autonomy:
             Controls(halt, self._events.callback),
             mapping=self._mapping,
         )
-        return ((_Navigation(self._frame)(request, self._mapping)),)
+        return (request,)
 
 
 @final
@@ -303,7 +341,7 @@ class _Navigation:
 
     def __call__(
         self, request: Navigation, mapping: tuple[Buffer, ...]
-    ) -> tuple[Navigation, Feedback]:
+    ) -> Callable[[], None]:
         """Initialize Follow and Home from the current navigation state."""
         mode = _Mode(self._frame, request)
         feedback = Feedback(
@@ -311,7 +349,7 @@ class _Navigation:
             (mode("home", "Home", 10),) if mapping else (),
         )
         feedback(request.status(), available=request.available())
-        return request, feedback
+        return _Refresh(request, feedback)
 
 
 @final
@@ -333,30 +371,36 @@ class _Panel:
         """Connect the current motion to the keyboard and navigation."""
         frame, linear, angular, status = Layout(self._window)()
         focused, closed = threading.Event(), threading.Event()
-        readings, intent = (
+        publish = _Publish(
+            Manual(self._node.context, selected),
             Readings((linear, angular, status), focused),
             Intent(commands),
-        )
-        publish = _Publish(
-            Manual(self._node.context, selected), readings, intent
+            focused,
         )
         keys = Keyboard(self._window, commands, (focused, {}), publish)
         halt = _Halt(self._node, keys, selected, selected[0])
         requests = _Autonomy(self._node, frame, events, self._mapping)(
             keys, halt, selected
         )
-        close = _Bindings(self._window, self._node, frame, keys)(
-            (focused, closed),
-            (status, readings, intent),
-            halt,
-            (requests, events, self._lock),
+        refresh = tuple(_Navigation(frame)(r, self._mapping) for r in requests)
+        _Bindings(self._window, frame, keys, focused)(
+            closed,
+            status,
+            publish,
+            _Stop(self._node, halt, tuple(r.stop for r in requests)),
         )
-        return close, _Pulse(
+        close = _Close(
             self._window,
-            (self._node, close),
-            (events, requests),
-            (focused, intent, publish),
+            closed,
+            _Stop(
+                self._node,
+                halt,
+                tuple(
+                    Shutdown(r, events.dispatch, self._lock) for r in requests
+                ),
+            ),
         )
+        return close, _Pulse(self._window, events.dispatch, refresh, publish)
 
 
 @final
@@ -365,40 +409,26 @@ class _Bindings:
     """Keyboard, focus, stop and window events."""
 
     _window: tk.Tk
-    _node: Node
     _frame: ttk.Frame
-    _keys: Keyboard
+    _keys: Keys
+    _focused: threading.Event
 
     def __call__(
         self,
-        flags: tuple[threading.Event, threading.Event],
-        labels: tuple[ttk.Label, Readings, Intent],
-        halt: _Halt,
-        navigation: tuple[
-            tuple[tuple[Navigation, Feedback], ...], Deferred, Publisher
-        ],
-    ) -> _Close:
+        closed: threading.Event,
+        status: ttk.Label,
+        motion: _Motion,
+        stop: _Stop,
+    ) -> None:
         """Install all emergency exits before starting the event loop."""
-        requests, events, lock = navigation
-        stop = _Stop(self._node, halt, tuple(r.stop for r, _ in requests))
         Buttons(self._frame)(self._keys, stop)
-        self._window.bind("<KeyPress>", _Press(self._keys, flags[0], stop))
+        self._window.bind("<KeyPress>", _Press(self._keys, self._focused, stop))
         self._window.bind("<KeyRelease>", self._keys.release)
-        focus = _Focus(
-            self._window, _Observe(self._window, self._keys, flags, labels)
-        )
+        observe = _Observe(self._window, self._keys, self._focused, closed)
+        focus = _Focus(self._window, partial(observe, status, motion))
         self._window.bind("<FocusIn>", focus)
         self._window.bind("<FocusOut>", focus)
-        labels[1](labels[2]())
-        return _Close(
-            self._window,
-            flags[1],
-            _Stop(
-                self._node,
-                halt,
-                tuple(Shutdown(r, events.dispatch, lock) for r, _ in requests),
-            ),
-        )
+        motion.display()
 
 
 @final
@@ -412,9 +442,12 @@ class _Run:
     def __call__(self, close: _Close, pulse: _Pulse) -> None:
         """Stop on window closure or ROS shutdown."""
         self._window.protocol("WM_DELETE_WINDOW", close)
-        self._window.after(50, pulse)
-        with Spinning(self._node)(), ExitStack() as resources:
+        spin = Spinning(self._node)()
+        with spin, ExitStack() as resources:
             resources.callback(close)
+            self._window.after(
+                50, pulse, spin.running, self._node.context.ok, close
+            )
             with suppress(KeyboardInterrupt, ExternalShutdownException):
                 self._window.mainloop()
 

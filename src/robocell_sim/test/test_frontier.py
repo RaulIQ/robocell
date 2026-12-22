@@ -8,7 +8,6 @@ from typing import final, override
 
 import pytest
 from hamcrest import assert_that, close_to, contains_exactly, equal_to
-from nav_msgs.msg import OccupancyGrid  # type: ignore[import-untyped]
 from rclpy.time import Time
 from robocell_sim.robot.implementations.following.approached import Approached
 from robocell_sim.robot.implementations.following.traced import Traced
@@ -16,7 +15,13 @@ from robocell_sim.ros.implementations.pose.frontier import Frontiers
 from robocell_sim.ros.implementations.pose.goal import Goal
 from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
 from robocell_sim.ros.interfaces.transforms import Transforms
-from robocell_sim.ros.messages import PoseStamped, TransformStamped
+from robocell_sim.ros.messages import (
+    OccupancyGrid,
+    PoseStamped,
+    TransformStamped,
+)
+
+from test.mapping import grid
 
 
 @final
@@ -36,19 +41,6 @@ class Frame(Transforms):
         result.child_frame_id = source_frame
         result.header.stamp = time.to_msg()
         return result
-
-
-def grid(cells: tuple[int, ...], width: int) -> OccupancyGrid:
-    """Create a one-meter grid with integer cell centers."""
-    message = OccupancyGrid()
-    message.header.frame_id = "map"
-    message.info.resolution = 1.0
-    message.info.width = width
-    message.info.height = len(cells) // width
-    message.info.origin.position.x = -0.5
-    message.info.origin.position.y = -0.5
-    message.data = list(cells)
-    return message
 
 
 def observation(x: float) -> PoseStamped:

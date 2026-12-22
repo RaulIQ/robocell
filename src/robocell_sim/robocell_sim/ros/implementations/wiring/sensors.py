@@ -1,7 +1,6 @@
 """ROS sensor streams assembled from the simulation and its settings."""
 
 import logging
-import math
 import queue
 import secrets
 from dataclasses import dataclass
@@ -10,15 +9,17 @@ from typing import Protocol, final, override
 import mujoco
 import numpy as np
 
-from robocell_sim.hardware.implementations.camera.pinhole import Pinhole
 from robocell_sim.hardware.implementations.imu.gaussian import Gaussian
 from robocell_sim.hardware.implementations.imu.noisy import Noisy
 from robocell_sim.hardware.implementations.imu.sensed import Sensed
 from robocell_sim.hardware.interfaces.report import Report
+from robocell_sim.ros.implementations.camera.capture import Capture
+from robocell_sim.ros.implementations.camera.feed import Feed
 from robocell_sim.ros.implementations.camera.streamed import Streamed
 from robocell_sim.ros.implementations.imu.sampled import Sampled
 from robocell_sim.ros.interfaces.harness import Harness
 from robocell_sim.ros.interfaces.settings import Settings
+from robocell_sim.ros.interfaces.stream import Stream
 from robocell_sim.ros.interfaces.topic import Topic
 
 
@@ -31,7 +32,7 @@ class _Sensors(Protocol):
 
     def camera(
         self, harness: Harness, color: tuple[int, int], *, interactive: bool
-    ) -> Streamed:
+    ) -> Stream:
         """Attach the RGB-D streams."""
         ...
 
@@ -89,40 +90,24 @@ class Sensors(_Sensors):
         color: tuple[int, int],
         *,
         interactive: bool,
-    ) -> Streamed:
+    ) -> Stream:
         """Calibrate both streams at their actual publication resolutions."""
         model = self._data.model
         columns, rows = model.cam_resolution[model.camera("camera_depth").id]
-        depth = (int(columns), int(rows))
-        lens = Pinhole(
-            math.radians(model.cam_fovy[model.camera("camera_rgb").id]), *color
-        )
-        projection = Pinhole(
-            math.radians(model.cam_fovy[model.camera("camera_depth").id]),
-            *depth,
-        )
-        logging.getLogger("robocell").info(
-            "Camera sees through the intrinsics %s", lens.matrix()
-        )
         return Streamed(
             self._data,
             queue.Queue(maxsize=1),
-            (
-                (color, depth),
-                (
-                    harness.picture(),
-                    harness.picture(stream="depth", reliable=True),
+            Capture(
+                _color=Feed(
+                    _size=color,
+                    _image=harness.picture(),
+                    _info=harness.calibration(),
+                ),
+                _depth=Feed(
+                    _size=(int(columns), int(rows)),
+                    _image=harness.picture(stream="depth", reliable=True),
+                    _info=harness.calibration(stream="depth"),
                 ),
             ),
-            (
-                (
-                    (lens, harness.calibration(), "camera_rgb_optical_frame"),
-                    (
-                        projection,
-                        harness.calibration(stream="depth"),
-                        "camera_depth_optical_frame",
-                    ),
-                ),
-                interactive,
-            ),
+            _interactive=interactive,
         )

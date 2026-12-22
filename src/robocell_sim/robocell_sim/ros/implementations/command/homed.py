@@ -10,12 +10,8 @@ from tf2_geometry_msgs import do_transform_pose_stamped  # type: ignore[import-u
 
 from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.ros.interfaces.home import Home
-from robocell_sim.ros.messages import (
-    Buffer,
-    Header,
-    PoseStamped,
-    TransformException,
-)
+from robocell_sim.ros.interfaces.transforms import Transforms
+from robocell_sim.ros.messages import Header, PoseStamped, TransformException
 
 HOME_MAP_TIMEOUT = 3_000_000_000
 HOME_MAP_SKEW = 500_000_000
@@ -26,25 +22,26 @@ HOME_MAP_SKEW = 500_000_000
 class Homed(Home):
     """Retain the initial map pose during replanning."""
 
-    _buffer: Buffer
+    _buffer: Transforms
     _topic: Callable[[PoseStamped], None]
     _spawn: Future[PoseStamped]
     _recent: Recent
 
     @override
     def observe(self) -> None:
-        """Save the odometry origin in the first available map frame."""
+        """Save the odometry origin in the first fresh map frame."""
         if self._spawn.done():
             return
         try:
             transform = self._buffer.lookup_transform("map", "odom", Time())
         except TransformException:
             return
-        pose = PoseStamped(header=Header(frame_id="odom"))
-        pose.pose.orientation.w = 1.0
-        goal = do_transform_pose_stamped(pose, transform)
-        goal.header = Header(frame_id=transform.header.frame_id)
-        self._spawn.set_result(goal)
+        if self._recent(Time.from_msg(transform.header.stamp).nanoseconds):
+            goal = do_transform_pose_stamped(
+                PoseStamped(header=Header(frame_id="odom")), transform
+            )
+            goal.header = Header(frame_id=transform.header.frame_id)
+            self._spawn.set_result(goal)
 
     @override
     def available(self) -> bool:

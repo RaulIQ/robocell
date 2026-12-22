@@ -117,3 +117,19 @@ def test_rolling_measures_only_the_last_interval() -> None:
         equal_to((0.0, 0.0)),
         "travel did not measure the last interval alone",
     )
+
+
+def test_rolling_moves_along_the_middle_of_the_wheel_turn() -> None:
+    """One and two wheel revolutions trace a turn of one eighth circle."""
+    assert_that(
+        Rolling(
+            Differential(0.035, 0.28),
+            3584,
+            (-0.4, 0.23, 0.81),
+            ((-50, 93, 1.0), (17, -19, 1.02)),
+        )
+        .read(3601, 7149, 1.04)
+        .position()[1],
+        close_to(0.23 + 0.105 * math.pi * math.sin(0.81 + math.pi / 8), 1e-9),
+        "wheel displacement did not follow the middle of the turn",
+    )

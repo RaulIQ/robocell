@@ -4,6 +4,10 @@ import math
 from dataclasses import dataclass
 from typing import final, override
 
+from robocell_sim.robot.implementations.odometry.displacement import (
+    Displacement,
+)
+from robocell_sim.robot.implementations.odometry.wheel_motion import WheelMotion
 from robocell_sim.robot.interfaces.kinematics import Kinematics
 from robocell_sim.robot.interfaces.travel import Travel
 
@@ -29,17 +33,14 @@ class Rolling(Travel):
 
     @override
     def read(self, left: int, right: int, moment: float) -> Travel:
-        distance, turn = self._kinematics.velocity(
-            (left - self._readings[1][0]) * 2 * math.pi / self._resolution,
-            (right - self._readings[1][1]) * 2 * math.pi / self._resolution,
+        distance, turn = WheelMotion(self._kinematics, self._resolution)(
+            left - self._readings[1][0], right - self._readings[1][1]
         )
-        heading = self._pose[2] + turn / 2
         return Rolling(
             self._kinematics,
             self._resolution,
             (
-                self._pose[0] + distance * math.cos(heading),
-                self._pose[1] + distance * math.sin(heading),
+                *Displacement(self._pose)(distance, turn),
                 self._pose[2] + turn,
             ),
             (self._readings[1], (left, right, moment)),
