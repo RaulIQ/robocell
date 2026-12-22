@@ -1,5 +1,6 @@
 """Published workshop markers and navigation poses."""
 
+import math
 import time
 from pathlib import Path
 
@@ -12,8 +13,9 @@ from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from robocell_sim.hardware.implementations.physics.scene import Scene
+from robocell_sim.ros.implementations.command.manual import Twist
 from robocell_sim.ros.implementations.wiring.targets import Marker, Targets
-from robocell_sim.ros.messages import Buffer, PoseStamped
+from robocell_sim.ros.messages import Buffer, PoseStamped, Vector3
 
 
 def published(
@@ -117,4 +119,56 @@ def test_markers_match_the_workshop_boxes_without_raising_goals(
             )
         ),
         "the marker did not match the box independently of the planar goal",
+    )
+
+
+@pytest.mark.parametrize(
+    ("linear", "angular", "speed", "turn"),
+    [
+        (0.427, 2.3, 0.26, 1.8),
+        (-0.53, -3.1, -0.26, -1.8),
+        (0.13, -0.7, 0.13, -0.7),
+    ],
+)
+def test_cube_commands_respect_manual_limits(
+    linear: float, angular: float, speed: float, turn: float
+) -> None:
+    """Use actual cube motion to check both signs of each limit."""
+    model, data = Scene(
+        Path(get_package_share_directory("robocell_sim")) / "models/waffle_pi",
+        _corridor=False,
+        _corner=False,
+        _landmarks=False,
+    )(0.37)
+    with Context() as context:
+        node = Node(
+            "control",
+            context=context,
+            parameter_overrides=[
+                Parameter("fake_target", value=True),
+                Parameter("target_frame", value="odom"),
+                Parameter("target_spawn", value=[-0.5, -2.5, 0.0]),
+            ],
+        )
+        move = Targets(node, data)(Buffer(node=node))
+        receive = next(
+            sub.callback
+            for sub in node.subscriptions
+            if sub.topic_name == "/cube/cmd_vel"
+        )
+        receive(Twist(linear=Vector3(x=linear), angular=Vector3(z=angular)))
+        move(0.1)
+    index = model.body("follow_cube").mocapid.item()
+    assert_that(
+        (
+            round(data.mocap_pos[index, 0] + 0.5, 9),
+            round(data.mocap_quat[index, 3], 9),
+        ),
+        equal_to(
+            (
+                round(speed * 0.1 * math.cos(turn * 0.05), 9),
+                round(math.sin(turn * 0.05), 9),
+            )
+        ),
+        "the cube did not respect manual velocity limits",
     )

@@ -19,6 +19,8 @@ from launch_ros.actions.load_composable_nodes import (
     get_composable_node_load_request,
 )
 from launch_ros.descriptions import ComposableNode
+from rclpy.context import Context
+from rclpy.node import Node as Probe
 
 from test.test_workshop import arguments
 
@@ -398,4 +400,117 @@ def test_other_profiles_keep_their_graph_policy(
         ),
         equal_to(("10", limit, set())),
         f"the {feature} profile did not retain its graph policy",
+    )
+
+
+def commands(
+    patch: pytest.MonkeyPatch, directory: Path, options: dict[str, str]
+) -> dict[str, list[str]]:
+    """Stop after launch_ros expands node arguments in their actual order."""
+    register(directory, patch)
+    result: dict[str, list[str]] = {}
+
+    def record(node: Node, context: LaunchContext) -> None:
+        name = node.node_name.removeprefix(node.UNSPECIFIED_NODE_NAMESPACE)
+        if name in {
+            "/planner_server",
+            "/bt_navigator",
+            "/home/planner_server",
+        }:
+            result.setdefault(name, []).extend(
+                perform_substitutions(context, arg) for arg in node.cmd[1:]
+            )
+
+    patch.setattr("launch.actions.ExecuteProcess.execute", record)
+    patch.setattr(LoadComposableNodes, "execute", lambda *_: None)
+    visit("follow", options)
+    return result
+
+
+@pytest.mark.parametrize("name", ["/planner_server", "/bt_navigator"])
+def test_follow_loads_one_navigation_file_per_node(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Count resolved sources before ROS merges identical parameters."""
+    args = commands(monkeypatch, tmp_path, {})[name]
+    assert_that(
+        args.count(str(tmp_path / "share/robocell_sim/config/follow.yaml")),
+        equal_to(1),
+        f"{name} did not receive exactly one default parameter file",
+    )
+
+
+def test_launch_overrides_navigation_without_reconfiguring_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Resolve conflicting YAML and launch settings through ROS itself."""
+    config = tmp_path / "experiment.yaml"
+    config.write_text(
+        "planner_server:\n  ros__parameters:\n"
+        "    expected_planner_frequency: 7.3\n"
+        "bt_navigator:\n  ros__parameters:\n    global_frame: wrong\n"
+        "    bt_loop_duration: 17\n"
+        "    default_nav_to_pose_bt_xml: wrong.xml\n"
+    )
+    args = commands(
+        monkeypatch,
+        tmp_path,
+        {"slam": "true", "nav_params": str(config), "follow_tree": "trial.xml"},
+    )
+    assert_that(
+        (
+            parameters(args["/planner_server"], "expected_planner_frequency"),
+            parameters(
+                args["/bt_navigator"],
+                "global_frame",
+                "bt_loop_duration",
+                "default_nav_to_pose_bt_xml",
+            ),
+            args["/home/planner_server"].count(
+                str(tmp_path / "share/robocell_sim/config/home.yaml")
+            ),
+            args["/home/planner_server"].count(str(config)),
+        ),
+        equal_to(((7.3,), ("map", 17, "trial.xml"), 1, 0)),
+        "navigation overrides did not preserve the Home planner",
+    )
+
+
+def parameters(args: list[str], *names: str) -> tuple[object, ...]:
+    """Read the effective values after ROS resolves the node command line."""
+    with Context() as context:
+        probe = Probe(
+            "probe",
+            context=context,
+            cli_args=args,
+            automatically_declare_parameters_from_overrides=True,
+        )
+        return tuple(probe.get_parameter(name).value for name in names)
+
+
+def test_follow_defaults_to_odometry_and_the_bundled_tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep the original planner and default frame when SLAM is off."""
+    args = commands(monkeypatch, tmp_path, {})
+    assert_that(
+        (
+            parameters(args["/planner_server"], "GridBased.tolerance"),
+            parameters(
+                args["/bt_navigator"],
+                "global_frame",
+                "default_nav_to_pose_bt_xml",
+            ),
+        ),
+        equal_to(
+            (
+                (0.1,),
+                (
+                    "odom",
+                    str(tmp_path / "share/robocell_sim/config/follow.xml"),
+                ),
+            )
+        ),
+        "navigation did not retain the default planner and behavior tree",
     )

@@ -6,12 +6,13 @@ from collections.abc import Callable
 from functools import partial
 from tkinter import ttk
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import pytest
 import rclpy
 from hamcrest import assert_that, equal_to
 from rclpy.node import Node
-from rclpy.utilities import ok
+from rclpy.utilities import ok, try_shutdown
 from robocell_sim.display.implementations.control.buttons import Buttons
 from robocell_sim.display.implementations.control.layout import Layout
 from robocell_sim.display.implementations.control.readings import Readings
@@ -21,6 +22,9 @@ from robocell_sim.robot.implementations.following.returning import Return
 from robocell_sim.ros.implementations.command.manual import Manual
 from robocell_sim.ros.implementations.command.navigation import Controls, Nav2
 from robocell_sim.ros.interfaces.navigation import Status
+
+if TYPE_CHECKING:
+    from robocell_sim.robot.implementations.command.held import Held
 
 
 def loop(window: tk.Tk, events: list[str]) -> None:
@@ -187,4 +191,50 @@ def test_panel_refreshes_navigation_before_repeating_held_motion(
             ]
         ),
         "the panel did not refresh in order or repeated motion after Stop",
+    )
+
+
+def test_panel_starts_at_the_held_speed_limits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A first increase cannot alter either default speed."""
+    window = display(monkeypatch, [])
+    monkeypatch.setattr(window, "mainloop", lambda: None)
+    readings: list[Held] = []
+    monkeypatch.setattr(
+        Readings,
+        "__call__",
+        lambda _, held: readings.append(held),
+    )
+    main()
+    held = readings[0]
+    assert_that(
+        (held.speeds(), held.press("w").press("e").speeds()),
+        equal_to(((0.26, 1.8), (0.26, 1.8))),
+        "the panel and held controls did not agree on the maximum speeds",
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("speed", 0.0099), ("speed", 0.2601), ("turn", 0.0999), ("turn", 1.8001)],
+)
+def test_panel_cannot_start_outside_the_held_range(
+    name: str, value: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject speeds just beyond the keyboard adjustment range."""
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["panel", "--ros-args", "-p", f"{name}:={value}"],
+    )
+    try:
+        with pytest.raises(ValueError, match="must be between") as error:
+            main()
+    finally:
+        try_shutdown()
+    assert_that(
+        str(error.value).startswith(f"Control panel {name} must be between"),
+        equal_to(obj=True),
+        "panel did not identify the invalid speed",
     )

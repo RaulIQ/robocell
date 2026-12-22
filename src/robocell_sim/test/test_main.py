@@ -1,6 +1,7 @@
 """Tests for optional windows at simulator startup."""
 
 import importlib
+import math
 import multiprocessing
 import signal
 import sys
@@ -11,18 +12,29 @@ from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import mujoco.viewer
 import pytest
 import rclpy
 from hamcrest import assert_that, equal_to
 from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
 from rclpy.utilities import ok, try_shutdown
+from robocell_sim.display.implementations.diagnostics import Diagnostics
+from robocell_sim.hardware.implementations.physics.frames import Frames
+from robocell_sim.hardware.implementations.physics.scene import Scene
 from robocell_sim.main import main
 from robocell_sim.ros.implementations.camera.streamed import Streamed
+from robocell_sim.ros.implementations.command.manual import Twist
+from robocell_sim.ros.interfaces.calibration import JointState
+from robocell_sim.ros.messages import Vector3
 
 from test.booted import Booted
 from test.interrupted import Interrupted
+
+if TYPE_CHECKING:
+    from robocell_sim.robot.interfaces.odometry import Odometry
 
 
 @pytest.mark.parametrize(
@@ -217,4 +229,52 @@ def test_main_handles_external_shutdown_in_the_owner_loop(
         (stopped.is_set(), ok()),
         equal_to((True, False)),
         "the owner did not complete external ROS shutdown",
+    )
+
+
+def frame(node: Node, **_options: object) -> None:
+    """Supply one wheel command and a measured quarter and half revolution."""
+    receive = {sub.topic_name: sub.callback for sub in node.subscriptions}
+    receive["/joint_states"](
+        JointState(
+            name=["wheel_right_joint", "wheel_left_joint"],
+            position=[math.pi, math.pi / 2],
+        )
+    )
+    receive["/cmd_vel"](Twist(linear=Vector3(x=0.132), angular=Vector3(z=0.5)))
+
+
+def test_workshop_matches_the_waffle_drive_and_encoders(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Check actuator rates and actual gyro travel on one simulation frame."""
+    Booted(("--headless", "--robot-yaw=0"), tmp_path, monkeypatch).environment()
+    model, data = Scene(
+        Path(__file__).parents[1] / "models/waffle_pi",
+        _corner=False,
+        _corridor=False,
+        _landmarks=False,
+    )(0.0)
+    samples: list[tuple[tuple[int, int], Odometry]] = []
+    monkeypatch.setattr(Scene, "__call__", lambda *_: (model, data))
+    monkeypatch.setattr(Frames, "__iter__", lambda _: iter(((0.006, 0.006),)))
+    monkeypatch.setattr(rclpy, "spin_once", frame)
+    monkeypatch.setattr(
+        Diagnostics, "__call__", lambda _, readings: samples.extend(readings)
+    )
+    main()
+    assert_that(
+        (
+            tuple(data.ctrl.round(8)),
+            samples[0][0],
+            round(samples[0][1].position()[0] - model.key("start").qpos[0], 8),
+        ),
+        equal_to(
+            (
+                (round(0.06 / 0.033, 8), round(0.204 / 0.033, 8)),
+                (1024, 2048),
+                round(0.033 * 0.75 * math.pi, 8),
+            )
+        ),
+        "workshop geometry or encoder resolution did not match the model",
     )
