@@ -19,13 +19,14 @@ from robocell_sim.robot.implementations.following.deadline import Deadline
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.robot.interfaces.clock import Clock
 from robocell_sim.robot.interfaces.expiry import Expiry
+from robocell_sim.robot.interfaces.pursuing import Progress
 from robocell_sim.ros.implementations.clock.timed import Timed
+from robocell_sim.ros.implementations.command.current import Current
 from robocell_sim.ros.implementations.command.pursuit_goal import (
     PursuitGoal,
     Reply,
 )
 from robocell_sim.ros.implementations.command.requested import Requested
-from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.interfaces.action import Action
 from robocell_sim.ros.interfaces.follow_request import (
     Dispatch,
@@ -56,7 +57,7 @@ class _Signals(_Search):
     """Keep the request published to Search tied to its direct sighting."""
 
     _clock: Clock
-    _deadline: Latest[Expiry]
+    _deadline: Current[Expiry]
     _enabled: Topic
 
     @override
@@ -65,13 +66,13 @@ class _Signals(_Search):
 
     @override
     def remember(self, stamp: int) -> None:
-        self._deadline.write(self._deadline.read()[0].remember(stamp))
+        self._deadline.record(self._deadline.read().remember(stamp))
 
     @override
     def toggle(self, state: Requested) -> None:
         pursuit, _, target, stamp = state.snapshot()
         self.publish(
-            self._deadline.read()[0].toggle(
+            self._deadline.read().toggle(
                 uuid4().bytes if pursuit.status().requested() else bytes(16),
                 max(0, self._clock.now() - GOAL_LIMIT),
                 cached=bool(target) and self.recent(stamp),
@@ -80,11 +81,11 @@ class _Signals(_Search):
 
     @override
     def expire(self, message: GoalInfo, stop: Callable[[], None]) -> None:
-        deadline = self._deadline.read()[0].expire(
+        deadline = self._deadline.read().expire(
             bytes(message.goal_id.uuid),
             Time.from_msg(message.stamp).nanoseconds,
         )
-        if deadline is not self._deadline.read()[0]:
+        if deadline is not self._deadline.read():
             request, _ = deadline.signal()
             if any(request):
                 self.publish(deadline)
@@ -93,7 +94,7 @@ class _Signals(_Search):
 
     @override
     def publish(self, deadline: Expiry) -> None:
-        self._deadline.write(deadline)
+        self._deadline.record(deadline)
         request, cutoff = deadline.signal()
         message = GoalInfo(stamp=Time(nanoseconds=cutoff).to_msg())
         message.goal_id.uuid = list(request)
@@ -119,14 +120,14 @@ class _Motion(Protocol):
 class _Drive(_Motion):
     """Record each pursuit transition before dispatching its action."""
 
-    _state: Latest[Requested]
+    _state: Current[Requested]
     _goal: Action
     _signals: _Search
     _outputs: tuple[Callable[[], None], Callable[[PoseStamped], None]]
 
     @override
     def status(self) -> Requested:
-        return self._state.read()[0]
+        return self._state.read()
 
     @override
     def reply(self, pose: PoseStamped, event: Reply) -> None:
@@ -147,7 +148,7 @@ class _Drive(_Motion):
 
     @override
     def record(self, state: Requested) -> None:
-        self._state.write(state)
+        self._state.record(state)
 
     @override
     def apply(self, state: Requested) -> None:
@@ -170,10 +171,10 @@ class _Drive(_Motion):
     def start(self, state: Requested) -> None:
         pursuit, _, target, _ = state.snapshot()
         if not self._goal.ready():
-            self._state.write(replace(state, _event="unavailable"))
+            self.record(replace(state, _event="unavailable"))
             return
         self._outputs[0]()
-        self._state.write(state.goal(pursuit.response().event("sent")))
+        self.record(state.goal(pursuit.response().event("sent")))
         self._goal.send(
             target[0],
             "search" if pursuit.status().searching() else "follow",
@@ -181,45 +182,39 @@ class _Drive(_Motion):
         )
 
 
-class _Client(FollowRequest, Protocol):
-    """End the request when its own observation expires."""
-
-    def expire(self) -> None: ...
-
-
 @final
 @dataclass(frozen=True)
-class _Follow(_Client):
+class _Follow(FollowRequest):
     """Synchronize operator intent and Search with pursuit updates."""
 
     _drive: _Motion
     _signals: _Search
 
     @override
-    def status(self) -> Requested:
-        return self._drive.status()
+    def status(self) -> tuple[Progress, str]:
+        pursuit, event, _, _ = self._drive.status().snapshot()
+        return pursuit.status(), event
+
+    @override
+    def released(self) -> bool:
+        pursuit, _ = self.status()
+        return pursuit.released()
 
     @override
     def toggle(self) -> None:
-        state = self.status().toggle()
+        state = self._drive.status().toggle()
         self._signals.toggle(state)
         self._drive.apply(state)
 
     @override
     def stop(self) -> None:
-        if self.status().snapshot()[0].status().requested():
+        pursuit, _ = self.status()
+        if pursuit.requested():
             self.toggle()
 
     @override
-    def expire(self) -> None:
-        state = self.status().lose("expired").toggle()
-        self._signals.toggle(state)
-        self._drive.apply(state)
-        self._drive.record(replace(self.status(), _event="expired"))
-
-    @override
     def update(self) -> None:
-        state = self.status()
+        state = self._drive.status()
         pursuit, _, target, stamp = state.snapshot()
         if (
             (target and not self._signals.recent(stamp))
@@ -235,6 +230,8 @@ class _Observations(Protocol):
     def offer(self, message: PoseStamped, *, search: bool) -> None: ...
 
     def apply(self, candidate: Requested, *, search: bool) -> None: ...
+
+    def expire(self) -> None: ...
 
     def detect(self) -> None: ...
 
@@ -279,6 +276,13 @@ class _Sight(_Observations):
             self._drive.apply(candidate)
 
     @override
+    def expire(self) -> None:
+        state = self._drive.status().lose("expired").toggle()
+        self._signals.toggle(state)
+        self._drive.apply(state)
+        self._drive.record(replace(self._drive.status(), _event="expired"))
+
+    @override
     def detect(self) -> None:
         state = self._drive.status()
         pursuit, _, target, _ = state.snapshot()
@@ -316,7 +320,7 @@ class Follow:
         )
         signals = _Signals(
             Timed(self._node),
-            Latest[Expiry]((Deadline(),)),
+            Current[Expiry](Deadline()),
             self._node.create_publisher(
                 GoalInfo,
                 "/follow/enabled",
@@ -326,7 +330,7 @@ class Follow:
             ),
         )
         drive = _Drive(
-            Latest((state,)),
+            Current(state),
             self._navigation,
             signals,
             (
@@ -356,7 +360,7 @@ class Follow:
         self._node.create_subscription(
             GoalInfo,
             "/follow/expired",
-            dispatch(partial(signals.expire, stop=client.expire)),
+            dispatch(partial(signals.expire, stop=target.expire)),
             1,
         )
         return client

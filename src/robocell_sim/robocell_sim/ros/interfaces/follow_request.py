@@ -1,12 +1,10 @@
 """Operator requests and target observations shared by both clients."""
 
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
 
+from robocell_sim.robot.interfaces.pursuing import Progress
 from robocell_sim.ros.interfaces.dispatch import Dispatch
 from robocell_sim.ros.messages import String
-
-if TYPE_CHECKING:
-    from robocell_sim.ros.interfaces.following import Following
 
 __all__ = ["Dispatch", "FollowRequest", "String"]
 
@@ -26,6 +24,10 @@ class FollowRequest(Protocol):
         """Refresh observation deadlines."""
         ...
 
-    def status(self) -> "Following":
+    def released(self) -> bool:
+        """Check whether Follow and Search have relinquished motion."""
+        ...
+
+    def status(self) -> tuple[Progress, str]:
         """Report pursuit and target status."""
         ...
