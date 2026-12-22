@@ -1803,3 +1803,38 @@ def test_missing_confirmation_cannot_release_motion(
         equal_to((False, True, 1)),
         "an unknown action response did not preserve ownership",
     )
+
+
+def immediate(response: object) -> Future:
+    """Complete a Nav2 reply before callback registration."""
+    future = Future()
+    future.set_result(response)
+    return future
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("mode", ["home", "follow"])
+def test_a_terminal_result_at_late_acceptance_releases_motion(
+    mode: Mode, *, deferred: bool
+) -> None:
+    """Preserve each mode's Stop ordering when the result is already known."""
+    run = started_session(deferred=deferred)
+    submit(run, mode)
+    run[0].stop()
+    attempts = [immediate(CancelGoal.Response())]
+    response = NavigateToPose.Impl.GetResultService.Response(
+        status=GoalStatus.STATUS_ABORTED
+    )
+    run[1].reply(
+        SimpleNamespace(
+            accepted=True,
+            get_result_async=partial(immediate, response),
+            cancel_goal_async=attempts.pop,
+        )
+    )
+    advance_clock(run)
+    assert_that(
+        (run[0].status().released(), not attempts, len(run[1].goals())),
+        equal_to((True, mode == "follow" or deferred, 1)),
+        "late acceptance did not respect a known terminal result during Stop",
+    )

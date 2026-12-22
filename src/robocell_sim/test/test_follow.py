@@ -11,6 +11,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from robocell_sim.display.implementations.control.deferred import Deferred
 from robocell_sim.ros.implementations.command.follow import Follow
+from robocell_sim.ros.implementations.command.transport import Transport
 from robocell_sim.ros.interfaces.follow_request import FollowRequest, String
 from robocell_sim.ros.messages import PoseStamped
 
@@ -33,9 +34,9 @@ def tracking(
 ) -> tuple[FollowRequest, dict[str, Callable[..., None]], Deferred]:
     """Start an isolated request and its ROS callbacks."""
     events = Deferred(queue.SimpleQueue())
-    request = Follow(
-        node, ActionClient(node, NavigateToPose, "/navigate_to_pose")
-    )(lambda: None, events.callback if deferred else lambda callback: callback)
+    dispatch = events.callback if deferred else lambda callback: callback
+    action = ActionClient(node, NavigateToPose, "/navigate_to_pose")
+    request = Follow(node, Transport(action, dispatch))(lambda: None, dispatch)
     callbacks = {item.topic_name: item.callback for item in node.subscriptions}
     request.toggle()
     return request, callbacks, events

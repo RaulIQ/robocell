@@ -26,12 +26,12 @@ from robocell_sim.ros.implementations.command.pursuit_goal import (
 )
 from robocell_sim.ros.implementations.command.requested import Requested
 from robocell_sim.ros.implementations.latest import Latest
+from robocell_sim.ros.interfaces.action import Action
 from robocell_sim.ros.interfaces.follow_request import (
     Dispatch,
     FollowRequest,
     String,
 )
-from robocell_sim.ros.interfaces.navigation import Endpoint
 from robocell_sim.ros.interfaces.topic import Topic
 from robocell_sim.ros.messages import GoalInfo, PoseStamped
 
@@ -120,7 +120,7 @@ class _Drive(_Motion):
     """Record each pursuit transition before dispatching its action."""
 
     _state: Latest[Requested]
-    _goal: PursuitGoal
+    _goal: Action
     _signals: _Search
     _outputs: tuple[Callable[[], None], Callable[[PoseStamped], None]]
 
@@ -175,7 +175,9 @@ class _Drive(_Motion):
         self._outputs[0]()
         self._state.write(state.goal(pursuit.response().event("sent")))
         self._goal.send(
-            target[0], self.reply, search=pursuit.status().searching()
+            target[0],
+            "search" if pursuit.status().searching() else "follow",
+            PursuitGoal(target[0], self.reply),
         )
 
 
@@ -303,7 +305,7 @@ class Follow:
     """Serialize observations and Nav2 results on one event loop."""
 
     _node: Node
-    _navigation: Endpoint
+    _navigation: Action
 
     def __call__(
         self, halt: Callable[[], None], dispatch: Dispatch
@@ -325,7 +327,7 @@ class Follow:
         )
         drive = _Drive(
             Latest((state,)),
-            PursuitGoal(self._navigation, dispatch, Latest(), Latest()),
+            self._navigation,
             signals,
             (
                 halt,
