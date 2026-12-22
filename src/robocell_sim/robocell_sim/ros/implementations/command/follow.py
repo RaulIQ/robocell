@@ -12,6 +12,7 @@ from rclpy.time import Time
 
 from robocell_sim.robot.implementations.detection.recent import (
     GOAL_LIMIT,
+    OBSERVATION,
     Recent,
 )
 from robocell_sim.robot.implementations.following.deadline import Deadline
@@ -38,7 +39,7 @@ from robocell_sim.ros.messages import GoalInfo, PoseStamped
 class _Search(Protocol):
     """Report the current request and its observations to the planner."""
 
-    def recent(self, stamp: int) -> bool: ...
+    def recent(self, stamp: int, limit: int = GOAL_LIMIT) -> bool: ...
 
     def remember(self, stamp: int) -> None: ...
 
@@ -59,8 +60,8 @@ class _Signals(_Search):
     _enabled: Topic
 
     @override
-    def recent(self, stamp: int) -> bool:
-        return Recent(self._clock, GOAL_LIMIT)(stamp)
+    def recent(self, stamp: int, limit: int = GOAL_LIMIT) -> bool:
+        return Recent(self._clock, limit)(stamp)
 
     @override
     def remember(self, stamp: int) -> None:
@@ -231,6 +232,8 @@ class _Observations(Protocol):
 
     def offer(self, message: PoseStamped, *, search: bool) -> None: ...
 
+    def apply(self, candidate: Requested, *, search: bool) -> None: ...
+
     def detect(self) -> None: ...
 
     def receive(self, message: String) -> None: ...
@@ -248,20 +251,39 @@ class _Sight(_Observations):
     @override
     def offer(self, message: PoseStamped, *, search: bool) -> None:
         state = self._drive.status()
-        candidate = state.offer(message, search=search)
-        if candidate is not state and self._signals.recent(
-            candidate.snapshot()[3]
-        ):
-            if not search:
-                self._signals.remember(candidate.snapshot()[3])
+        stamp = Time.from_msg(message.header.stamp).nanoseconds
+        if not self._signals.recent(stamp):
+            return
+        pursuit, _, target, previous = state.snapshot()
+        visible = (
+            bool(target)
+            and not pursuit.status().searching()
+            and self._signals.recent(previous, OBSERVATION[-1])
+        )
+        self.apply(
+            state.offer(message, search=search, visible=visible), search=search
+        )
+
+    @override
+    def apply(self, candidate: Requested, *, search: bool) -> None:
+        if candidate is self._drive.status():
+            return
+        pursuit, _, target, stamp = candidate.snapshot()
+        if pursuit.status().searching() != search:
+            self._drive.record(candidate)
+        else:
+            if target and not search and self._signals.recent(stamp):
+                self._signals.remember(stamp)
             self._drive.apply(candidate)
 
     @override
     def detect(self) -> None:
         state = self._drive.status()
-        pursuit = state.snapshot()[0]
-        if pursuit.status().searching():
-            self._drive.apply(state.lose("reacquired"))
+        pursuit, _, target, _ = state.snapshot()
+        if pursuit.status().searching() or (
+            pursuit.status().requested() and not target
+        ):
+            self.apply(state.lose("reacquired"), search=False)
         elif not pursuit.status().requested():
             self._drive.record(replace(state, _event="detected"))
 

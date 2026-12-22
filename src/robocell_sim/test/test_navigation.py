@@ -320,6 +320,169 @@ def test_stop_holds_zero_until_a_pending_follow_goal_releases_nav2(
     )
 
 
+def captured(milliseconds: int, position: float) -> PoseStamped:
+    """Distinguish observations published between navigation ticks."""
+    pose = PoseStamped()
+    pose.header.stamp = Time(
+        seconds=12, nanoseconds=milliseconds * 1_000_000
+    ).to_msg()
+    pose.pose.position.x = position
+    return pose
+
+
+def reacquire(run: Session, order: str) -> Goal:
+    """Replay the same camera and Search publications in delivery order."""
+    callbacks = run[2]
+    search = begin_search(run)
+    for event in order.split():
+        if event == "view":
+            callbacks["/follow/search_goal"](captured(980, 1.37))
+        elif event == "detected":
+            callbacks["/target/status"](String(data="detected"))
+        else:
+            callbacks["/goal_update"](captured(960, 0.83))
+    complete(run, search)
+    return search
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize(
+    "order",
+    [
+        "view detected goal",
+        "view goal detected",
+        "detected view goal",
+        "detected goal view",
+        "goal detected view",
+        "goal view detected",
+    ],
+)
+def test_a_later_search_publication_cannot_hide_a_fresh_capture(
+    order: str, robot: Node, *, deferred: bool
+) -> None:
+    """Resume Follow with the first camera goal after losing the cube."""
+    positions: list[float] = []
+    run = simulation(
+        (robot, Deferred(queue.SimpleQueue())), positions, deferred=deferred
+    )
+    search = reacquire(run, order)
+    assert_that(
+        (len(search[1]), run[1].goals(), positions),
+        equal_to((1, ["", "search.xml", ""], [0.0, 0.0, 0.83])),
+        "Follow did not resume with the 40 ms old capture",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_detection_before_the_first_viewpoint_still_confirms_the_capture(
+    *, deferred: bool
+) -> None:
+    """Keep detection through a viewpoint arriving before the camera goal."""
+    run = started_session(deferred=deferred)
+    begin_follow(run)
+    pursuit = accept_goal(run)
+    run[2]["/target/status"](String(data="lost"))
+    run[2]["/target/status"](String(data="detected"))
+    run[2]["/follow/search_goal"](captured(980, 1.37))
+    run[2]["/goal_update"](captured(960, 0.83))
+    complete(run, pursuit)
+    assert_that(
+        run[1].goals(),
+        equal_to(["", ""]),
+        "Follow did not retain detection during the initial cancellation",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize(
+    ("elapsed", "goals"),
+    [
+        (959_999_999, ["", "search.xml", ""]),
+        (960_000_000, ["", "search.xml"]),
+    ],
+)
+def test_a_buffered_capture_expires_at_its_original_deadline(
+    elapsed: int, goals: list[str], *, deferred: bool
+) -> None:
+    """Age the buffered camera pose while its detection is delayed."""
+    run = started_session(deferred=deferred)
+    search = begin_search(run)
+    run[2]["/follow/search_goal"](captured(980, 1.37))
+    run[2]["/goal_update"](captured(960, 0.83))
+    advance(run, elapsed)
+    run[2]["/target/status"](String(data="detected"))
+    complete(run, search)
+    assert_that(
+        run[1].goals(),
+        equal_to(goals),
+        "The buffered goal did not retain the camera capture time",
+    )
+
+
+def lose_again(run: Session, order: str) -> None:
+    """Lose the reacquired cube before older messages catch up."""
+    reacquire(run, order)
+    pursuit = accept_goal(run)
+    run[2]["/target/status"](String(data="lost"))
+    for capture, publication in ((950, 970), (960, 980)):
+        run[2]["/goal_update"](captured(capture, 1.03))
+        run[2]["/follow/search_goal"](captured(publication, 1.17))
+    complete(run, pursuit)
+    run[2]["/follow/search_goal"](captured(995, 1.41))
+    advance_clock(run)
+
+
+def duplicate(run: Session, event: GoalInfo) -> None:
+    """Replay the same planner expiry before the next update."""
+    run[2]["/follow/expired"](event)
+    run[2]["/follow/expired"](event)
+    advance_clock(run)
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_another_loss_preserves_both_observation_orders(
+    robot: Node, *, deferred: bool
+) -> None:
+    """Reject old captures and viewpoints before seeking a new position."""
+    positions: list[float] = []
+    run = simulation(
+        (robot, Deferred(queue.SimpleQueue())), positions, deferred=deferred
+    )
+    lose_again(run, "view detected goal")
+    assert_that(
+        (run[1].goals(), positions),
+        equal_to(
+            (["", "search.xml", "", "search.xml"], [0.0, 0.0, 0.83, 1.41])
+        ),
+        "Search did not wait for a new viewpoint after the next loss",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_only_the_reacquired_capture_can_expire_the_next_search(
+    robot: Node, *, deferred: bool
+) -> None:
+    """Keep the request and its capture deadline through another Search."""
+    run = started_session(deferred=deferred, create=lambda: robot)
+    lose_again(run, "view goal detected")
+    search = accept_goal(run)
+    current = expiry(robot, captured(960, 0.83))
+    duplicate(run, expiry(robot, stamped_pose(0)))
+    renewed = session(robot)
+    duplicate(run, current)
+    complete(run, search)
+    assert_that(
+        (
+            renewed,
+            len(search[1]),
+            run[0].status().released(),
+            run[1].goals(),
+        ),
+        equal_to((current, 1, True, ["", "search.xml", "", "search.xml"])),
+        "Search did not expire once at the last direct capture",
+    )
+
+
 @pytest.mark.parametrize("deferred", [False, True])
 def test_an_old_viewpoint_cannot_replace_the_reacquired_cube(
     *, deferred: bool
