@@ -1,9 +1,10 @@
 """Action responses for the submitted Follow or Search pose."""
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
-from typing import Protocol, final, override
+from typing import Literal, Protocol, final, override
 
 from rclpy.action.client import ClientGoalHandle
 from rclpy.task import Future
@@ -15,13 +16,27 @@ from robocell_sim.ros.interfaces.follow_request import Dispatch
 from robocell_sim.ros.interfaces.navigation import Endpoint
 from robocell_sim.ros.messages import GoalStatus, PoseStamped
 
-Feedback = Callable[[PoseStamped, Event], None]
+Reply = Event | Literal["fault"]
+Feedback = Callable[[PoseStamped, Reply], None]
 
 
 class _Outcome(Protocol):
     """Correlate a Nav2 response with an accepted goal."""
 
-    def finish(self, future: Future) -> None: ...
+    def watch(
+        self, dispatch: Dispatch, pending: Latest[Future], *, retry: bool
+    ) -> None: ...
+
+    def finish(
+        self,
+        dispatch: Dispatch,
+        pending: Latest[Future],
+        future: Future,
+        *,
+        retry: bool,
+    ) -> None: ...
+
+    def complete(self, event: Event) -> None: ...
 
     def cancel(self, dispatch: Dispatch) -> None: ...
 
@@ -35,38 +50,79 @@ class _Accepted(_Outcome):
 
     _handle: ClientGoalHandle
     _active: Latest[_Outcome]
-    _reply: Callable[[Event], None]
+    _reply: Callable[[Reply], None]
+    _attempt: Latest[Future]
 
     @override
-    def finish(self, future: Future) -> None:
-        if not self._active.read() or self._active.read()[0] is not self:
-            return
-        self._active.clear()
-        response = future.result()
-        status = (
-            response.status
-            if response is not None
-            else GoalStatus.STATUS_UNKNOWN
+    def watch(
+        self, dispatch: Dispatch, pending: Latest[Future], *, retry: bool
+    ) -> None:
+        future = self._handle.get_result_async()
+        pending.write(future)
+        future.add_done_callback(
+            dispatch(partial(self.finish, dispatch, pending, retry=retry))
         )
+
+    @override
+    def finish(
+        self,
+        dispatch: Dispatch,
+        pending: Latest[Future],
+        future: Future,
+        *,
+        retry: bool,
+    ) -> None:
+        if pending.read() != (future,):
+            return
+        pending.clear()
         events: dict[int, Event] = {
             GoalStatus.STATUS_CANCELED: "canceled",
             GoalStatus.STATUS_ABORTED: "aborted",
             GoalStatus.STATUS_SUCCEEDED: "succeeded",
         }
-        self._reply(events.get(status, "finished"))
+        if (
+            (error := future.exception()) is not None
+            or (response := future.result()) is None
+            or response.status not in events
+        ):
+            logging.getLogger().error(
+                "Nav2 follow result failed: %s",
+                error or "unknown status",
+            )
+            self._reply("fault")
+            if retry:
+                self.watch(dispatch, pending, retry=False)
+        else:
+            self.complete(events[response.status])
+
+    @override
+    def complete(self, event: Event) -> None:
+        self._active.clear()
+        self._attempt.clear()
+        self._reply(event)
 
     @override
     def cancel(self, dispatch: Dispatch) -> None:
-        self._handle.cancel_goal_async().add_done_callback(
-            dispatch(self.canceled)
-        )
+        future = self._handle.cancel_goal_async()
+        self._attempt.write(future)
+        future.add_done_callback(dispatch(self.canceled))
 
     @override
     def canceled(self, future: Future) -> None:
-        if self._active.read() and self._active.read()[0] is self:
-            response = future.result()
-            if response is None or not response.goals_canceling:
-                self._reply("refused")
+        if self._attempt.read() != (future,):
+            return
+        self._attempt.clear()
+        if (error := future.exception()) is not None or (
+            response := future.result()
+        ) is None:
+            logging.getLogger().error(
+                "Nav2 follow cancellation failed: %s",
+                error or "missing response",
+            )
+            self._reply("fault")
+            self._reply("refused")
+        elif not response.goals_canceling:
+            self._reply("refused")
 
 
 class _Action(Protocol):
@@ -80,6 +136,10 @@ class _Action(Protocol):
 
     def accept(
         self, pose: PoseStamped, reply: Feedback, future: Future
+    ) -> None: ...
+
+    def track(
+        self, handle: ClientGoalHandle, reply: Callable[[Reply], None]
     ) -> None: ...
 
     def cancel(self) -> None: ...
@@ -113,17 +173,29 @@ class PursuitGoal(_Action):
     def accept(
         self, pose: PoseStamped, reply: Feedback, future: Future
     ) -> None:
-        if not self._pending.read() or self._pending.read()[0] is not future:
+        if self._pending.read() != (future,):
             return
         self._pending.clear()
-        handle = future.result()
-        if handle is None or not handle.accepted:
+        if (error := future.exception()) is not None or (
+            handle := future.result()
+        ) is None:
+            logging.getLogger().error(
+                "Nav2 follow acceptance failed: %s", error or "missing handle"
+            )
+            reply(pose, "fault")
+        elif handle.accepted:
+            self.track(handle, partial(reply, pose))
+        else:
             reply(pose, "rejected")
-            return
-        goal = _Accepted(handle, self._active, partial(reply, pose))
+
+    @override
+    def track(
+        self, handle: ClientGoalHandle, reply: Callable[[Reply], None]
+    ) -> None:
+        goal = _Accepted(handle, self._active, reply, Latest())
         self._active.write(goal)
-        reply(pose, "accepted")
-        handle.get_result_async().add_done_callback(self._dispatch(goal.finish))
+        reply("accepted")
+        goal.watch(self._dispatch, self._pending, retry=True)
 
     @override
     def cancel(self) -> None:

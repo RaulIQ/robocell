@@ -18,9 +18,11 @@ from robocell_sim.robot.implementations.following.deadline import Deadline
 from robocell_sim.robot.implementations.following.pursuit import Pursuit
 from robocell_sim.robot.interfaces.clock import Clock
 from robocell_sim.robot.interfaces.expiry import Expiry
-from robocell_sim.robot.interfaces.pursuing import Event
 from robocell_sim.ros.implementations.clock.timed import Timed
-from robocell_sim.ros.implementations.command.pursuit_goal import PursuitGoal
+from robocell_sim.ros.implementations.command.pursuit_goal import (
+    PursuitGoal,
+    Reply,
+)
 from robocell_sim.ros.implementations.command.requested import Requested
 from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.interfaces.follow_request import (
@@ -106,7 +108,7 @@ class _Motion(Protocol):
 
     def start(self, state: Requested) -> None: ...
 
-    def reply(self, pose: PoseStamped, event: Event) -> None: ...
+    def reply(self, pose: PoseStamped, event: Reply) -> None: ...
 
     def record(self, state: Requested) -> None: ...
 
@@ -126,7 +128,10 @@ class _Drive(_Motion):
         return self._state.read()[0]
 
     @override
-    def reply(self, pose: PoseStamped, event: Event) -> None:
+    def reply(self, pose: PoseStamped, event: Reply) -> None:
+        if event == "fault":
+            _Follow(self, self._signals).stop()
+            return
         pursuit, _, target, _ = self.status().snapshot()
         outcome = pursuit.response().event(
             event,
