@@ -22,7 +22,33 @@ from launch_ros.descriptions import ComposableNode
 from rclpy.context import Context
 from rclpy.node import Node as Probe
 
-from test.test_workshop import arguments
+from test import workshop
+
+
+def arguments(
+    directory: Path,
+    mode: str,
+    feature: str,
+) -> tuple[str, dict[str, str]]:
+    """Collect arguments including cube defaults and database selection."""
+    capture = directory / "launch"
+    database = directory / "map.db"
+    if feature == "localize":
+        database.write_bytes(b"map")
+    environment = {
+        **os.environ,
+        "PATH": f"{workshop.commands(directory)}:{os.environ['PATH']}",
+        "CAPTURE": str(capture),
+        "ROBOCELL_MODE": mode,
+        "ROBOCELL_LOCALIZE": str(feature == "localize").lower(),
+        "ROBOCELL_RECOVER": str(feature == "recover").lower(),
+        "ROBOCELL_RTABMAP_DATABASE": str(database),
+    }
+    workshop.run(environment)
+    _, _, launch, *options = capture.read_text().splitlines()
+    return launch.removesuffix(".launch.xml"), dict(
+        argument.split(":=", 1) for argument in options
+    )
 
 
 def register(directory: Path, patch: pytest.MonkeyPatch) -> None:

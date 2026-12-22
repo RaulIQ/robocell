@@ -25,7 +25,7 @@ from robocell_sim.ros.messages import Buffer, TransformListener
 from rosgraph_msgs.msg import Clock
 from tf2_ros import TransformBroadcaster  # type: ignore[import-untyped]
 
-from test.test_homed import mapped
+from test.mapping import mapped
 
 
 def nodes(domain: int) -> tuple[Node, Node]:
