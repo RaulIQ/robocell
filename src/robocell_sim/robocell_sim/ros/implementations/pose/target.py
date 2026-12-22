@@ -2,6 +2,7 @@
 
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import final, override
 
@@ -27,7 +28,12 @@ class Target(Goal):
 
     _cube: Prop
     _origin: tuple[float, float, float]
-    _output: tuple[Buffer, str, Publisher, Publisher]
+    _output: tuple[
+        Buffer,
+        str,
+        Publisher,
+        Callable[[Cube, tuple[float, float, float], float], None],
+    ]
     _intent: Latest[tuple[float, float, float]]
 
     @override
@@ -56,7 +62,7 @@ class Target(Goal):
         """Publish the test target without requiring SLAM in odometry mode."""
         display = self._output[-1]
         cube = Cube(self._cube.pose())
-        display.publish(cube.marker(robot, moment))
+        display(cube, robot, moment)
         goal = cube.pose(self._origin)
         self.send(goal, moment)
 

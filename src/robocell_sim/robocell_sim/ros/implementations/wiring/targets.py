@@ -11,11 +11,15 @@ from visualization_msgs.msg import Marker  # type: ignore[import-untyped]  # Jaz
 
 from robocell_sim.hardware.implementations.physics.cube import Cube
 from robocell_sim.ros.implementations.latest import Latest
+from robocell_sim.ros.implementations.pose.cube import Cube as Projection
 from robocell_sim.ros.implementations.pose.target import Target
 from robocell_sim.ros.implementations.settings.declared import Declared
 from robocell_sim.ros.interfaces.motion import Motion
 from robocell_sim.ros.interfaces.target import Goal
+from robocell_sim.ros.interfaces.topic import Topic
 from robocell_sim.ros.messages import Buffer, PoseStamped
+
+__all__ = ["Marker", "Targets"]
 
 
 class _Placement(Protocol):
@@ -117,7 +121,14 @@ class _Place:
     def __call__(self, name: str, cube: Cube, frame: str, topic: str) -> Goal:
         """Place the cube and subscribe to its velocity commands."""
         cube.place()
-        mujoco.mj_forward(self._data.model, self._data)
+        model = self._data.model
+        mujoco.mj_forward(model, self._data)
+        body = model.body(f"follow_{name}")
+        (half,) = model.geom_size[
+            (model.geom_bodyid == body.id)
+            & (model.geom_type == mujoco.mjtGeom.mjGEOM_BOX)
+        ]
+        x, y, z = 2 * half
         target = Target(
             cube,
             self._origin,
@@ -125,7 +136,11 @@ class _Place:
                 self._buffer,
                 frame,
                 self._node.create_publisher(PoseStamped, topic, 1),
-                self._node.create_publisher(Marker, f"/{name}/marker", 1),
+                _Display(
+                    self._node.create_publisher(Marker, f"/{name}/marker", 1),
+                    (x, y, z),
+                    self._data.mocap_pos[body.mocapid.item(), 2],
+                ),
             ),
             Latest(),
         )
@@ -133,6 +148,24 @@ class _Place:
             Twist, f"/{name}/cmd_vel", target.accept, 1
         )
         return target
+
+
+@final
+@dataclass(frozen=True)
+class _Display:
+    """The RViz box for a placed workshop body."""
+
+    _topic: Topic
+    _size: tuple[float, float, float]
+    _height: float
+
+    def __call__(
+        self, cube: Projection, robot: tuple[float, float, float], moment: float
+    ) -> None:
+        """Show the physical dimensions at the configured center height."""
+        self._topic.publish(
+            cube.marker(robot, moment, size=self._size, height=self._height)
+        )
 
 
 @final
