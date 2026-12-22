@@ -13,9 +13,9 @@ from robocell_sim.robot.interfaces.positioning import (
     Positioning,
     Projection,
 )
+from robocell_sim.robot.interfaces.searching import Point
 from robocell_sim.robot.interfaces.space import Cell, Space, Steps
 
-_MIN_TRAVEL = 0.1
 _REJECTION_RADIUS = 0.2
 _SEARCH_RADIUS = 0.9
 _MIN_MOVE = 0.18
@@ -33,14 +33,11 @@ class Vantage(Positioning):
 
     @override
     def choose(
-        self, robot: Cell, previous: Cell, last: Cell
+        self, robot: Cell, last: Cell, *, direction: Point
     ) -> tuple[Cell, ...]:
         floor = Floor(self._cells, self._width)
         if self._spacing <= 0 or robot not in floor:
             return ()
-        direction = last[0] - previous[0], last[1] - previous[1]
-        if hypot(*direction) * self._spacing < _MIN_TRAVEL:
-            direction = last[0] - robot[0], last[1] - robot[1]
         length = hypot(*direction) * self._spacing
         return (
             self.select(floor, robot, Corridor(last, direction, length))

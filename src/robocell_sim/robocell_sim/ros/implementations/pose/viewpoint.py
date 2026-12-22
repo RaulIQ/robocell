@@ -3,11 +3,11 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
-from math import atan2, hypot
 from typing import final, override
 
 from rclpy.time import Time
 
+from robocell_sim.robot.implementations.following.sightline import Sightline
 from robocell_sim.robot.implementations.following.viewpoint import Vantage
 from robocell_sim.robot.interfaces.searching import Point
 from robocell_sim.robot.interfaces.seeking import Projection, View
@@ -16,8 +16,6 @@ from robocell_sim.ros.implementations.pose.grid import Grid
 from robocell_sim.ros.implementations.pose.planar import Planar
 from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
 from robocell_sim.ros.messages import Buffer, OccupancyGrid
-
-_MIN_TRAVEL = 0.1
 
 
 @final
@@ -56,12 +54,13 @@ class Viewpoint(Viewing):
         grid = self._maps[-1]
         area = Grid(grid)
         previous, last = track
-        choices = Vantage(
+        positions = Vantage(
             grid.data,
             grid.info.width,
             grid.info.resolution,
             tuple(area.cell(point) for point in rejected),
-        ).choose(area.cell(robot), area.cell(previous), area.cell(last))
+        )
+        choices = Sightline(positions, area.cell, area.center)(robot, track)
         if not choices:
             error = (
                 f"No reachable search viewpoint from {robot} "
@@ -70,21 +69,6 @@ class Viewpoint(Viewing):
                 f"and target cell {area.occupancy(area.cell(last))}"
             )
             raise UnreachableError(error)
-        point = area.center(choices[0])
+        point, heading = choices[0]
         self._log(f"Searching from viewpoint ({point[0]:.2f}, {point[1]:.2f})")
-        return point, self.heading(robot, track, point), grid.header.frame_id
-
-    @override
-    def heading(
-        self, robot: Point, track: tuple[Point, Point], point: Point
-    ) -> float:
-        """Face the direction of travel from the chosen position."""
-        previous, last = track
-        dx, dy = last[0] - previous[0], last[1] - previous[1]
-        if hypot(dx, dy) < _MIN_TRAVEL:
-            dx, dy = last[0] - robot[0], last[1] - robot[1]
-        scale = 0.7 / max(hypot(dx, dy), 0.001)
-        return atan2(
-            last[1] + scale * dy - point[1],
-            last[0] + scale * dx - point[0],
-        )
+        return point, heading, grid.header.frame_id

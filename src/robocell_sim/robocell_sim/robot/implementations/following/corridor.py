@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import final
 
+from robocell_sim.robot.interfaces.searching import Point
 from robocell_sim.robot.interfaces.space import Cell
 
 
@@ -12,7 +13,7 @@ class Corridor:
     """Locate points along and across the last direction of travel."""
 
     _last: Cell
-    _direction: Cell
+    _direction: Point
     _length: float
 
     def __call__(self, meters: float, lateral: float) -> Cell:

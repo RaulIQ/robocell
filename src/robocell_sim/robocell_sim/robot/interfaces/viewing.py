@@ -13,12 +13,6 @@ class Viewing(Protocol):
         """Supply robot-frame sightings and a map-frame choice."""
         ...
 
-    def heading(
-        self, robot: Point, track: tuple[Point, Point], point: Point
-    ) -> float:
-        """Face the direction of travel from the chosen position."""
-        ...
-
     def choose(
         self,
         robot: Point,
