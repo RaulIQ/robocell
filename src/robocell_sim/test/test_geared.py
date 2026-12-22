@@ -4,6 +4,7 @@ import math
 import queue
 import secrets
 
+import pytest
 from builtin_interfaces.msg import Time  # type: ignore[import-untyped]  # ROS generates message modules without types
 from hamcrest import assert_that, equal_to, has_entry
 from rclpy.context import Context
@@ -154,4 +155,86 @@ def test_geared_times_the_counts_by_the_joint_stamp() -> None:
         inbox.get(timeout=1)[2],
         equal_to((stamp[0] * 10**9 + stamp[1]) * 1e-9),
         "instruments did not time the counts by the joint stamp",
+    )
+
+
+@pytest.mark.parametrize(
+    ("names", "angles"),
+    [
+        (["mast"], [0.5]),
+        (["port"], [0.5]),
+        (["starboard"], [-0.5]),
+        (["port", "starboard"], [1.0]),
+        (["port", "starboard"], [1.0, 1.2, 1.3]),
+        (["port", "starboard"], [math.nan, 0.1]),
+        (["port", "starboard"], [0.2, math.inf]),
+        (["port", "starboard"], [-math.inf, 0.3]),
+        (["port", "starboard"], [1e308, 0.3]),
+        (["port", "port", "starboard"], [math.nan, 0.3, 0.2]),
+        (["port", "starboard", "starboard"], [0.2, 0.3, 0.4]),
+    ],
+)
+def test_invalid_bursts_warn_once_without_setting_the_first_capture(
+    names: list[str], angles: list[float], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A later malformed sample cannot block a valid capture at time zero."""
+    context = Context()
+    context.init()
+    node = Node(f"geared{secrets.token_hex(4)}", context=context)
+    inbox: queue.SimpleQueue[tuple[int, int, float, Header]] = (
+        queue.SimpleQueue()
+    )
+    Geared(node, ("port", "starboard"), 3584, "odom").count(inbox)
+    receive = next(iter(node.subscriptions)).callback
+    for _ in range(5):
+        receive(
+            JointState(
+                header=Header(stamp=Time(sec=17)), name=names, position=angles
+            )
+        )
+    receive(
+        JointState(
+            name=["starboard", "mast", "port"],
+            position=[math.pi, math.nan, -math.pi / 2],
+        )
+    )
+    assert_that(
+        (
+            capfd.readouterr().err.count("/joint_states"),
+            inbox.qsize(),
+            inbox.get(timeout=1)[:3],
+        ),
+        equal_to((1, 1, (-896, 1792, 0.0))),
+        "invalid wheel bursts were not rejected with a single warning",
+    )
+
+
+@pytest.mark.parametrize(
+    ("second", "fraction"),
+    [(-1, 0), (2**30, 10**9), (2**30, 0), (2**30, 1), (2**30 - 1, 0)],
+)
+def test_invalid_or_indistinguishable_times_cannot_reach_the_queue(
+    second: int, fraction: int, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Even distinct stamps must advance the seconds used for velocity."""
+    context = Context()
+    context.init()
+    node = Node(f"geared{secrets.token_hex(4)}", context=context)
+    inbox: queue.SimpleQueue[tuple[int, int, float, Header]] = (
+        queue.SimpleQueue()
+    )
+    Geared(node, ("port", "starboard"), 3584, "odom").count(inbox)
+    receive = next(iter(node.subscriptions)).callback
+    for stamp in (Time(sec=2**30), Time(sec=second, nanosec=fraction)):
+        receive(
+            JointState(
+                header=Header(stamp=stamp),
+                name=["port", "starboard"],
+                position=[-0.7, 0.1],
+            )
+        )
+    assert_that(
+        (inbox.qsize(), capfd.readouterr().err.count("/joint_states")),
+        equal_to((1, 1)),
+        "unusable time did not trigger a rejection and warning",
     )

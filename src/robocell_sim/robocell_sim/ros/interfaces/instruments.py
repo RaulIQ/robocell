@@ -28,5 +28,5 @@ class Instruments(Protocol):
     def count(
         self, inbox: queue.SimpleQueue[tuple[int, int, float, Header]]
     ) -> None:
-        """Queue the left and right counts with their moment and header."""
+        """Queue valid wheel pairs with strictly increasing capture times."""
         ...

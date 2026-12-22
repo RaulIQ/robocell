@@ -9,13 +9,14 @@ import mujoco
 from hamcrest import assert_that, equal_to
 from rclpy.context import Context
 from rclpy.node import Node
+from rclpy.time import Time
 from robocell_sim.hardware.implementations.imu.accumulated import Accumulated
 from robocell_sim.robot.implementations.drive.differential import Differential
 from robocell_sim.robot.implementations.odometry.gyroscopic import Gyroscopic
 from robocell_sim.ros.implementations.command.manual import Twist
 from robocell_sim.ros.implementations.wiring.wheels import Wheels
 from robocell_sim.ros.interfaces.calibration import JointState
-from robocell_sim.ros.messages import Vector3
+from robocell_sim.ros.messages import Header, Vector3
 
 
 def created_node() -> Node:
@@ -63,9 +64,10 @@ def test_encoder_readings_keep_the_latest_totals_between_frames() -> None:
         for s in node.subscriptions
         if s.topic_name == "/joint_states"
     )
-    for angle in (math.pi / 4, math.pi):
+    for second, angle in enumerate((math.pi / 4, math.pi)):
         receive(
             JointState(
+                header=Header(stamp=Time(seconds=second).to_msg()),
                 name=["wheel_right_joint", "wheel_left_joint"],
                 position=[angle, angle / 2],
             )
@@ -75,4 +77,39 @@ def test_encoder_readings_keep_the_latest_totals_between_frames() -> None:
         (counts, round(pose.position()[0], 6), next(read)),
         equal_to(((898, 1796), round(math.pi * 0.03, 6), (counts, pose))),
         "the encoder queue did not integrate each reading once",
+    )
+
+
+def test_replayed_joints_cannot_move_the_gyro_pose() -> None:
+    """The gyro estimate must keep the last valid counts across a bad burst."""
+    data, node = built_scene(), created_node()
+    read = Wheels(node).readings(
+        3584,
+        Accumulated(data, 0),
+        Gyroscopic(Differential(0.04, 0.3), 3584, (0.0, 0.0, 0.0), (0, 0, 0.0)),
+    )
+    receive = next(iter(node.subscriptions)).callback
+    readings = []
+    for stamp, angle in (
+        (10_000, math.pi / 2),
+        (10_000, -math.pi),
+        (9_980, 2 * math.pi),
+        (10_020, math.pi),
+    ):
+        receive(
+            JointState(
+                header=Header(stamp=Time(nanoseconds=stamp * 10**6).to_msg()),
+                name=["wheel_right_joint", "wheel_left_joint"],
+                position=[angle, angle],
+            )
+        )
+        counts, pose = next(read)
+        readings.append((counts, round(pose.position()[0], 9)))
+    assert_that(
+        readings,
+        equal_to(
+            [((896, 896), round(math.pi * 0.02, 9))] * 3
+            + [((1792, 1792), round(math.pi * 0.04, 9))]
+        ),
+        "replayed wheel counts were not excluded from the gyro estimate",
     )
