@@ -185,7 +185,7 @@ class _Survey(_Measuring):
                 baseline = self._baseline
             blocked = _INTERVAL <= elapsed <= _LIFETIME and Depth(
                 self._baseline[0][2]
-            ).blocked(ranges, self.travel()[0])
+            )(ranges, self.travel()[0])
         return replace(self, _baseline=baseline), blocked
 
 

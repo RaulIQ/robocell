@@ -61,8 +61,8 @@ if TYPE_CHECKING:
     from robocell_sim.display.implementations.windows import Views
     from robocell_sim.hardware.interfaces.report import Report
     from robocell_sim.robot.interfaces.odometry import Odometry
-    from robocell_sim.ros.implementations.camera.streamed import Streamed
     from robocell_sim.ros.interfaces.motion import Motion
+    from robocell_sim.ros.interfaces.stream import Stream
 
     Reading = tuple[tuple[int, int], Odometry]
     Activity = tuple[Callable[[], bool], Callable[[], bool]]
@@ -140,7 +140,7 @@ class _Reports:
     _node: Node
     _data: mujoco.MjData
 
-    def __call__(self, joints: Report, images: Streamed) -> Report:
+    def __call__(self, joints: Report, images: Stream) -> Report:
         """Attach the clock, sensors, wheels and ground truth."""
         node, data = self._node, self._data
         bridge = Advertised(node)
@@ -210,7 +210,7 @@ class _Workshop:
     def __call__(
         self,
         buffer: Buffer,
-        images: Streamed,
+        images: Stream,
         frames: Iterable[float],
         running: Activity,
     ) -> None:
