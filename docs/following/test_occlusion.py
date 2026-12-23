@@ -10,7 +10,7 @@ from robocell_sim.hardware.implementations.physics.scene import Scene
 
 from docs.following.metrics import Pose, Sample, State
 from docs.following.occlusion import Coverage, Occlusion
-from docs.following.scenarios import short_partition, trials
+from docs.following.scenarios import middle_partition, short_partition, trials
 
 
 @pytest.mark.parametrize(
@@ -226,9 +226,9 @@ def test_a_second_spin_cannot_be_a_successful_scan() -> None:
     assert_that(bool(result), equal_to(True), "multiple scans did not fail the trial")
 
 
-@pytest.mark.parametrize("name", ["continuous", "short_partition"])
+@pytest.mark.parametrize("name", ["continuous", "short_partition", "middle_partition"])
 def test_a_brief_return_before_the_first_turn_does_not_prove_continuity(name: str) -> None:
-    scenario = next(s for s in (*trials(), short_partition()) if s.name == name)
+    scenario = next(s for s in (*trials(), short_partition(), middle_partition()) if s.name == name)
     result = Occlusion(scenario, ((-0.9, -0.75, -2.6, -2.0),)).score(
         [
             Sample(
@@ -366,7 +366,7 @@ def test_spin_reports_must_belong_to_the_active_scan(
     assert_that(result[outcome], equal_to(0), "out-of-order spin events did not fail")
 
 
-@pytest.mark.parametrize("layout", ["partitioned", "short_partition"])
+@pytest.mark.parametrize("layout", ["partitioned", "short_partition", "middle_partition"])
 def test_partition_leaves_an_initial_sighting_and_two_navigable_lanes(layout: str) -> None:
     model, _ = Scene(
         Path(__file__).parents[2] / "src/robocell_sim/models/waffle_pi",

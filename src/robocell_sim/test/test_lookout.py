@@ -215,6 +215,27 @@ def test_a_robot_at_the_opening_cannot_reverse_after_a_rejection() -> None:
     )
 
 
+def test_a_robot_past_the_first_edge_can_observe_the_next_section() -> None:
+    """The diagonal frontier extends past its first known cell."""
+    floor = Floor(partition(0), 75)
+    robot = (52, 19)
+    lookout = Lookout(floor, 0.05, robot)
+    trail = ((29, 30), (34, 30))
+    _, points, reached = lookout.observe(trail, lookout.reached())
+    assert_that(
+        [
+            (
+                robot[0] <= p[0],
+                bool(lookout.focus(p, trail, reached)),
+                p in reached,
+            )
+            for p in points[:1]
+        ],
+        equal_to([(True, True, True)]),
+        "The first edge did not leave a reachable view of the next section",
+    )
+
+
 def bend() -> list[int]:
     """Place a sightline through a slit and an obstacle beside the approach."""
     cells = [100] * (91 * 64)

@@ -246,6 +246,28 @@ The first pair produced no validated target path in Predictive. Preserve
 the failed outcome and require a verified path through a bend before
 the first fresh capture in subsequent tests.
 
+On `ae95165`, Search passed `short_partition` again, with Follow
+resuming at 15.140 s. Predictive resumed at 6.500 s, before the first
+turn. It lost the target again after two fresh captures at 6.420 and
+6.488 s, held with an invalid motion estimate, and timed out. The
+fixture is invalid for demonstrating a hidden first bend in that run.
+Both modes had zero contact.
+
+The same revision in `partitioned` timed out in both modes without
+contact. Predictive stopped advancing at 14.300 s after the robot passed
+the first cell along the diagonal frontier. Subsequent observation
+positions may use the locally visible section when the robot has already
+passed that first edge, provided the position remains on known floor
+and does not advance beyond the section it observes.
+
+The `middle_partition` variant ends the divider at x = −0.39 m.
+At 6.420 s in the preceding short case, the camera-to-cube centre ray
+crossed the two divider y bounds at x = −0.575 and −0.317 m. The
+intermediate divider covers this ray and saves 0.26 m of travel around
+the original divider. It retains the supplemental hidden-bend gate.
+Run the same paired command with `--scenario middle_partition` and
+`log/middle-partition/$mode` as the output directory.
+
 ## Recessed T
 
 The original robot yaw reached about +0.26 rad on approach at 12 s,

@@ -170,13 +170,19 @@ class _Opening(_Visible):
             for point in options
             if self.along(point) > 0
             and self.along(robot) <= self.along(point)
+            and (focus := self.focus(point, edges))
             and (
                 sight(point)
                 if floor.clear(point, last)
-                else self.along(point) < limit
+                else (
+                    self.along(point) < limit
+                    or (
+                        self.along(robot) >= limit
+                        and self.along(point) <= self.along(focus[0])
+                    )
+                )
             )
             and floor.clear(robot, point, known=True)
-            and self.focus(point, edges)
         )
 
 

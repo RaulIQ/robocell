@@ -262,6 +262,11 @@ def short_partition() -> Scenario:
     return replace(original, name="short_partition", fixture="short_partition")
 
 
+def middle_partition() -> Scenario:
+    """Keep the first turn occluded with an intermediate divider length."""
+    return replace(short_partition(), name="middle_partition", fixture="middle_partition")
+
+
 def rotations() -> tuple[Scenario, ...]:
     """Reuse the scan commands on a separate fork with both arms ahead."""
     scans = {s.name: s for s in trials() if s.name.startswith("scan_")}

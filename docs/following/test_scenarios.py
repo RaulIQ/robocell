@@ -12,6 +12,7 @@ from docs.following.scenarios import (
     expansion,
     home_return,
     manual,
+    middle_partition,
     short_partition,
     scenarios,
     target_origin,
@@ -159,10 +160,13 @@ def test_supplemental_rotations_reuse_the_original_commands_in_a_separate_set() 
     )
 
 
-def test_short_partition_keeps_the_original_cube_commands() -> None:
+def test_shorter_partitions_keep_the_original_cube_commands() -> None:
     original = next(s for s in trials() if s.name == "partitioned")
     assert_that(
-        short_partition(),
-        equal_to(replace(original, name="short_partition", fixture="short_partition")),
-        "the shorter partition changed the original route or duration",
+        (short_partition(), middle_partition()),
+        equal_to(tuple(
+            replace(original, name=name, fixture=name)
+            for name in ("short_partition", "middle_partition")
+        )),
+        "the shorter partitions changed the original route or duration",
     )
