@@ -235,6 +235,7 @@ def trials() -> tuple[Scenario, ...]:
         *(Scenario(f"bends_{n}", 25.0 + n * 8, (), None, bends[:n+1], "bends")
           for n in range(1, 5)),
         Scenario("continuous", 41.0, (), None, bends[:3], "continuous"),
+        Scenario("partitioned", 41.0, (), None, bends[:3], "partitioned"),
         *arms,
         *(replace(arm, name=arm.name.replace("tee_", "screen_"), fixture="screened")
           for arm in arms),

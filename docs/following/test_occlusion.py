@@ -363,3 +363,28 @@ def test_spin_reports_must_belong_to_the_active_scan(
         ],
     )
     assert_that(result[outcome], equal_to(0), "out-of-order spin events did not fail")
+
+
+def test_partition_leaves_an_initial_sighting_and_two_navigable_lanes() -> None:
+    model, _ = Scene(
+        Path(__file__).parents[2] / "src/robocell_sim/models/waffle_pi",
+        False, False, False,
+    )(0.0, "partitioned")
+    panel = model.geom("partition")
+    inside = model.geom("inside")
+    floor = model.geom("south")
+    trial = Occlusion(trials()[0], ((
+        panel.pos[0] - panel.size[0], panel.pos[0] + panel.size[0],
+        panel.pos[1] - panel.size[1], panel.pos[1] + panel.size[1],
+    ),))
+    origin = Pose(-2.1, -2.5, 0)
+    assert_that(
+        (
+            panel.pos[1] - panel.size[1] - floor.pos[1] - floor.size[1] > 0.59,
+            inside.pos[1] - inside.size[1] - panel.pos[1] - panel.size[1] > 0.47,
+            trial.hidden(State(origin, Pose(-1.1, -2.2, 0), origin)),
+            trial.hidden(State(origin, Pose(-0.4, -2.2, 0), origin)),
+        ),
+        equal_to((True, True, False, True)),
+        "the two lanes did not preserve the initial sighting and later occlusion",
+    )

@@ -1,11 +1,4 @@
 <mujoco model="four bends">
   <include file="approach.xml"/>
-  <worldbody>
-    <geom class="wall" name="south" pos="-1.15 -3.15 0.25" size="1.85 0.05 0.25"/>
-    <geom class="wall" name="first" pos="1.2 -2.5 0.25" size="0.6 0.6 0.25"/>
-    <geom class="wall" name="second" pos="0.2 -0.5 0.25" size="0.6 0.35 0.25"/>
-    <geom class="wall" name="east" pos="1.85 -1.05 0.25" size="0.05 2.1 0.25"/>
-    <geom class="wall" name="north" pos="0.7 1.0 0.25" size="1.1 0.05 0.25"/>
-    <geom class="wall" name="end" pos="-0.35 0.4 0.25" size="0.05 0.55 0.25"/>
-  </worldbody>
+  <include file="switchback.xml"/>
 </mujoco>

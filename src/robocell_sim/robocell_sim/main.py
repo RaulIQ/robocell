@@ -89,6 +89,7 @@ class _Options:
                 "junction",
                 "blocked",
                 "continuous",
+                "partitioned",
                 "screened",
             ),
             default="workshop",

@@ -149,9 +149,9 @@ class Occlusion:
         if name == "partial":
             if coverage.known(capture, (0.15, -3.4)) != (False,):
                 return result
-        if name == "continuous" and result["episode_1_bends"] != 2:
+        if name in {"continuous", "partitioned"} and result["episode_1_bends"] != 2:
             return result
-        if name == "continuous" or (
+        if name in {"continuous", "partitioned"} or (
             name.startswith("bends_") and len(self._scenario.route) > 2
         ):
             later = [

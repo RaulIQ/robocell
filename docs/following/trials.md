@@ -14,7 +14,7 @@ docker compose -p rc284 run --rm -T -e ROS_DOMAIN_ID=84 \
     python -m colcon build --packages-up-to robocell_sim
     source install/setup.bash
     export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
-    for name in bends_1 bends_2 bends_3 bends_4 continuous tee_left tee_right tee_hidden \
+    for name in bends_1 bends_2 bends_3 bends_4 continuous partitioned tee_left tee_right tee_hidden \
                 screen_left screen_right screen_hidden partial scan_return scan_absent scan_late covered_stop narrow operator_cancel
     do
         python -m docs.following.validate --scenario "$name" --seed 284 \
@@ -37,6 +37,7 @@ entries instead pass south of it on the identical T layout.
 | --- | ---: | --- |
 | bends_1 through bends_4 | 33, 41, 49, 57 | Lose ID before turning north, then add east, north and west turns. Resume Follow. |
 | continuous | 41 | Use bends_2 commands, with a deeper screen and a corner lip. Lose ID before the first turn and keep it hidden until the second departure. |
+| partitioned | 41 | Require the same continuous loss with a longitudinal divider and two traversable lanes. |
 | tee_left, tee_right | 36 | Observe entry into the north or south arm, lose ID, resume in that arm. |
 | tee_hidden | 32 | Lose ID before choosing an arm, stop and scan once, remain passive. |
 | screen_left, screen_right, screen_hidden | 36, 36, 32 | Repeat the same three T commands on a common extended screen layout. |
@@ -118,8 +119,8 @@ delivery across topics leaves the outcome unconfirmed and fails the check.
 ## Original Search baseline
 
 The first fourteen runs used commit `8c055f0d388506b9e2e646b17b1c6e80431db982`,
-domain 84 and the command above without the four additional cases
-(`continuous` and the three `screen_*` entries). In each trial directory
+domain 84 and the command above without the additional cases
+(the continuous and screened layouts). In each trial directory
 the original outcome.json used only the first loss. Replaying all
 episodes with the same 16 s limit exposed a later loss at 22.516 s in
 `bends_3` that never recovered. Keep both records. The additional
@@ -145,3 +146,21 @@ turned north while passing the screen. The three extra T trials test
 a longer fixed screen reaching x = -0.635 m to extend the approach
 past the post. They retain the original commands, camera, seed and entry
 criteria. Report invalid runs separately even when another layout works.
+
+## Additional Search trials
+
+Commit `ca186bd74b703b2c5a42e94c3b0da1579c95b348` produced three
+invalid trials and one failure. In `continuous`, the target reappeared
+at 6.120 s, between losses starting at 2.312 and 7.820 s. In
+`screen_left` the wall did not intersect the sightline. In
+`screen_right` the last fresh capture at 11.260 s preceded entry.
+In `screen_hidden` Search made contact and failed to stop passively.
+
+The separate `partitioned` test replaces the post with a longitudinal
+divider spanning x = -1.52 through -0.13 m, y = -2.50 through -2.38 m.
+It leaves 0.48 m for the cube and 0.60 m for the robot, with a connection
+around the east end. Replaying the four original bend trajectories against
+these walls intersects the camera ray by 1.46 s and keeps it blocked through
+13.4 s. The moving robot may choose a different route in a live run.
+The command sequence, both hidden turn exits and the unknown second
+turn requirement match `continuous`.
