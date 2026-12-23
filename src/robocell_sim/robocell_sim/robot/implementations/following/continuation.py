@@ -18,7 +18,7 @@ class _Continuation(Protocol):
     """Offer only material changes and keep rejected destinations retired."""
 
     def candidates(self, points: Trail) -> Trail: ...
-    def inspect(self, point: Point, last: Point, *, visible: bool) -> Goal: ...
+    def inspect(self, point: Point, last: Point) -> Goal: ...
     def follow(
         self,
         path: Trail,
@@ -52,12 +52,12 @@ class Continuation(_Continuation):
         )
 
     @override
-    def inspect(self, point: Point, last: Point, *, visible: bool) -> Goal:
+    def inspect(self, point: Point, last: Point) -> Goal:
         if not self._motion or not self._motion[3]:
             return ()
         dx, dy = (
             (last[0] - point[0], last[1] - point[1])
-            if visible and point != last
+            if point != last
             else self._motion[2]
         )
         return point, atan2(dy, dx)
