@@ -14,9 +14,28 @@ from ament_index_python.packages import get_package_share_directory
 
 from docs.following.metrics import Sample, State, stationary
 from docs.following.rotation import Rotation
-from docs.following.scenarios import Scenario
+from docs.following.scenarios import CAPTURE_OUTAGES, Scenario
 
 Box = tuple[float, float, float, float]
+
+
+def fixture(scenario: Scenario) -> mujoco.MjModel:
+    directory = (
+        Path(get_package_share_directory("robocell_sim")) / "models/waffle_pi"
+    )
+    return mujoco.MjModel.from_xml_path(str(directory / f"{scenario.fixture}.xml"))
+
+
+def walls(model: mujoco.MjModel) -> tuple[Box, ...]:
+    return tuple(
+        (x - w, x + w, y - h, y + h)
+        for i, (x, y, z) in enumerate(model.geom_pos)
+        for w, h, depth in (model.geom_size[i],)
+        if model.geom_bodyid[i] == 0
+        and model.geom_type[i] == mujoco.mjtGeom.mjGEOM_BOX
+        and z - depth <= 0.05
+        and z + depth >= 0.11
+    )
 
 
 @final
@@ -120,14 +139,28 @@ class Occlusion:
                 break
         return detections
 
-    def gaps(self, detections: list[float], samples: list[Sample]) -> list[tuple[float, float]]:
+    def gaps(
+        self, detections: list[float], samples: list[Sample],
+        trace: Iterable[dict[str, object]] = (),
+    ) -> list[tuple[float, float]]:
         """Identify every sustained loss with a wall across the sightline."""
         return [
             (start, end)
             for start, end in zip(detections, [*detections[1:], math.inf])
             if end - start > 0.5
-            and any(
-                start + 0.5 <= s.moment < end and self.hidden(s.state) for s in samples
+            and (
+                any(
+                    start + 0.5 <= s.moment < end and self.hidden(s.state)
+                    for s in samples
+                )
+                or (
+                    self._scenario.name in CAPTURE_OUTAGES
+                    and any(
+                        entry["event"] == "capture_suppressed"
+                        and start + 0.5 <= entry["time"] < end
+                        for entry in trace
+                    )
+                )
             )
         ]
 
@@ -136,10 +169,12 @@ class Occlusion:
         samples: list[Sample],
         events: dict[str, list[float]],
         trace: list[dict[str, object]],
+        *,
+        full_map: bool = False,
     ) -> dict[str, float]:
         """Match physical wall crossings to gaps between fresh RGB captures."""
         detections = self.captures(events, trace)
-        gaps = self.gaps(detections, samples)
+        gaps = self.gaps(detections, samples, trace)
         result = {"valid": 0.0, "recovered": 0.0, "wall_losses": float(len(gaps))}
         turns = self.turns(samples)
         result["turns"] = float(len(turns))
@@ -177,15 +212,19 @@ class Occlusion:
             return result
         if name.endswith("_hidden") and result["episode_1_bends"] != 1:
             return result
+        if name in CAPTURE_OUTAGES and result["episode_1_bends"] != len(self._scenario.route) - 1:
+            return result
         coverage = Coverage(trace)
         if name == "partial":
             if coverage.known(capture, (0.15, -3.4)) != (False,):
                 return result
         if name in {"continuous", "partitioned"} and result["episode_1_bends"] != 2:
             return result
-        if name in {"continuous", "partitioned"} or (
+        if name in {"short_partition", "middle_partition", "late_partition"} and not result["episode_1_bends"]:
+            return result
+        if not full_map and (name in {"continuous", "partitioned"} or (
             name.startswith("bends_") and len(self._scenario.route) > 2
-        ):
+        )):
             later = [
                 coverage.known(capture, (x, y))
                 for x, y, _ in self._scenario.route[1:-1]
@@ -269,22 +308,7 @@ class Occlusion:
     @classmethod
     def workshop(cls, scenario: Scenario) -> "Occlusion":
         """Read only fixed wall boxes at marker height from the selected MJCF."""
-        directory = (
-            Path(get_package_share_directory("robocell_sim")) / "models/waffle_pi"
-        )
-        model = mujoco.MjModel.from_xml_path(str(directory / f"{scenario.fixture}.xml"))
-        return cls(
-            scenario,
-            tuple(
-                (x - w, x + w, y - h, y + h)
-                for i, (x, y, z) in enumerate(model.geom_pos)
-                for w, h, depth in (model.geom_size[i],)
-                if model.geom_bodyid[i] == 0
-                and model.geom_type[i] == mujoco.mjtGeom.mjGEOM_BOX
-                and z - depth <= 0.05
-                and z + depth >= 0.11
-            ),
-        )
+        return cls(scenario, walls(fixture(scenario)))
 
     def failures(self, metrics: dict[str, float]) -> list[str]:
         """Apply the declared outcome independently of fixture validity."""

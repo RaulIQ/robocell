@@ -100,12 +100,13 @@ the fitted position at its capture time invalidates the fit. Noise at
 the last capture can bias both slopes.
 
 A change in the visible marker surface can shift the observed point.
-If the fit fails, check only the largest step in the last 250 ms.
+If the fit fails, check only the largest step in the last 500 ms.
 The preceding observations must support a valid fit on their own.
 Each later position must differ from that fit by more than the 3 cm
 error limit and less than the 10 cm minimum for independent travel.
-The gap across the step and the time from the first shifted observation
-to the last must each be under 250 ms. Estimate a constant shift by
+The gap across the step must be under 250 ms, and the shifted observations
+must span no more than 500 ms. A slowly moving target can need longer than
+250 ms to accumulate 10 cm of independent travel. Estimate a constant shift by
 averaging the offsets from the preceding fit at all shifted captures.
 Each offset must be within 3 cm of both the mean and its predecessor
 in the shifted group. Travel after the step must exceed 3 cm. Each

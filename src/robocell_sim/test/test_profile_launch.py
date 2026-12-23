@@ -242,6 +242,36 @@ def test_disabling_the_relay_preserves_depth_registration(
     )
 
 
+def test_complete_map_starts_prediction_without_a_mapper(graph: Graph) -> None:
+    """Keep the live detector and planner with only a fixed map transform."""
+    visit(
+        "follow",
+        {
+            "slam": "true",
+            "full_map": "true",
+            "predictive": "true",
+            "fake_target": "true",
+        },
+    )
+    counts = Counter(graph["nodes"])
+    assert_that(
+        tuple(
+            counts[name]
+            for name in (
+                "rtabmap",
+                "rgbd_odometry",
+                "static_transform_publisher",
+                "aruco",
+                "charted.py",
+                "planner_server",
+                "approached.py",
+            )
+        ),
+        equal_to((0, 0, 1, 1, 1, 2, 1)),
+        "The complete-map profile did not start an isolated prediction graph",
+    )
+
+
 @pytest.mark.parametrize(
     ("feature", "incremental"), [("localize", "false"), ("recover", "true")]
 )

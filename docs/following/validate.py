@@ -12,18 +12,25 @@ from docs.following.execution import execute, workshop_camera
 from docs.following.report import write
 from docs.following.scenarios import (
     LIMITS,
+    CAPTURE_OUTAGES,
     blocked_search,
     collision_return,
     corner,
     corner_cancel,
     corner_timeout,
     corridor,
+    double_bend_outage,
     expansion,
     home_return,
+    late_partition,
+    middle_partition,
     pacing,
     scenarios,
     robot_origin,
     rotations,
+    short_partition,
+    single_bend,
+    single_bend_outage,
     target_origin,
     trials,
 )
@@ -34,7 +41,7 @@ def main() -> int:
     optional = (
         expansion(), corner(), corner_timeout(), corner_cancel(), blocked_search(),
         pacing(), corridor(), corridor(occlusion=True),
-        *trials(), *rotations(),
+        *trials(), *rotations(), short_partition(), middle_partition(), late_partition(), single_bend(), single_bend_outage(), double_bend_outage(),
     )
     mapped = (home_return(), collision_return(), *optional)
     available = scenarios() + mapped
@@ -91,6 +98,10 @@ def main() -> int:
         help="Fuse validated RGB-D forward velocity in depth SLAM scenarios",
     )
     parser.add_argument("--predictive", action="store_true")
+    parser.add_argument(
+        "--full-map", action="store_true",
+        help="Use the complete static fixture map before starting Predictive",
+    )
     arguments = parser.parse_args()
     selected = [
         scenario
@@ -105,6 +116,12 @@ def main() -> int:
         parser.error("Predictive comparison requires an occlusion trial")
     if selected[0].route:
         arguments.visual_fusion = True
+    if arguments.full_map:
+        if not arguments.predictive or not selected[0].fixture:
+            parser.error("A full map requires a Predictive occlusion scenario")
+        arguments.visual_fusion = False
+    elif selected[0].name in CAPTURE_OUTAGES and not arguments.predictive:
+        parser.error("The controlled loss requires Predictive")
     if selected[0].fixture and arguments.database is not None:
         parser.error("Occlusion trials require a fresh SLAM database")
     arguments.output.mkdir(parents=True, exist_ok=False)
@@ -127,6 +144,7 @@ def main() -> int:
         "landmarks": arguments.landmarks,
         "recovery": arguments.recovery,
         "predictive": arguments.predictive,
+        "full_map": arguments.full_map,
         "depth_cloud": arguments.depth_cloud,
         "visual_fusion": arguments.visual_fusion,
         "database": (
@@ -153,6 +171,7 @@ def main() -> int:
             landmarks=arguments.landmarks,
             recovery=arguments.recovery,
             predictive=arguments.predictive,
+            full_map=arguments.full_map,
             database=arguments.database,
             depth_cloud=arguments.depth_cloud,
             visual_fusion=arguments.visual_fusion,

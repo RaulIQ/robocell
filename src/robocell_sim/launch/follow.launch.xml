@@ -9,6 +9,7 @@
   <arg name="grid_range" default="3.0" description="Maximum occupancy-grid depth range in meters"/>
   <arg name="rtabmap_database" default="$(env HOME)/.ros/robocell-rtabmap.db" description="RTAB-Map session database"/>
   <arg name="slam" default="$(if $(or $(var localize) $(var recover)) true false)" description="Enable mapping or localization while following"/>
+  <arg name="full_map" default="false" description="Use a fixed externally supplied occupancy grid for prediction experiments"/>
   <arg name="fake_target" default="false" description="Enable the movable follow cube"/>
   <arg name="profile" default="false" description="Trace camera observations and MPPI scoring during validation"/>
   <arg name="fake_obstacle" default="false" description="Enable the movable validation obstacle"/>
@@ -25,6 +26,7 @@
   <arg name="corner" default="false" description="Add the fixed corridor corner fixture"/>
   <arg name="landmarks" default="false" description="Add visual and geometric localization landmarks"/>
   <arg name="marker_id" default="0" description="ArUco marker ID to follow from DICT_4X4_50"/>
+  <arg name="target_observation" default="/target" description="Topic prefix for the detector output"/>
   <arg name="rviz" default="true" description="Open the follow view"/>
   <arg name="headless" default="false" description="Run without the MuJoCo viewer"/>
   <arg name="teleop" default="true" description="Open the manual control panel"/>
@@ -34,7 +36,7 @@
   <include file="$(find-pkg-share robocell_sim)/launch/workshop.launch.xml">
     <arg name="workshop_mode" value="follow"/>
     <arg name="relay" value="$(var camera_relay)"/>
-    <arg name="visual_fusion" value="$(and $(var slam) $(var visual_fusion))"/>
+    <arg name="visual_fusion" value="$(and $(and $(var slam) $(var visual_fusion)) $(not $(var full_map)))"/>
     <arg name="fixed_odom" value="false"/>
     <arg name="interactive_rgbd" value="$(var interactive_rgbd)"/>
     <arg name="rgb_decimation" value="$(eval &quot;1 if '$(var fake_target)' == 'true' else 2&quot;)"/>
@@ -64,7 +66,7 @@
     <param name="output" value="/scan/navigation"/>
     <param name="input" value="/scan/depth"/>
   </node>
-  <group if="$(var slam)">
+  <group if="$(and $(var slam) $(not $(var full_map)))">
     <set_remap from="/scan/slam" to="/scan/navigation"/>
     <include file="$(find-pkg-share robocell_sim)/launch/rtabmap.launch.xml">
       <arg name="camera_relay" value="$(var camera_relay)"/>
@@ -82,7 +84,8 @@
       <param name="use_sim_time" value="true"/>
     </node>
   </group>
-  <node_container if="$(not $(var slam))" pkg="rclcpp_components" exec="component_container_mt" name="rgbd_container" namespace="" output="screen">
+  <node if="$(var full_map)" pkg="tf2_ros" exec="static_transform_publisher" args="--frame-id map --child-frame-id odom"/>
+  <node_container if="$(or $(not $(var slam)) $(var full_map))" pkg="rclcpp_components" exec="component_container_mt" name="rgbd_container" namespace="" output="screen">
     <composable_node if="$(var camera_relay)" pkg="robocell_camera" plugin="robocell_camera::Relay" name="camera_relay">
       <extra_arg name="use_intra_process_comms" value="true"/>
       <param name="profile" value="$(var profile)"/>
@@ -117,6 +120,8 @@
       <param name="use_sim_time" value="true"/>
       <param name="marker_id" value="$(var marker_id)"/>
       <param name="target_frame" value="odom"/>
+      <remap from="/target/pose" to="$(var target_observation)/pose"/>
+      <remap from="/target/status" to="$(var target_observation)/status"/>
     </composable_node>
     <composable_node pkg="depth_image_proc" plugin="depth_image_proc::PointCloudXyzNode" name="point_cloud_xyz_node">
       <extra_arg name="use_intra_process_comms" value="true"/>

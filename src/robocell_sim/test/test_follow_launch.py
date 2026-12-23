@@ -233,7 +233,9 @@ def test_follow_starts_slam_for_depth_localization_or_recovery(
         Path(__file__).parents[1] / "launch/follow.launch.xml"
     )
     context = LaunchContext()
-    context.launch_configurations.update(localize=localize, recover=recover)
+    context.launch_configurations.update(
+        localize=localize, recover=recover, full_map="false"
+    )
     context.launch_configurations["slam"] = perform_substitutions(
         context,
         parse_substitution(
@@ -620,7 +622,7 @@ def test_follow_can_start_slam_on_the_adapted_scan() -> None:
         equal_to(
             [
                 (
-                    "$(var slam)",
+                    "$(and $(var slam) $(not $(var full_map)))",
                     {"from": "/scan/slam", "to": "/scan/navigation"},
                     (
                         "$(find-pkg-share robocell_sim)/launch"

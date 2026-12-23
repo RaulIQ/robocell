@@ -336,6 +336,34 @@ def test_predictive_launch_keeps_the_search_control_unchanged() -> None:
     )
 
 
+def test_predictive_can_launch_with_an_externally_supplied_map() -> None:
+    assert_that(
+        [
+            option for option in launch(
+                trials()[0], 284, False, slam=True, predictive=True,
+                full_map=True, visual_fusion=True,
+            )
+            if option.startswith(("slam:=", "predictive:=", "full_map:=", "visual_fusion:="))
+        ],
+        equal_to(["predictive:=true", "full_map:=true", "slam:=true", "visual_fusion:=false"]),
+        "The fixed map did not retain map-based prediction with wheel odometry",
+    )
+
+
+@pytest.mark.parametrize("full_map", [False, True])
+def test_controlled_loss_redirects_actual_marker_observations(full_map: bool) -> None:
+    from docs.following.scenarios import single_bend_outage
+
+    assert_that(
+        "target_observation:=/validation/target" in launch(
+            single_bend_outage(), 284, False, slam=True, predictive=True,
+            full_map=full_map,
+        ),
+        equal_to(True),
+        "The controlled loss did not use the detector output",
+    )
+
+
 def test_travel_starts_the_operator_cancel_clock_only_for_a_goal() -> None:
     evidence = collector(trials()[0])
     audit = Audit(evidence, [], lambda: 0.0, Clock())

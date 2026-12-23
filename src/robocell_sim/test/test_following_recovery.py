@@ -130,6 +130,43 @@ def test_a_closed_wall_cannot_authorize_travel_on_the_old_heading() -> None:
     )
 
 
+def shared_view() -> Snapshot:
+    """Reveal two separate openings from the known side of the wall."""
+    scene, robot, base = snapshot(50)
+    cells = list(scene[0][0])
+    cells[65 * 24 + 43 : 65 * 24 + 46] = [-1] * 3
+    lookout = Lookout(Floor(cells, 65), 0.05, (33, 18))
+    reason, points, area = lookout.observe(
+        ((29, 30), (34, 30)), lookout.reached()
+    )
+    return (
+        (
+            (cells, *scene[0][1:]),
+            scene[1],
+            (reason, tuple((x * 0.05, y * 0.05) for x, y in points), area),
+        ),
+        robot,
+        base,
+    )
+
+
+def test_shared_observation_replaces_an_old_heading_without_a_target_path() -> (
+    None
+):
+    """Keep both openings in view when a nearby old goal is reachable."""
+    mapping = shared_view()
+    point = mapping[0][2][1][0]
+    yaw = atan2(4, 16)
+    loss, _ = inspect(0)
+    state: Loss = loss[0], loss[1], loss[2], (0, (point, yaw + 0.12), ())
+    _, decision = update(state, mapping)
+    assert_that(
+        decision,
+        equal_to(("shared", "travel", (point, yaw), ())),
+        "The shared observation did not keep its own heading and empty path",
+    )
+
+
 @pytest.mark.parametrize(
     ("screen", "action"),
     [

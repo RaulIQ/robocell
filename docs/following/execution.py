@@ -50,6 +50,7 @@ from sensor_msgs.msg import JointState, LaserScan  # type: ignore[import-untyped
 from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
 from std_srvs.srv import Empty
 
+from docs.following.full_map import occupancy, outage
 from docs.following.metrics import Pose, Sample, State, gates, measure, odometry
 from docs.following.occlusion import Occlusion
 from docs.following.pacing import Pacing
@@ -57,6 +58,7 @@ from docs.following.profile import Profile
 from docs.following.report import Record
 from docs.following.rotation import Rotation
 from docs.following.scenarios import (
+    CAPTURE_OUTAGES,
     LIMITS,
     RETREAT_END,
     Scenario,
@@ -298,6 +300,7 @@ def launch(
     visual_fusion: bool = False,
     interactive: bool = False,
     predictive: bool = False,
+    full_map: bool = False,
 ) -> list[str]:
     """Build the bounded production launch command for one scenario."""
     obstacle = obstacle_origin(scenario)
@@ -311,6 +314,8 @@ def launch(
         "follow.launch.xml",
         "fake_target:=true",
         *(["predictive:=true"] if predictive else []),
+        *(["full_map:=true"] if full_map else []),
+        *(["target_observation:=/validation/target"] if scenario.name in CAPTURE_OUTAGES else []),
         *(["corridor:=true"] if scenario.route and not scenario.fixture else []),
         *([f"fixture:={scenario.fixture}", "search_timeout:=16.0"] if scenario.fixture else []),
         *(["grid_range:=1.4"] if scenario.name == "partial" else []),
@@ -325,8 +330,8 @@ def launch(
         f"landmarks:={str(landmarks).lower()}",
         "recover:=" + str(scenario.name == "collision_home" and recovery).lower(),
         *([f"rtabmap_database:={database}"] if database is not None else []),
-        *(["depth_cloud:=true"] if depth_cloud else []),
-        f"visual_fusion:={str(visual_fusion).lower()}",
+        *(["depth_cloud:=true"] if depth_cloud and not full_map else []),
+        f"visual_fusion:={str(visual_fusion and not full_map).lower()}",
         *(["detect_slip:=false"] if scenario.name == "collision_home" else []),
         *(["grid_range:=2.0"] if scenario.name == "map_expansion" else []),
         f"target_spawn:={list(target)}",
@@ -757,6 +762,7 @@ def execute(
     profile: bool = False,
     interactive: bool = False,
     predictive: bool = False,
+    full_map: bool = False,
 ) -> Record:
     """Run one scenario and save raw evidence beside its computed outcome."""
     output.mkdir(parents=True, exist_ok=False)
@@ -772,6 +778,7 @@ def execute(
         visual_fusion=visual_fusion,
         interactive=interactive,
         predictive=predictive,
+        full_map=full_map,
         database=database if database is not None else output / "rtabmap.db",
     )
     if profile:
@@ -784,6 +791,18 @@ def execute(
         f"validation_{scenario.name}",
         parameter_overrides=[Parameter("use_sim_time", value=True)],
     )
+    if full_map:
+        grid = occupancy(scenario)
+        maps = node.create_publisher(
+            OccupancyGrid, "/map",
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
+
+        def publish_map() -> None:
+            grid.header.stamp = node.get_clock().now().to_msg()
+            maps.publish(grid)
+
+        node.create_timer(0.25, publish_map)
     trigger = (
         node.create_client(Empty, "/localization/recover")
         if scenario.name == "collision_home" and recovery else None
@@ -814,6 +833,8 @@ def execute(
     beginning: float | None = None
     route = deque(scenario.route)
     recording = Recording(evidence)
+    if scenario.name in CAPTURE_OUTAGES:
+        outage(node, lambda: beginning, recording.trace, CAPTURE_OUTAGES[scenario.name])
 
     def scanned(_: LaserScan) -> None:
         nonlocal scan
@@ -977,6 +998,7 @@ def execute(
     return score(
         scenario, output, recording, beginning=beginning, completed=completed,
         recovery=recovery, visual_fusion=visual_fusion,
+        full_map=full_map,
         pacing=pacing, probe=probe, duration=duration,
     )
 
@@ -985,6 +1007,7 @@ def score(
     scenario: Scenario, output: Path, recording: Recording,
     *, beginning: float | None, completed: bool, recovery: bool, visual_fusion: bool,
     pacing: Pacing | None = None, probe: Profile | None = None, duration: float = 0.0,
+    full_map: bool = False,
 ) -> Record:
     """Score and save a captured run after all ROS resources have closed."""
     evidence = recording.evidence
@@ -1019,9 +1042,19 @@ def score(
                 path[-1].x - path[0].x, path[-1].y - path[0].y
             )
     failures = gates(scenario, metrics, LIMITS, recovery=recovery)
+    if full_map and (
+        not recording.maps
+        or any(value < 0 for value in recording.maps[0].data)
+        or any(
+            message.info != recording.maps[0].info
+            or message.data != recording.maps[0].data
+            for message in recording.maps
+        )
+    ):
+        failures.append("The complete map did not remain fixed")
     if scenario.fixture:
         trial = Occlusion.workshop(scenario)
-        metrics.update(trial.score(samples, events, recording.trace))
+        metrics.update(trial.score(samples, events, recording.trace, full_map=full_map))
         failures.extend(trial.failures(metrics))
     if probe is not None and beginning is not None:
         metrics.update(probe.report(output, duration))
@@ -1091,7 +1124,7 @@ def save_map(output: Path, grid: OccupancyGrid) -> None:
     axis.imshow(pixels, cmap="gray", origin="lower", interpolation="nearest")
     axis.set_xlabel("map x [cells]")
     axis.set_ylabel("map y [cells]")
-    axis.set_title("Final D415 SLAM occupancy map")
+    axis.set_title("Final occupancy map")
     figure.tight_layout()
     figure.savefig(output / "map_expansion.png", dpi=160)
     plt.close(figure)

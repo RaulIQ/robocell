@@ -29,6 +29,7 @@ from robocell_sim.robot.interfaces.recovering import (
 from robocell_sim.robot.interfaces.searching import History, Point, Track, Trail
 
 _CHANGE = 0.01
+_RETRY = 1_000_000_000
 
 
 class _Recovery(Protocol):
@@ -249,11 +250,16 @@ class _Step(_Transition):
         candidates = points if mode == "passage" else model.candidates(points)
         if not candidates:
             return self.hold(version, "rejected")
-        if mode != "observation":
+        previous = version[2]
+        if mode not in {"observation", "shared"}:
             version = self.request(version, origin, candidates[0])
         decision = choice.select(model, version, candidates[0], self._timing[0])
         goal = decision[2]
-        stamp = self._travel[0] if self._travel[1] == goal else self._timing[0]
+        stamp = (
+            self._travel[0]
+            if self._travel[1] == goal and (goal or previous == version[2])
+            else self._timing[0]
+        )
         return (
             self._episode,
             "active",
@@ -266,7 +272,12 @@ class _Step(_Transition):
         revision, scene, ticket, (path, reason) = version
         if not ticket or not scene:
             return version
-        if reason in {"new", "braking"} and self._plans.released():
+        retry = (
+            reason in {"failed", "unsafe"}
+            and not self._travel[1]
+            and self._timing[0] - self._travel[0] >= _RETRY
+        )
+        if (reason in {"new", "braking"} or retry) and self._plans.released():
             ticket = (*ticket[:2], ticket[2] + 1, revision)
             self._plans.request(
                 ticket, scene[2][2], (start, end), self._episode[2]
@@ -378,11 +389,13 @@ class _Choice(_Selection):
             else ()
         )
         goal = forecast[1] if forecast else ()
-        if mode == "observation":
+        if mode in {"observation", "shared"}:
             goal = reach.observe(model, point, self._first)
         elif forecast:
             reason = "rejected" if goal else "standoff"
-        chosen = model.choose(self.previous(forecast), goal, reach)
+        chosen = model.choose(
+            () if mode == "shared" else self.previous(forecast), goal, reach
+        )
         return (
             mode if chosen else reason,
             "travel" if chosen else "hold",
@@ -415,12 +428,12 @@ class _Reach(_Reachable):
         )
         floor = Floor(cells, width)
         position = cell(point)
-        if floor.clear(position, cell(last)):
-            return model.inspect(point, last)
         trail = cell(forward(first)), cell(last)
         focus = Lookout(floor, spacing, cell(self._robot)).focus(
-            position, trail, area
+            position, trail, area, shared=self._scene[2][0] == "shared"
         )
+        if self._scene[2][0] != "shared" and focus == (cell(last),):
+            return model.inspect(point, last)
         return (
             (point, atan2(focus[0][1] - position[1], focus[0][0] - position[0]))
             if focus
@@ -433,6 +446,6 @@ class _Reach(_Reachable):
             self._scene
         )
         floor = Floor(cells, width)
-        if mode != "observation":
+        if mode not in {"observation", "shared"}:
             area = Lookout(floor, spacing, cell(self._robot)).reached()
         return Waypoint(area, spacing).fits(cell(point), ceil(0.19 / spacing))
