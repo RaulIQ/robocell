@@ -267,6 +267,11 @@ def middle_partition() -> Scenario:
     return replace(short_partition(), name="middle_partition", fixture="middle_partition")
 
 
+def late_partition() -> Scenario:
+    """Delay wall loss while retaining the original divider's east end."""
+    return replace(short_partition(), name="late_partition", fixture="late_partition")
+
+
 def rotations() -> tuple[Scenario, ...]:
     """Reuse the scan commands on a separate fork with both arms ahead."""
     scans = {s.name: s for s in trials() if s.name.startswith("scan_")}

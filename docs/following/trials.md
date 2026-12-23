@@ -332,6 +332,29 @@ observation goals (58, 24) and (57, 20), facing cell (57, 33).
 The entire goal footprint and the robot-to-goal ray must remain known
 free. Separate openings still require a shared view.
 
+On `3e1b6cd`, the original pair was contact-free again. Search expired
+after its last capture at 0.872 s. Predictive lost track at 0.892 s,
+recovered ID 0 at 14.220 s and resumed Follow at 14.380 s. Its second
+loss at 14.696 s triggered the stationary decision due to insufficient
+motion evidence. The first capture still occupied unknown space
+during the first loss. No target path was validated. All 1,551 Python
+tests passed.
+
+### Later wall loss (#289)
+
+The shortened east ends reduced travel to the opening, but did not
+provide the last capture with sufficient known free margin. Instead,
+`late_partition` moves only the west end of the original divider from
+x = −1.52 m to −1.10 m. Its east end remains at x = −0.13 m, and both
+lane widths and the lip remain unchanged. The earlier capture ray at
+robot x = −2.1 m and target x = −0.4 m no longer intersects the divider.
+With robot x = −1.75 m and target x = −0.05 m, the ray intersects it
+before the first turn. This tests whether longer initial visibility
+provides a usable planning start on a fresh map. Reuse the original
+route, seed and deadline and the supplemental hidden-bend gate. Run
+the paired command above with `--scenario late_partition` and
+`log/late-partition/$mode` as the output directory.
+
 ## Recessed T
 
 The original robot yaw reached about +0.26 rad on approach at 12 s,

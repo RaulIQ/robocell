@@ -183,7 +183,7 @@ class Occlusion:
                 return result
         if name in {"continuous", "partitioned"} and result["episode_1_bends"] != 2:
             return result
-        if name in {"short_partition", "middle_partition"} and not result["episode_1_bends"]:
+        if name in {"short_partition", "middle_partition", "late_partition"} and not result["episode_1_bends"]:
             return result
         if name in {"continuous", "partitioned"} or (
             name.startswith("bends_") and len(self._scenario.route) > 2

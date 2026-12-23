@@ -87,6 +87,7 @@ class _Options:
                 "workshop",
                 "bends",
                 "junction",
+                "late_partition",
                 "middle_partition",
                 "blocked",
                 "continuous",
