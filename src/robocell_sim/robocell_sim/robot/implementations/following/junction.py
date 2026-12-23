@@ -3,11 +3,11 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
-from itertools import islice
-from math import ceil, dist
+from math import dist
 from typing import Protocol, final, override
 
 from robocell_sim.robot.implementations.following.floor import Floor
+from robocell_sim.robot.implementations.following.lookout import Lookout
 from robocell_sim.robot.implementations.following.passages import Passages
 from robocell_sim.robot.implementations.following.waypoint import Waypoint
 from robocell_sim.robot.interfaces.passages import Candidates, Region, Survey
@@ -80,7 +80,7 @@ class Junction(Resolving):
         if len(arms) > 1:
             decision = "ambiguous", (), frozenset()
         elif edges or reason == "unknown":
-            decision = self.views(edges, trail[-1])
+            decision = self.views(edges, trail[-1], trail)
         elif arms:
             goal = Waypoint(arms[0][1], self._spacing).choose(
                 arms[0][0], frontier=False
@@ -137,15 +137,17 @@ class Junction(Resolving):
         )
 
     @override
-    def views(self, edges: Candidates, start: Cell) -> Choice:
+    def views(
+        self, edges: Candidates, start: Cell, trail: Cells = ()
+    ) -> Choice:
         floor = Floor(self._cells, self._width)
-        if floor.unknown(self._robot) or not floor.clear(
-            self._robot, self._robot
-        ):
-            return "unknown", (), frozenset()
-        walk = floor.reachable(self._robot, ceil(6.0 / self._spacing))
-        reached = frozenset(cell for cell, _ in islice(walk, 12000))
-        area = edges[0][1] if edges else frozenset()
+        lookout = Lookout(floor, self._spacing, self._robot)
+        reached = lookout.reached()
+        area = (
+            edges[0][1]
+            if edges and not floor.unknown(self._robot)
+            else frozenset()
+        )
         waypoint = Waypoint(area, self._spacing)
         choices = {
             point
@@ -156,17 +158,5 @@ class Junction(Resolving):
         return (
             ("frontier", tuple(sorted(choices, key=partial(dist, start))), area)
             if choices
-            else self.observe(start, reached)
-        )
-
-    @override
-    def observe(self, start: Cell, reached: Region) -> Choice:
-        floor = Floor(self._cells, self._width)
-        goal = Waypoint(reached, self._spacing).choose((start,), frontier=True)
-        return (
-            ("observation", goal, reached)
-            if goal
-            and dist(goal[0], start) < dist(self._robot, start)
-            and floor.clear(goal[0], start)
-            else ("unknown", (), frozenset())
+            else lookout.observe(trail or (start,), reached)
         )

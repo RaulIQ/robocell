@@ -56,3 +56,12 @@ def test_a_barrier_stops_the_walk_at_the_observed_entrance() -> None:
         equal_to((((2, 0), 0), ((3, 0), 1))),
         "The walk did not respect the blocked entrance",
     )
+
+
+def test_a_known_ray_cannot_cross_an_unobserved_gap() -> None:
+    """Looking along an opening requires evidence up to the boundary."""
+    assert_that(
+        Floor((0, -1, 0), 3).clear((0, 0), (2, 0), known=True),
+        equal_to(obj=False),
+        "The ray did not stop at the edge of observed space",
+    )

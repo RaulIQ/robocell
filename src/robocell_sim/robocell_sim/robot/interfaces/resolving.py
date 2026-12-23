@@ -30,10 +30,8 @@ class Resolving(Protocol):
         """Check whether earlier alternatives are still possible."""
         ...
 
-    def views(self, edges: Candidates, start: Cell) -> Choice:
+    def views(
+        self, edges: Candidates, start: Cell, trail: Cells = ()
+    ) -> Choice:
         """Approach the nearest unresolved boundary on known floor."""
-        ...
-
-    def observe(self, start: Cell, reached: Region) -> Choice:
-        """Find a view when the target reached a narrow edge."""
         ...

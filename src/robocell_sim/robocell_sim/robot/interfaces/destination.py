@@ -1,5 +1,6 @@
 """A destination within the current connected free space."""
 
+from collections.abc import Iterator
 from typing import Protocol
 
 from robocell_sim.robot.interfaces.resolving import Cells
@@ -11,6 +12,10 @@ class Destination(Protocol):
 
     def choose(self, tips: Cells, *, frontier: bool) -> Cells:
         """Locate the centre of a forward cross-section or known edge."""
+        ...
+
+    def options(self, tips: Cells, *, frontier: bool) -> Iterator[Cell]:
+        """Yield clear positions in order of preference."""
         ...
 
     def fits(self, cell: Cell, radius: int) -> bool:
