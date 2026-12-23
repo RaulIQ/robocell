@@ -50,7 +50,7 @@ from sensor_msgs.msg import JointState, LaserScan  # type: ignore[import-untyped
 from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
 from std_srvs.srv import Empty
 
-from docs.following.full_map import occupancy
+from docs.following.full_map import occupancy, outage
 from docs.following.metrics import Pose, Sample, State, gates, measure, odometry
 from docs.following.occlusion import Occlusion
 from docs.following.pacing import Pacing
@@ -314,6 +314,7 @@ def launch(
         "fake_target:=true",
         *(["predictive:=true"] if predictive else []),
         *(["full_map:=true"] if full_map else []),
+        *(["target_observation:=/validation/target"] if scenario.name == "single_bend_outage" else []),
         *(["corridor:=true"] if scenario.route and not scenario.fixture else []),
         *([f"fixture:={scenario.fixture}", "search_timeout:=16.0"] if scenario.fixture else []),
         *(["grid_range:=1.4"] if scenario.name == "partial" else []),
@@ -831,6 +832,8 @@ def execute(
     beginning: float | None = None
     route = deque(scenario.route)
     recording = Recording(evidence)
+    if scenario.name == "single_bend_outage":
+        outage(node, lambda: beginning, recording.trace)
 
     def scanned(_: LaserScan) -> None:
         nonlocal scan

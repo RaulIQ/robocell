@@ -11,7 +11,12 @@ from robocell_sim.ros.implementations.pose.grid import Grid
 from docs.following.full_map import occupancy
 from docs.following.metrics import Pose, State
 from docs.following.occlusion import Occlusion
-from docs.following.scenarios import robot_origin, single_bend, trials
+from docs.following.scenarios import (
+    robot_origin,
+    single_bend,
+    single_bend_outage,
+    trials,
+)
 
 
 @pytest.mark.parametrize("name", ["bends_1", "partitioned"])
@@ -78,4 +83,15 @@ def test_the_screen_hides_the_marker_beside_a_robot_width_route() -> None:
         ),
         equal_to((False, True, True)),
         "The screen did not hide the marker beside a clear robot footprint",
+    )
+
+
+def test_controlled_loss_requires_evidence_of_a_suppressed_capture() -> None:
+    detections = [2.35, 10.45]
+    trace = [{"event": "capture_suppressed", "time": 3.2}]
+    trial = Occlusion(single_bend_outage(), ())
+    assert_that(
+        (trial.gaps(detections, [], trace), trial.gaps(detections, [])),
+        equal_to(([(2.35, 10.45)], [])),
+        "The controlled episode did not require a recorded suppressed capture",
     )

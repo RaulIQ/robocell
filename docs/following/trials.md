@@ -56,6 +56,20 @@ y = −2.475 m with a 3 cm half-height in the floor plane. A regression
 checks the unobstructed initial camera ray, occlusion at the recorded
 approach pose, and the 19 cm square clearance along the straight route.
 
+On `43c8333`, a second complete-map run confirmed the turn forecast
+at 1.720 s, before the cube turned at 6.898 s. Its median forecast
+error was 0.110 m over 29 covered intervals. The robot reached the
+braking margin of the screen at 4.640 s and expired without recovery.
+There were zero contacts.
+
+The additional `single_bend_outage` experiment uses the same enclosed
+corridor without the screen. It withholds real detector observations
+from 2.4 s through 10.4 s, records each withheld capture, and then
+restores the detector output. Range sensing, odometry and the
+navigation controller operate throughout. This check isolates travel
+under prediction on the full map from manoeuvring around the screen.
+Use `--scenario single_bend_outage --predictive --full-map`.
+
 ## Earlier clean-map protocol
 
 Run Search on the verified checkout first. Use seed 284 once per row and

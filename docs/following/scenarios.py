@@ -46,6 +46,7 @@ class Limits:
 LIMITS = Limits((0.7, 1.3), 1.0, 1.5, 3.0)
 RETREAT_START = 12.118
 RETREAT_END = 15.118
+CAPTURE_OUTAGE = (2.4, 10.4)
 PALLET_TURN_END = 17.736
 
 
@@ -260,6 +261,11 @@ def single_bend() -> Scenario:
     """Keep the original first turn in an enclosed single passage."""
     original = next(s for s in trials() if s.name == "bends_1")
     return replace(original, name="single_bend", fixture="single_bend")
+
+
+def single_bend_outage() -> Scenario:
+    """Keep the one-turn route with a controlled interruption of captures."""
+    return replace(single_bend(), name="single_bend_outage", fixture="single_bend_clear")
 
 
 def short_partition() -> Scenario:

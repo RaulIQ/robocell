@@ -26,6 +26,7 @@
   <arg name="corner" default="false" description="Add the fixed corridor corner fixture"/>
   <arg name="landmarks" default="false" description="Add visual and geometric localization landmarks"/>
   <arg name="marker_id" default="0" description="ArUco marker ID to follow from DICT_4X4_50"/>
+  <arg name="target_observation" default="/target" description="Topic prefix for the detector output"/>
   <arg name="rviz" default="true" description="Open the follow view"/>
   <arg name="headless" default="false" description="Run without the MuJoCo viewer"/>
   <arg name="teleop" default="true" description="Open the manual control panel"/>
@@ -119,6 +120,8 @@
       <param name="use_sim_time" value="true"/>
       <param name="marker_id" value="$(var marker_id)"/>
       <param name="target_frame" value="odom"/>
+      <remap from="/target/pose" to="$(var target_observation)/pose"/>
+      <remap from="/target/status" to="$(var target_observation)/status"/>
     </composable_node>
     <composable_node pkg="depth_image_proc" plugin="depth_image_proc::PointCloudXyzNode" name="point_cloud_xyz_node">
       <extra_arg name="use_intra_process_comms" value="true"/>

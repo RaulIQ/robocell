@@ -28,6 +28,7 @@ from docs.following.scenarios import (
     rotations,
     short_partition,
     single_bend,
+    single_bend_outage,
     target_origin,
     trials,
 )
@@ -38,7 +39,7 @@ def main() -> int:
     optional = (
         expansion(), corner(), corner_timeout(), corner_cancel(), blocked_search(),
         pacing(), corridor(), corridor(occlusion=True),
-        *trials(), *rotations(), short_partition(), middle_partition(), late_partition(), single_bend(),
+        *trials(), *rotations(), short_partition(), middle_partition(), late_partition(), single_bend(), single_bend_outage(),
     )
     mapped = (home_return(), collision_return(), *optional)
     available = scenarios() + mapped
@@ -117,6 +118,8 @@ def main() -> int:
         if not arguments.predictive or not selected[0].fixture:
             parser.error("A full map requires a Predictive occlusion scenario")
         arguments.visual_fusion = False
+    elif selected[0].name == "single_bend_outage":
+        parser.error("The controlled loss requires --full-map")
     if selected[0].fixture and arguments.database is not None:
         parser.error("Occlusion trials require a fresh SLAM database")
     arguments.output.mkdir(parents=True, exist_ok=False)
