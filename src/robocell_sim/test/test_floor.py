@@ -47,3 +47,12 @@ def test_a_partial_last_row_cannot_extend_the_map() -> None:
         equal_to((((0, 0), 0), ((1, 0), 1), ((2, 0), 2))),
         "The search did not stay within the complete rows",
     )
+
+
+def test_a_barrier_stops_the_walk_at_the_observed_entrance() -> None:
+    """The local cross-section blocks only the specified cells."""
+    assert_that(
+        tuple(Floor((0, 0, 0, 0), 4, frozenset({1})).reachable((2, 0))),
+        equal_to((((2, 0), 0), ((3, 0), 1))),
+        "The walk did not respect the blocked entrance",
+    )
