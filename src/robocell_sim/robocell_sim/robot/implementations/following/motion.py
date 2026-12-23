@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from itertools import pairwise
 from math import dist, hypot, isfinite
+from statistics import fmean
 from typing import final, override
 
 from robocell_sim.robot.implementations.detection.recent import OBSERVATION
@@ -106,7 +107,7 @@ class _Shift:
 
     def __call__(self) -> bool:
         """Require distinct forward travel around a persistent offset."""
-        (start, (x, y)), (_, anchor) = self._samples[:2]
+        (start, (x, y)), (stamp, anchor) = self._samples[:2]
         vx, vy = self._velocity
         offsets = tuple(
             (
@@ -115,16 +116,26 @@ class _Shift:
             )
             for time, (px, py) in self._samples[1:]
         )
+        if not all(
+            _MAX_ERROR < hypot(*point) < _MIN_TRAVEL for point in offsets
+        ):
+            return False
+        shift = tuple(map(fmean, zip(*offsets, strict=True)))
+        steps = (
+            (bx - ax, by - ay)
+            for (_, (ax, ay)), (_, (bx, by)) in pairwise(self._samples[1:])
+        )
         return (
-            0 < self._samples[-1][0] - start < _MIN_SPAN
+            0 < stamp - start < _MIN_SPAN
+            and 0 < self._samples[-1][0] - stamp < _MIN_SPAN
             and dist(anchor, self._samples[-1][1]) > _MAX_ERROR
+            and all(dist(shift, point) <= _MAX_ERROR for point in offsets)
             and all(
-                _MAX_ERROR < hypot(*point) < _MIN_TRAVEL for point in offsets
-            )
-            and all(dist(offsets[0], point) <= _MAX_ERROR for point in offsets)
-            and all(
-                (bx - ax) * vx + (by - ay) * vy
-                > abs((by - ay) * vx - (bx - ax) * vy)
-                for (_, (ax, ay)), (_, (bx, by)) in pairwise(self._samples[1:])
+                dist(a, b) <= _MAX_ERROR
+                and dist(a, b) < hypot(dx, dy)
+                and dx * vx + dy * vy > abs(dy * vx - dx * vy)
+                for (a, b), (dx, dy) in zip(
+                    pairwise(offsets), steps, strict=True
+                )
             )
         )
