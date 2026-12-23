@@ -18,6 +18,7 @@ class Floor(Space):
 
     _cells: Sequence[int]
     _width: int
+    _barrier: frozenset[int] = frozenset()
 
     @override
     def __contains__(self, point: Cell) -> bool:
@@ -51,6 +52,7 @@ class Floor(Space):
     ) -> Steps:
         seen = {start[1] * self._width + start[0]} if start in self else set()
         queue = deque((index, 0) for index in seen)
+        seen.update(self._barrier)
         while queue:
             index, steps = queue.popleft()
             neighbors = self.adjacent(index)
