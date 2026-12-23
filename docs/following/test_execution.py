@@ -324,3 +324,25 @@ def test_spawn_relative_truth_preserves_the_cube_on_the_offset_layout() -> None:
         equal_to(Pose(-1.1, -2.2, 0)),
         "the shifted odometry frame displaced the physical target",
     )
+
+
+def test_predictive_launch_keeps_the_search_control_unchanged() -> None:
+    options = launch(trials()[0], 284, False, slam=True, predictive=True)
+    options.remove("predictive:=true")
+    assert_that(
+        options,
+        equal_to(launch(trials()[0], 284, False, slam=True)),
+        "predictive recovery changed the paired fixture",
+    )
+
+
+def test_travel_starts_the_operator_cancel_clock_only_for_a_goal() -> None:
+    evidence = collector(trials()[0])
+    audit = Audit(evidence, [], lambda: 0.0, Clock())
+    for data in ('{"action":"hold"}', '{"action":"travel","goal":[1,2,3]}'):
+        audit.prediction(String(data=data))
+    assert_that(
+        evidence._events["search"],
+        equal_to([evidence.moment()]),
+        "predictive travel did not trigger the operator cancellation timer",
+    )

@@ -115,6 +115,17 @@ class Occlusion:
                 break
         return detections
 
+    def gaps(self, detections: list[float], samples: list[Sample]) -> list[tuple[float, float]]:
+        """Identify every sustained loss with a wall across the sightline."""
+        return [
+            (start, end)
+            for start, end in zip(detections, [*detections[1:], math.inf])
+            if end - start > 0.5
+            and any(
+                start + 0.5 <= s.moment < end and self.hidden(s.state) for s in samples
+            )
+        ]
+
     def score(
         self,
         samples: list[Sample],
@@ -123,14 +134,7 @@ class Occlusion:
     ) -> dict[str, float]:
         """Match physical wall crossings to gaps between fresh RGB captures."""
         detections = self.captures(events, trace)
-        gaps = [
-            (start, end)
-            for start, end in zip(detections, [*detections[1:], math.inf])
-            if end - start > 0.5
-            and any(
-                start + 0.5 <= s.moment < end and self.hidden(s.state) for s in samples
-            )
-        ]
+        gaps = self.gaps(detections, samples)
         result = {"valid": 0.0, "recovered": 0.0, "wall_losses": float(len(gaps))}
         turns = self.turns(samples)
         result["turns"] = float(len(turns))

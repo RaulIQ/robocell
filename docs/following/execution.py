@@ -296,6 +296,7 @@ def launch(
     depth_cloud: bool | None = None,
     visual_fusion: bool = False,
     interactive: bool = False,
+    predictive: bool = False,
 ) -> list[str]:
     """Build the bounded production launch command for one scenario."""
     obstacle = obstacle_origin(scenario)
@@ -308,6 +309,7 @@ def launch(
         "robocell_sim",
         "follow.launch.xml",
         "fake_target:=true",
+        *(["predictive:=true"] if predictive else []),
         *(["corridor:=true"] if scenario.route and not scenario.fixture else []),
         *([f"fixture:={scenario.fixture}", "search_timeout:=16.0"] if scenario.fixture else []),
         *(["grid_range:=1.4"] if scenario.name == "partial" else []),
@@ -400,7 +402,10 @@ class Audit:
         })
 
     def prediction(self, message: String) -> None:
-        self.record("prediction", json.loads(message.data))
+        report = json.loads(message.data)
+        self.record("prediction", report)
+        if report.get("action") == "travel" and report.get("goal"):
+            self._evidence._events["search"].append(self._evidence.moment())
 
 
 @final
@@ -741,6 +746,7 @@ def execute(
     visual_fusion: bool = False,
     profile: bool = False,
     interactive: bool = False,
+    predictive: bool = False,
 ) -> Record:
     """Run one scenario and save raw evidence beside its computed outcome."""
     output.mkdir(parents=True, exist_ok=False)
@@ -755,6 +761,7 @@ def execute(
         depth_cloud=depth_cloud,
         visual_fusion=visual_fusion,
         interactive=interactive,
+        predictive=predictive,
         database=database if database is not None else output / "rtabmap.db",
     )
     if profile:
