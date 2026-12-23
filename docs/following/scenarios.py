@@ -254,3 +254,14 @@ def trials() -> tuple[Scenario, ...]:
         Scenario("narrow", 31.0, (), None, bends[:2], "blocked"),
         Scenario("operator_cancel", 26.0, (), None, bends[:2], "bends"),
     )
+
+
+def rotations() -> tuple[Scenario, ...]:
+    """Reuse the scan commands on a separate fork with both arms ahead."""
+    scans = {s.name: s for s in trials() if s.name.startswith("scan_")}
+    return tuple(
+        replace(scans[f"scan_{source}"], name=f"spin_{name}", fixture="forked")
+        for name, source in (
+            ("absent", "absent"), ("return", "return"), ("late", "late"), ("cancel", "absent")
+        )
+    )

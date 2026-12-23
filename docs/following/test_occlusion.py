@@ -454,3 +454,127 @@ def test_offset_changes_only_the_initial_robot_position() -> None:
         )),
         "the southern start did not preserve the recessed T and cube route",
     )
+
+
+def test_both_fork_arms_fit_in_the_initial_depth_view() -> None:
+    from xml.etree import ElementTree
+
+    model = ElementTree.parse(
+        Path(__file__).parents[2] / "src/robocell_sim/models/waffle_pi/forked.xml"
+    )
+    walls = {
+        geom.attrib["name"]: tuple(map(float, geom.attrib["pos"].split() + geom.attrib["size"].split()))
+        for geom in model.findall("worldbody/geom")
+    }
+    middle = walls["divider"]
+    assert_that(
+        (
+            walls["north"][1] - walls["north"][4] - middle[1] - middle[4] > 0.98,
+            middle[1] - middle[4] - walls["south"][1] - walls["south"][4] > 0.98,
+            middle[0] - middle[3] > -0.31,
+            2 * middle[3] >= 1.14,
+            walls["screen"][:2],
+        ),
+        equal_to((True, True, True, True, (-0.82, -2.332))),
+        "the physical fork did not preserve the approach and two visible lanes",
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "result", "expected"),
+    [
+        ("spin_absent", {"rotation": 1}, []),
+        ("spin_return", {"rotation": 1}, []),
+        ("spin_late", {"rotation": 1}, []),
+        ("spin_cancel", {"rotation": 1}, []),
+        ("spin_cancel", {"rotation": 0}, ["missing outcome: rotation"]),
+        ("spin_absent", {"passive": 1}, ["missing outcome: rotation"]),
+    ],
+)
+def test_the_fork_requires_a_verified_physical_outcome(
+    name: str, result: dict[str, float], expected: list[str],
+) -> None:
+    from docs.following.scenarios import rotations
+
+    scenario = next(s for s in rotations() if s.name == name)
+    assert_that(
+        Occlusion(scenario, ()).failures({"valid": 1, "scans": 1, **result}),
+        equal_to(expected),
+        "the extra fork did not require a separate physical measurement",
+    )
+
+
+def test_the_new_mjcf_keeps_the_original_camera_and_screen() -> None:
+    import mujoco
+
+    folder = Path(__file__).parents[2] / "src/robocell_sim/models/waffle_pi"
+    original = mujoco.MjModel.from_xml_path(str(folder / "junction.xml"))
+    fork = mujoco.MjModel.from_xml_path(str(folder / "forked.xml"))
+    assert_that(
+        (
+            fork.cam_fovy.tolist(), fork.cam_pos.tolist(), fork.cam_resolution.tolist(),
+            fork.geom("screen").pos.tolist(), fork.geom("screen").size.tolist(),
+            fork.key("start").qpos.tolist(),
+        ),
+        equal_to((
+            original.cam_fovy.tolist(), original.cam_pos.tolist(), original.cam_resolution.tolist(),
+            original.geom("screen").pos.tolist(), original.geom("screen").size.tolist(),
+            original.key("start").qpos.tolist(),
+        )),
+        "the separate fork did not preserve the camera, initial pose and screen",
+    )
+
+
+@pytest.mark.parametrize("entered", [False, True])
+def test_the_robot_cannot_choose_an_arm_before_the_scan(entered: bool) -> None:
+    from docs.following.scenarios import rotations
+
+    outcome = {"valid": 1, "scans": 1, "rotation": 1, "branch_entry": int(entered)}
+    assert_that(
+        bool(Occlusion(rotations()[0], ()).failures(outcome)),
+        equal_to(entered),
+        "a successful rotation did not exclude an earlier unsupported choice",
+    )
+
+
+def test_a_measured_passive_turn_needs_a_matching_physical_gap() -> None:
+    import math
+
+    from docs.following.scenarios import rotations
+
+    cube = Pose(-0.2, -2.2, 0)
+    samples = [
+        Sample(
+            index / 50,
+            State(
+                Pose(-2, -2.5, math.remainder(min(max(index - 100, 0), 370) * 6.31 / 370, math.tau)),
+                cube, cube,
+            ),
+            0.0, (0.0, 0.0),
+        )
+        for index in range(1250)
+    ]
+    trace = [
+        {"event": "start", "time": 1.0, "mode": "predictive"},
+        {"event": "capture", "data": {"stamp_ns": 2000000000}, "receipt_ns": 2100000000},
+    ] + [
+        {
+            "event": "prediction", "time": t, "receipt_ns": round((1 + t) * 1e9),
+            "data": {
+                "reason": reason, "request": "abc", "capture_ns": 2000000000,
+                "deadline_ns": 18000000000, "stamp_ns": round((1 + t) * 1e9),
+            },
+        }
+        for t, reason in [
+            (1.8, "ambiguous"), (2, "scan"), (2.1, "spin_accepted"),
+            (9.4, "spin_succeeded"), (9.5, "passive"),
+        ]
+    ] + [
+        {"event": "spin", "receipt_ns": stamp, "data": [("abc", status)]}
+        for stamp, status in [(3100000000, 2), (10400000000, 4)]
+    ]
+    trial = Occlusion(rotations()[0], ((-0.865, -0.775, -2.374, -2.290),))
+    assert_that(
+        trial.failures(trial.score(samples, {}, trace)), equal_to([]),
+        "matching map, action and physical evidence did not confirm the turn",
+    )

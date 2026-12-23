@@ -55,6 +55,7 @@ from docs.following.occlusion import Occlusion
 from docs.following.pacing import Pacing
 from docs.following.profile import Profile
 from docs.following.report import Record
+from docs.following.rotation import Rotation
 from docs.following.scenarios import (
     LIMITS,
     RETREAT_END,
@@ -371,6 +372,8 @@ class Audit:
         self.record("contact", message.data)
 
     def spin(self, message: GoalStatusArray) -> None:
+        if any(goal.status == GoalStatus.STATUS_EXECUTING for goal in message.status_list):
+            self._evidence._events.setdefault("spin_executing", []).append(self._evidence.moment())
         self.record("spin", [
             (bytes(item.goal_info.goal_id.uuid).hex(), item.status)
             for item in message.status_list
@@ -417,6 +420,13 @@ class Recording:
     maps: deque[OccupancyGrid] = field(default_factory=lambda: deque(maxlen=1))
     trace: list[dict[str, object]] = field(default_factory=list)
     localization: Localization = field(default_factory=Localization)
+
+    def interrupt(self, stop: Callable[[], None], stamp: int) -> None:
+        """Stop the operator trial once, on measured rotation."""
+        events = self.evidence._events
+        if not events["cancel"] and events.get("spin_executing") and Rotation(self.trace).interrupt():
+            stop()
+            events["cancel"].append(stamp / 1e9)
 
 
 def observe(
@@ -817,7 +827,7 @@ def execute(
     def stop() -> None:
         publishers[2].publish(Twist())
 
-    subscriptions, trace = observe(
+    subscriptions, home = observe(
         node, scenario, recording, home_buffer, lambda: beginning, visual_fusion=visual_fusion
     )
     subscriptions.extend([
@@ -825,7 +835,7 @@ def execute(
         node.create_subscription(JointState, "/joint_states", ready, 10),
     ])
     requested = navigation.navigation(
-        action, Controls(stop, lambda callback: callback), trace=trace,
+        action, Controls(stop, lambda callback: callback), trace=home,
         mapping=(home_buffer,) if home_buffer is not None else (),
     )
     completed = False
@@ -867,6 +877,10 @@ def execute(
                     beginning = evidence.moment()
                     if scenario.fixture:
                         recording.trace.append({"event": "start", "time": beginning})
+                        if scenario.fixture == "forked":
+                            recording.trace[-1]["mode"] = (
+                                "predictive" if "predictive:=true" in commandline else "search"
+                            )
                     if probe is not None:
                         probe.sample()
                     print(
@@ -893,6 +907,8 @@ def execute(
                 ):
                     requested.stop()
                     evidence._events["cancel"].append(evidence.moment())
+                if scenario.name == "spin_cancel" and beginning is not None:
+                    recording.interrupt(requested.stop, node.get_clock().now().nanoseconds)
                 if elapsed >= scenario.duration:
                     break
                 if (

@@ -13,6 +13,7 @@ import mujoco
 from ament_index_python.packages import get_package_share_directory
 
 from docs.following.metrics import Sample, State, stationary
+from docs.following.rotation import Rotation
 from docs.following.scenarios import Scenario
 
 Box = tuple[float, float, float, float]
@@ -213,17 +214,24 @@ class Occlusion:
         trace: list[dict[str, object]],
     ) -> None:
         """Check release, passive termination and any later attempt to move."""
-        name = self._scenario.name
+        name = self._scenario.name.replace("spin_", "scan_")
         capture, deadline = result["capture_s"], result["deadline_s"]
         fresh = result.get("fresh_s", math.inf)
+        origin = next((entry["time"] for entry in trace if entry["event"] == "start"), 0.0)
+
+        def received(entry: dict[str, object]) -> float:
+            if self._scenario.fixture == "forked":
+                return (entry["receipt_ns"] - round(origin * 1e9)) / 1e9
+            return entry["time"]
+
         spins = [
-            (entry["time"], identity, status)
+            (received(entry), identity, status)
             for entry in trace
             if entry["event"] == "spin"
             for identity, status in entry["data"]
         ]
         reasons = [
-            (entry["time"], entry["data"]["reason"])
+            (received(entry), entry["data"]["reason"])
             for entry in trace
             if entry["event"] == "prediction"
         ]
@@ -253,6 +261,10 @@ class Occlusion:
             and capture < started <= active < fresh <= finished[0] < deadline
             and finished[1] == 5
         )
+        if self._scenario.fixture == "forked":
+            result.update(Rotation(trace).evaluate(
+                self._scenario.name, result, samples, events, (active, *finished),
+            ))
 
     @classmethod
     def workshop(cls, scenario: Scenario) -> "Occlusion":
@@ -280,6 +292,12 @@ class Occlusion:
             return ["invalid fixture: the intended wall loss did not occur"]
         if metrics["scans"] > 1:
             return ["the robot attempted more than one scan"]
+        if self._scenario.fixture == "forked":
+            if metrics.get("branch_entry"):
+                return ["the robot entered a fork arm without evidence"]
+            if not metrics.get("applicable", 1):
+                return ["operator cancellation not exercised: Search did not start Spin"]
+            return [] if metrics.get("rotation") else ["missing outcome: rotation"]
         if metrics["scans"] and self._scenario.name not in {
             "tee_hidden",
             "screen_hidden",

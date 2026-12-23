@@ -140,3 +140,19 @@ def test_the_recessed_junction_replays_all_three_commands_on_one_layout() -> Non
         ]),
         "the recessed T did not retain the three original commands",
     )
+
+
+def test_supplemental_rotations_reuse_the_original_commands_in_a_separate_set() -> None:
+    from docs.following.scenarios import rotations
+
+    original = {s.name: s for s in trials()}
+    assert_that(
+        (len(original), rotations()),
+        equal_to((23, tuple(
+            replace(original["scan_" + source], name="spin_" + name, fixture="forked")
+            for name, source in (
+                ("absent", "absent"), ("return", "return"), ("late", "late"), ("cancel", "absent")
+            )
+        ))),
+        "the separate rotation set did not preserve the original trials and commands",
+    )

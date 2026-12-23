@@ -170,6 +170,7 @@ CSV samples and event timestamps remain in `log/follow-174-ros` and are not
 versioned.
 
 See [hidden marker fixtures](trials.md) for controlled turns and junctions.
+See [supplemental physical Spin trials](rotations.md) for the separate fork series.
 
 ## Reacquiring the cube around a corner
 
