@@ -68,8 +68,16 @@ class _Visible(Protocol):
     """Test a local view of the forward boundary."""
 
     def along(self, point: Cell) -> int: ...
-    def ahead(self, point: Cell, *, toward: bool = False) -> bool: ...
-    def boundary(self, reached: Region) -> _Openings: ...
+    def ahead(
+        self,
+        point: Cell,
+        *,
+        toward: bool = False,
+        before: Cell | tuple[()] = (),
+    ) -> bool: ...
+    def boundary(
+        self, reached: Region, *, before: Cell | tuple[()] = ()
+    ) -> _Openings: ...
     def focus(self, point: Cell, edges: Cells) -> Cells: ...
     def reserve(self, robot: Cell, reached: Region, edges: Cells) -> Cells: ...
 
@@ -193,29 +201,63 @@ class _Opening(_Visible):
         )
 
     @override
-    def ahead(self, point: Cell, *, toward: bool = False) -> bool:
+    def ahead(
+        self,
+        point: Cell,
+        *,
+        toward: bool = False,
+        before: Cell | tuple[()] = (),
+    ) -> bool:
         x, y = self._trail[-1]
         dx, dy = x - self._trail[0][0], y - self._trail[0][1]
         u, v = point
         neighbors = ((u + 1, v), (u - 1, v), (u, v + 1), (u, v - 1))
+        floor = self._floor
         return (
-            self.along(point) > 0
-            and self.along(point)
-            >= abs((point[0] - x) * dy - (point[1] - y) * dx)
+            (
+                self.along(before) <= self.along(point) < 0
+                and dist(point, (x, y)) < dist(before, (x, y))
+                if before
+                else self.along(point) > 0
+                and self.along(point)
+                >= abs((point[0] - x) * dy - (point[1] - y) * dx)
+            )
             and dist(point, (x, y)) * self._spacing <= _HORIZON
             and any(
-                p in self._floor
-                and self._floor.unknown(p)
+                p in floor
+                and floor.unknown(p)
                 and (not toward or dist(p, (x, y)) < dist(point, (x, y)))
                 for p in neighbors
             )
+            and (not before or floor.clear(point, (x, y)))
         )
 
     @override
-    def boundary(self, reached: Region) -> _Openings:
+    def boundary(
+        self, reached: Region, *, before: Cell | tuple[()] = ()
+    ) -> _Openings:
         floor = self._floor
-        boundary = frozenset(filter(self.ahead, reached))
-        facing = frozenset(p for p in boundary if self.ahead(p, toward=True))
+        boundary = frozenset(
+            filter(partial(self.ahead, before=before), reached)
+        )
+        facing = frozenset(
+            p for p in boundary if self.ahead(p, toward=True, before=before)
+        )
+        if before:
+            last = self._trail[-1]
+            facing = frozenset(
+                edge
+                for edge in facing
+                if any(
+                    self.along(before) <= self.along(p)
+                    and dist(p, last) < dist(before, last)
+                    and floor.clear(before, p, known=True)
+                    and floor.clear(p, edge, known=True)
+                    for p in Waypoint(reached, self._spacing).options(
+                        (edge,), frontier=True
+                    )
+                )
+            )
         openings = [
             cells
             for cells in _Boundary(boundary, facing)
@@ -269,17 +311,21 @@ class _Opening(_Visible):
         return tuple(
             point
             for point in options
-            if self.along(point) > 0
-            and self.along(robot) <= self.along(point)
+            if self.along(robot) <= self.along(point)
             and (focus := self.focus(point, edges))
             and (
-                sight(point)
-                if floor.clear(point, last)
-                else (
-                    self.along(point) < limit
-                    or (
-                        self.along(robot) >= limit
-                        and self.along(point) <= self.along(focus[0])
+                dist(point, last) < dist(robot, last)
+                if limit < 0
+                else self.along(point) > 0
+                and (
+                    sight(point)
+                    if floor.clear(point, last)
+                    else (
+                        self.along(point) < limit
+                        or (
+                            self.along(robot) >= limit
+                            and self.along(point) <= self.along(focus[0])
+                        )
                     )
                 )
             )
@@ -328,7 +374,9 @@ class Lookout(Overlooking):
         shared: bool = False,
     ) -> Cells:
         opening = _Opening(self._floor, self._spacing, trail)
-        groups = opening.boundary(reached)
+        groups = opening.boundary(reached) or opening.boundary(
+            reached, before=self._robot
+        )
         if shared:
             return (
                 _Shared(self._floor, self._spacing, groups).focus(point)
@@ -355,7 +403,9 @@ class Lookout(Overlooking):
         )
         direct = tuple(p for p in nearby if floor.clear(p, last))
         opening = _Opening(floor, self._spacing, trail)
-        groups = opening.boundary(reached)
+        groups = opening.boundary(reached) or (
+            opening.boundary(reached, before=self._robot) if not nearby else ()
+        )
         if len(groups) > 1:
             return "shared", _Shared(floor, self._spacing, groups)(
                 opening, self._robot, reached

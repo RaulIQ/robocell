@@ -314,6 +314,24 @@ requests remains unknown. A failed plan can now retry once per second
 while holding, within the original capture deadline. It must still
 pass the existing path validation before authorizing any travel.
 
+On `17e7f35`, both modes remained contact-free in the original layout.
+Search expired. Predictive lost ID 0 at 0.884 s, approached a shared
+view at 2.600 s, recovered at 14.144 s and resumed Follow at 14.240 s.
+The second loss at 14.756 s held with an unknown continuation until
+expiry. No target path was validated in either loss. The planner retry
+was not exercised in this recording. All 1,547 Python tests passed.
+
+At 15.500 s in that recording, the robot occupied cell (55, 21) and
+the last capture was in (69, 46). No reachable viewpoint fit within
+0.65 m of the capture. The long boundary's centre was also beyond
+every reachable viewpoint. When no nearby viewpoint or forward opening
+exists, examine the boundary between the robot and the last capture.
+Keep its connected segments, retaining only the cells visible from
+reachable free floor closer to the capture. The saved map now produces
+observation goals (58, 24) and (57, 20), facing cell (57, 33).
+The entire goal footprint and the robot-to-goal ray must remain known
+free. Separate openings still require a shared view.
+
 ## Recessed T
 
 The original robot yaw reached about +0.26 rad on approach at 12 s,

@@ -270,6 +270,46 @@ def test_a_robot_past_the_first_edge_can_observe_the_next_section() -> None:
     )
 
 
+@pytest.mark.parametrize("occupancy", [-1, 100])
+@pytest.mark.parametrize("row", [17, 41])
+def test_a_distant_capture_requires_a_reachable_view_on_its_near_side(
+    occupancy: int,
+    row: int,
+) -> None:
+    """The last capture lies beyond the radius of every safe viewpoint."""
+    cells = [-1] * (75 * 65)
+    for y in range(10, 25):
+        cells[75 * y + 10 : 75 * y + 40] = [0] * 30
+    for y in range(25, 60):
+        cells[75 * y + 38 : 75 * y + 40] = [0] * 2
+    cells[45::75] = [occupancy] * 65
+    floor = Floor(cells, 75)
+    robot = (15, 17)
+    lookout = Lookout(floor, 0.05, robot)
+    reason, points, area = lookout.observe(
+        ((55, row), (60, row)), lookout.reached()
+    )
+    assert_that(
+        (
+            reason,
+            tuple(
+                (
+                    robot[0] < p[0],
+                    floor.clear(robot, p, known=True),
+                    p in area,
+                )
+                for p in points[:1]
+            ),
+        ),
+        equal_to(
+            ("observation", ((True, True, True),))
+            if occupancy == -1
+            else ("unknown", ())
+        ),
+        "The distant capture did not respect the reachable near frontier",
+    )
+
+
 def bend() -> list[int]:
     """Place a sightline through a slit and an obstacle beside the approach."""
     cells = [100] * (91 * 64)
