@@ -104,9 +104,13 @@ If the fit fails, check only the largest step in the last 250 ms.
 The preceding observations must support a valid fit on their own.
 Each later position must differ from that fit by more than the 3 cm
 error limit and less than the 10 cm minimum for independent travel.
-The offset must stay within 3 cm of its first value. Travel after
-the step must exceed 3 cm, with more forward than lateral displacement
-on each interval. The whole change must take less than 250 ms.
+The gap across the step and the time from the first shifted observation
+to the last must each be under 250 ms. Estimate a constant shift by
+averaging the offsets from the preceding fit at all shifted captures.
+Each offset must be within 3 cm of both the mean and its predecessor
+in the shifted group. Travel after the step must exceed 3 cm. Each
+interval must show more forward than lateral travel and agree more
+closely with the preceding velocity than with a stationary target.
 These checks retain the preceding velocity at the actual last position
 and timestamp. A stop with noise resembling continued motion may be
 indistinguishable from a genuine shift. Insufficient or inconsistent

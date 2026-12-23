@@ -263,3 +263,59 @@ def test_a_clean_new_leg_takes_priority_over_previous_motion() -> None:
         contains_exactly(*history[-1], velocity, equal_to(obj=True)),
         "An observed turn did not supersede the previous direction",
     )
+
+
+@pytest.mark.parametrize(
+    ("last", "moving"),
+    [
+        ((2.597376, 0.612076), True),
+        ((2.578722, 0.581724), False),
+        ((2.579, 0.582), False),
+        ((2.5787, 0.5834), False),
+        ((2.603, 0.582), False),
+        ((2.601, 0.621), False),
+        ((2.555, 0.559), False),
+    ],
+)
+def test_a_noisy_shift_needs_consistent_motion_in_every_frame(
+    last: tuple[float, float], *, moving: bool
+) -> None:
+    """Replay the left turn and contrast stops, jitter and a new turn."""
+    points = (
+        (2.517428, 0.476951),
+        (2.517593, 0.491514),
+        (2.517510, 0.506312),
+        (2.518880, 0.521337),
+        (2.519121, 0.536127),
+        (2.519349, 0.550656),
+        (2.519318, 0.564787),
+        (2.517190, 0.578885),
+        (2.565813, 0.542920),
+        (2.565580, 0.557531),
+        (2.578722, 0.581724),
+        last,
+    )
+    history = tuple(
+        (13_396_000_000 + i * 68_000_000, point)
+        for i, point in enumerate(points)
+    )
+    velocity = Motion(history[:8]).velocity() if moving else (0.0, 0.0)
+    assert_that(
+        Motion(history)(),
+        equal_to((14_144_000_000, last, velocity, moving)),
+        "The shift did not separate motion from conflicting evidence",
+    )
+
+
+def test_a_gap_cannot_extend_the_last_shift_window() -> None:
+    """A long interruption cannot supply an earlier velocity for a new leg."""
+    history = (
+        *((i * 95_000_000, (i * 0.0285, 0.37)) for i in range(9)),
+        (1_030_000_000, (0.25, 0.43)),
+        (1_122_000_000, (0.302, 0.446)),
+    )
+    assert_that(
+        Motion(history)(),
+        equal_to((*history[-1], (0.0, 0.0), False)),
+        "An observation gap did not invalidate the estimated shift",
+    )
