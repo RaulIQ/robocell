@@ -58,6 +58,7 @@ from docs.following.profile import Profile
 from docs.following.report import Record
 from docs.following.rotation import Rotation
 from docs.following.scenarios import (
+    CAPTURE_OUTAGES,
     LIMITS,
     RETREAT_END,
     Scenario,
@@ -314,7 +315,7 @@ def launch(
         "fake_target:=true",
         *(["predictive:=true"] if predictive else []),
         *(["full_map:=true"] if full_map else []),
-        *(["target_observation:=/validation/target"] if scenario.name == "single_bend_outage" else []),
+        *(["target_observation:=/validation/target"] if scenario.name in CAPTURE_OUTAGES else []),
         *(["corridor:=true"] if scenario.route and not scenario.fixture else []),
         *([f"fixture:={scenario.fixture}", "search_timeout:=16.0"] if scenario.fixture else []),
         *(["grid_range:=1.4"] if scenario.name == "partial" else []),
@@ -832,8 +833,8 @@ def execute(
     beginning: float | None = None
     route = deque(scenario.route)
     recording = Recording(evidence)
-    if scenario.name == "single_bend_outage":
-        outage(node, lambda: beginning, recording.trace)
+    if scenario.name in CAPTURE_OUTAGES:
+        outage(node, lambda: beginning, recording.trace, CAPTURE_OUTAGES[scenario.name])
 
     def scanned(_: LaserScan) -> None:
         nonlocal scan

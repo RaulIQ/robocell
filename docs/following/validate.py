@@ -12,12 +12,14 @@ from docs.following.execution import execute, workshop_camera
 from docs.following.report import write
 from docs.following.scenarios import (
     LIMITS,
+    CAPTURE_OUTAGES,
     blocked_search,
     collision_return,
     corner,
     corner_cancel,
     corner_timeout,
     corridor,
+    double_bend_outage,
     expansion,
     home_return,
     late_partition,
@@ -39,7 +41,7 @@ def main() -> int:
     optional = (
         expansion(), corner(), corner_timeout(), corner_cancel(), blocked_search(),
         pacing(), corridor(), corridor(occlusion=True),
-        *trials(), *rotations(), short_partition(), middle_partition(), late_partition(), single_bend(), single_bend_outage(),
+        *trials(), *rotations(), short_partition(), middle_partition(), late_partition(), single_bend(), single_bend_outage(), double_bend_outage(),
     )
     mapped = (home_return(), collision_return(), *optional)
     available = scenarios() + mapped
@@ -118,7 +120,7 @@ def main() -> int:
         if not arguments.predictive or not selected[0].fixture:
             parser.error("A full map requires a Predictive occlusion scenario")
         arguments.visual_fusion = False
-    elif selected[0].name == "single_bend_outage":
+    elif selected[0].name in CAPTURE_OUTAGES:
         parser.error("The controlled loss requires --full-map")
     if selected[0].fixture and arguments.database is not None:
         parser.error("Occlusion trials require a fresh SLAM database")

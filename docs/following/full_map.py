@@ -10,7 +10,7 @@ from rclpy.time import Time
 from std_msgs.msg import String
 
 from docs.following.occlusion import fixture, walls
-from docs.following.scenarios import CAPTURE_OUTAGE, Scenario, robot_origin
+from docs.following.scenarios import Scenario, robot_origin
 
 
 def occupancy(scenario: Scenario) -> OccupancyGrid:
@@ -47,6 +47,7 @@ def outage(
     node: Node,
     beginning: Callable[[], float | None],
     trace: list[dict],
+    window: tuple[float, float],
 ) -> None:
     """Withhold real detections for one scheduled loss on the fixed map."""
     poses = node.create_publisher(PoseStamped, "/target/pose", 1)
@@ -59,7 +60,7 @@ def outage(
         return stamp - start if start is not None else -1.0
 
     def blocked(moment: float) -> bool:
-        return CAPTURE_OUTAGE[0] <= moment < CAPTURE_OUTAGE[1]
+        return window[0] <= moment < window[1]
 
     def now() -> float:
         return elapsed(node.get_clock().now().nanoseconds / 1e9)
@@ -89,7 +90,7 @@ def outage(
     def expire() -> None:
         nonlocal lost
         moment = now()
-        if not lost and CAPTURE_OUTAGE[0] + 0.5 <= moment < CAPTURE_OUTAGE[1]:
+        if not lost and window[0] + 0.5 <= moment < window[1]:
             statuses.publish(String(data="lost"))
             lost = True
 

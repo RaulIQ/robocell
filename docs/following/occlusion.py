@@ -14,7 +14,7 @@ from ament_index_python.packages import get_package_share_directory
 
 from docs.following.metrics import Sample, State, stationary
 from docs.following.rotation import Rotation
-from docs.following.scenarios import Scenario
+from docs.following.scenarios import CAPTURE_OUTAGES, Scenario
 
 Box = tuple[float, float, float, float]
 
@@ -154,7 +154,7 @@ class Occlusion:
                     for s in samples
                 )
                 or (
-                    self._scenario.name == "single_bend_outage"
+                    self._scenario.name in CAPTURE_OUTAGES
                     and any(
                         entry["event"] == "capture_suppressed"
                         and start + 0.5 <= entry["time"] < end
@@ -210,7 +210,9 @@ class Occlusion:
                 return result
         elif previous and previous[-1].state.target.x >= first[0] - 0.035:
             return result
-        if (name.endswith("_hidden") or name == "single_bend_outage") and result["episode_1_bends"] != 1:
+        if name.endswith("_hidden") and result["episode_1_bends"] != 1:
+            return result
+        if name in CAPTURE_OUTAGES and result["episode_1_bends"] != len(self._scenario.route) - 1:
             return result
         coverage = Coverage(trace)
         if name == "partial":

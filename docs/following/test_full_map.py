@@ -40,8 +40,14 @@ def test_complete_map_contains_the_route_before_motion(name: str) -> None:
     )
 
 
-def test_a_complete_single_bend_map_has_one_forward_passage() -> None:
-    message = occupancy(single_bend())
+@pytest.mark.parametrize("name", ["single_bend", "double_bend_outage"])
+def test_complete_bend_maps_have_one_forward_passage(name: str) -> None:
+    from docs.following.scenarios import double_bend_outage
+
+    scenario = next(
+        s for s in (single_bend(), double_bend_outage()) if s.name == name
+    )
+    message = occupancy(scenario)
     grid = Grid(message)
     reason, points, _ = Junction(
         message.data,

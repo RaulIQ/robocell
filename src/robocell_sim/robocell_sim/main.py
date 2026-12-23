@@ -99,6 +99,7 @@ class _Options:
                 "short_partition",
                 "single_bend",
                 "single_bend_clear",
+                "double_bend_clear",
             ),
             default="workshop",
         )

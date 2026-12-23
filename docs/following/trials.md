@@ -70,6 +70,27 @@ navigation controller operate throughout. This check isolates travel
 under prediction on the full map from manoeuvring around the screen.
 Use `--scenario single_bend_outage --predictive --full-map`.
 
+The controlled single-bend trial passed on `4535fb1`. Its complete
+map remained identical across 138 published grids. The camera relay
+withheld 86 genuine captures. The validated forecast covered the
+turn at 3.060 s, before the cube departed at 6.846 s. The robot
+travelled 1.634 m between the loss at 2.336 s and reacquisition at
+15.120 s. Follow resumed at 15.260 s within the 18.336 s deadline.
+The median forecast error was 0.101 m, with 120 of 122 intervals
+covered, zero contacts and zero expiries.
+
+The original `partitioned` scene with the same full-map profile
+returned ID 0 early at 6.884 s and Follow at 7.020 s, then failed the
+second loss. Its continuous two-hidden-bend gate did not pass. The
+median forecast error was 1.103 m over 142 covered intervals. The
+validated route in the second loss did not meet either bend criterion.
+There were zero contacts.
+
+The next controlled case, `double_bend_outage`, uses the original
+two-turn cube route in an enclosed three-leg corridor and withholds
+observations from 2.4 s through 14.4 s. The complete-map regression
+requires a single forward continuation.
+
 ## Earlier clean-map protocol
 
 Run Search on the verified checkout first. Use seed 284 once per row and
