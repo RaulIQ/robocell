@@ -256,6 +256,12 @@ def trials() -> tuple[Scenario, ...]:
     )
 
 
+def short_partition() -> Scenario:
+    """Reduce the distance to the opening while retaining the two-bend route."""
+    original = next(s for s in trials() if s.name == "partitioned")
+    return replace(original, name="short_partition", fixture="short_partition")
+
+
 def rotations() -> tuple[Scenario, ...]:
     """Reuse the scan commands on a separate fork with both arms ahead."""
     scans = {s.name: s for s in trials() if s.name.startswith("scan_")}

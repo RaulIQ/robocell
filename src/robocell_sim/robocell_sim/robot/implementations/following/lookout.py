@@ -27,6 +27,7 @@ class _Boundary:
 
     _cells: Region
     _facing: Region
+    _known: Region = frozenset()
 
     def __iter__(self) -> Iterator[Cells]:
         """Trace diagonal steps on the edge of a visible region."""
@@ -39,8 +40,11 @@ class _Boundary:
                 queue = pending.intersection(
                     (u, v)
                     for x, y in queue
-                    for u in range(x - 1, x + 2)
-                    for v in range(y - 1, y + 2)
+                    for u, v in product(
+                        range(x - 2, x + 3), range(y - 2, y + 3)
+                    )
+                    if max(abs(x - u), abs(y - v)) <= 1
+                    or ((x + u) // 2, (y + v) // 2) in self._known
                 )
                 pending.difference_update(queue)
             yield tuple(sorted(group.intersection(self._facing)))
@@ -54,6 +58,24 @@ class _Visible(Protocol):
     def boundary(self, reached: Region) -> Cells: ...
     def focus(self, point: Cell, edges: Cells) -> Cells: ...
     def reserve(self, robot: Cell, reached: Region, edges: Cells) -> Cells: ...
+
+
+@final
+@dataclass(frozen=True)
+class _Sight:
+    """Require room for the camera to turn without losing the sightline."""
+
+    _floor: Space
+    _spacing: float
+    _last: Cell
+
+    def __call__(self, point: Cell) -> bool:
+        radius = ceil(_SPAN / self._spacing)
+        floor = self._floor
+        return all(
+            floor.clear((point[0] + x, point[1] + y), self._last)
+            for x, y in product((-radius, radius), repeat=2)
+        )
 
 
 @final
@@ -100,7 +122,18 @@ class _Opening(_Visible):
             cells
             for cells in _Boundary(boundary, facing)
             if (len(cells) - 1) * self._spacing >= _SPAN
+            and any(
+                self.focus(point, cells)
+                for point in Waypoint(reached, self._spacing).options(
+                    cells, frontier=True
+                )
+            )
         ]
+        if len(openings) > 1 and self._spacing < _SPAN:
+            connected = frozenset(
+                point for group in openings for point in group
+            )
+            openings = list(_Boundary(connected, connected, reached))
         if len(openings) != 1:
             return ()
         edges = openings[0]
@@ -123,11 +156,14 @@ class _Opening(_Visible):
     def reserve(self, robot: Cell, reached: Region, edges: Cells) -> Cells:
         floor = self._floor
         last = self._trail[-1]
-        if not edges or last not in floor or not floor.unknown(last):
+        if (
+            not edges
+            or last not in floor
+            or (last not in reached and not floor.unknown(last))
+        ):
             return ()
         limit = min(map(self.along, edges))
-        radius = ceil(_SPAN / self._spacing)
-        corners = tuple(product((-radius, radius), repeat=2))
+        sight = _Sight(floor, self._spacing, last)
         options = Waypoint(reached, self._spacing).options(edges, frontier=True)
         return tuple(
             point
@@ -135,10 +171,7 @@ class _Opening(_Visible):
             if self.along(point) > 0
             and self.along(robot) <= self.along(point)
             and (
-                all(
-                    floor.clear((point[0] + x, point[1] + y), last)
-                    for x, y in corners
-                )
+                sight(point)
                 if floor.clear(point, last)
                 else self.along(point) < limit
             )
@@ -204,7 +237,18 @@ class Lookout(Overlooking):
             and opening.along(self._robot) <= opening.along(p)
             and opening.focus(p, edges)
         )
-        return direct + opening.reserve(self._robot, reached, edges) + indirect
+        clear = tuple(filter(_Sight(floor, self._spacing, last), direct))
+        reserve = (
+            opening.reserve(self._robot, reached, edges)
+            if not clear or floor.unknown(last)
+            else ()
+        )
+        return (
+            clear
+            + reserve
+            + tuple(p for p in direct if p not in clear)
+            + indirect
+        )
 
     @override
     def approach(self, trail: Cells, reached: Region) -> Cells:

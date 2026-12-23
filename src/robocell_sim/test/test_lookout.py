@@ -37,6 +37,20 @@ def test_the_first_view_advances_toward_the_only_visible_opening() -> None:
     )
 
 
+def test_a_grazing_ray_cannot_delay_a_reachable_opening() -> None:
+    """A missing cell in the partition admits a ray from only one position."""
+    cells = partition(0)
+    cells[75 * 24 + 34] = -1
+    floor = Floor(cells, 75)
+    lookout = Lookout(floor, 0.05, (17, 19))
+    _, points, _ = lookout.observe(((29, 30), (34, 30)), lookout.reached())
+    assert_that(
+        (points[:1], (34, 19) in points),
+        equal_to((((49, 19),), True)),
+        "The single ray did not stay behind the wider view in priority",
+    )
+
+
 @pytest.mark.parametrize("row", [30, 31])
 def test_more_floor_reveals_a_view_back_around_the_partition(row: int) -> None:
     """The new frontier admits a direct ray where the old one could not."""
@@ -128,6 +142,37 @@ def test_one_missing_cell_cannot_split_a_diagonal_frontier(column: int) -> None:
         bool(lookout.observe(trail, lookout.reached())[1]),
         equal_to(obj=True),
         "A single gap did not preserve the view of the opening",
+    )
+
+
+def test_a_partly_mapped_sighting_cannot_hide_a_reachable_frontier() -> None:
+    """A narrow mapped slit connects the sighting without a robot-sized view."""
+    cells = partition(0)
+    for y in range(24, 31):
+        cells[75 * y + 26 : 75 * y + 29] = [100, 0, 100]
+    for y in range(30, 34):
+        cells[75 * y + 27 : 75 * y + 46] = [0] * 19
+    floor = Floor(cells, 75)
+    lookout = Lookout(floor, 0.05, (34, 18))
+    _, points, area = lookout.observe(((29, 30), (34, 30)), lookout.reached())
+    assert_that(
+        ((34, 30) in area, points[:1]),
+        equal_to((True, ((49, 19),))),
+        "The thin mapped strip did not preserve the view of the opening",
+    )
+
+
+def test_a_known_cell_between_boundary_segments_keeps_the_opening() -> None:
+    """A single obstacle leaves known floor connecting the boundary."""
+    cells = partition(0)
+    for y in range(24, 30):
+        cells[75 * y + 41 : 75 * y + 64] = [-1] * 23
+    cells[75 * 24 + 60] = 100
+    lookout = Lookout(Floor(cells, 75), 0.05, (17, 19))
+    assert_that(
+        bool(lookout.observe(((29, 30), (34, 30)), lookout.reached())[1]),
+        equal_to(obj=True),
+        "The free cell did not connect the two stretches of the boundary",
     )
 
 

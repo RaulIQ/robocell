@@ -311,14 +311,14 @@ def test_an_invalid_origin_cannot_start_a_walk(
 
 
 def test_a_blocked_first_ray_cannot_hide_a_nearby_view() -> None:
-    """A second clear sightline still reaches the marker."""
+    """A displaced camera needs a wide sightline past the obstacle."""
     cells = strip()
     cells[68 * 24 + 34] = 100
     reason, points, _ = Junction(cells, 68, 0.05, (14, 23)).resolve(
         ((29, 30), (34, 30))
     )
     assert_that(
-        (reason, (34, 19) in points, (35, 19) in points or (33, 19) in points),
+        (reason, (34, 19) in points, (30, 19) in points or (38, 19) in points),
         equal_to(("observation", False, True)),
         "The obstructed centre did not give way to a neighboring view",
     )
@@ -371,8 +371,8 @@ def test_float_map_resolution_cannot_reoffer_a_rejected_neighbor() -> None:
     )
 
 
-def test_a_single_direct_view_leaves_room_for_a_frontier_alternative() -> None:
-    """Keep a view of the opening if navigation rejects a narrow slit."""
+def test_a_narrow_slit_remains_an_alternative_to_the_opening() -> None:
+    """Prefer a wider sightline and retain the slit as another view."""
     cells = strip()
     cells[68 * 24 + 10 : 68 * 24 + 48] = [100] * 38
     cells[68 * 24 + 35] = -1
@@ -380,9 +380,9 @@ def test_a_single_direct_view_leaves_room_for_a_frontier_alternative() -> None:
         ((29, 30), (34, 30))
     )
     assert_that(
-        (points[:1], len(points) > 1),
-        equal_to((((35, 19),), True)),
-        "A direct view did not retain alternatives facing the opening",
+        (points[:1], (35, 19) in points),
+        equal_to((((47, 19),), True)),
+        "The opening did not retain the narrow direct view",
     )
 
 

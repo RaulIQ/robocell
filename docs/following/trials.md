@@ -208,6 +208,44 @@ Both runs failed. Predictive lost the marker again after the capture at
 reported contact with the partition at 16.060 and 16.140 s while the
 robot was slowing down. Follow did not resume again.
 
+### Shorter partition (#289)
+
+The supplemental `short_partition` case shortens the east end of the
+divider by 0.52 m, reducing the distance to the opening by about 2.4 s at
+the configured 0.22 m/s search speed. It keeps both target turns, the
+initial poses, camera profile, lane widths and search deadline. Require
+at least one hidden bend during the first loss. Keep the original
+`partitioned` trial and its two-bend requirement.
+
+Run both modes with seed 284 on fresh maps.
+
+```bash
+docker compose run --rm -T -e ROS_DOMAIN_ID=89 dev bash -ec '
+  source install/setup.bash
+  export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
+  for mode in search predictive; do
+    options=()
+    if [[ $mode == predictive ]]; then options+=(--predictive); fi
+    python -m docs.following.validate --scenario short_partition --seed 284 \
+      --domain "$ROS_DOMAIN_ID" --output "log/short-partition/$mode" \
+      "${options[@]}" || echo "Check $mode"
+  done
+'
+```
+
+In the first pair, Search resumed Follow at 13.480 s and passed with no
+contact. Predictive stopped at 2.820 s when the map revealed a third
+boundary segment. One segment had no reachable observation position.
+The other two had a single known free cell between them next to an
+occupied cell. Treat such neighboring observable segments as one
+frontier when the grid spacing is below 10 cm. Separated openings still
+remain distinct. This grouping leaves the occupied and unknown cells
+intact and does not permit travel through them.
+
+The first pair produced no validated target path in Predictive. Preserve
+the failed outcome and require a verified path through a bend before
+the first fresh capture in subsequent tests.
+
 ## Recessed T
 
 The original robot yaw reached about +0.26 rad on approach at 12 s,

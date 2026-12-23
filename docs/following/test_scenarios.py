@@ -12,6 +12,7 @@ from docs.following.scenarios import (
     expansion,
     home_return,
     manual,
+    short_partition,
     scenarios,
     target_origin,
     trials,
@@ -155,4 +156,13 @@ def test_supplemental_rotations_reuse_the_original_commands_in_a_separate_set() 
             )
         ))),
         "the separate rotation set did not preserve the original trials and commands",
+    )
+
+
+def test_short_partition_keeps_the_original_cube_commands() -> None:
+    original = next(s for s in trials() if s.name == "partitioned")
+    assert_that(
+        short_partition(),
+        equal_to(replace(original, name="short_partition", fixture="short_partition")),
+        "the shorter partition changed the original route or duration",
     )

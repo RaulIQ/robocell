@@ -94,6 +94,7 @@ class _Options:
                 "partitioned",
                 "recessed",
                 "screened",
+                "short_partition",
             ),
             default="workshop",
         )

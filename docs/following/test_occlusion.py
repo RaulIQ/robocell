@@ -10,7 +10,7 @@ from robocell_sim.hardware.implementations.physics.scene import Scene
 
 from docs.following.metrics import Pose, Sample, State
 from docs.following.occlusion import Coverage, Occlusion
-from docs.following.scenarios import trials
+from docs.following.scenarios import short_partition, trials
 
 
 @pytest.mark.parametrize(
@@ -226,8 +226,9 @@ def test_a_second_spin_cannot_be_a_successful_scan() -> None:
     assert_that(bool(result), equal_to(True), "multiple scans did not fail the trial")
 
 
-def test_a_brief_return_before_the_first_turn_does_not_prove_continuity() -> None:
-    scenario = next(s for s in trials() if s.name == "continuous")
+@pytest.mark.parametrize("name", ["continuous", "short_partition"])
+def test_a_brief_return_before_the_first_turn_does_not_prove_continuity(name: str) -> None:
+    scenario = next(s for s in (*trials(), short_partition()) if s.name == name)
     result = Occlusion(scenario, ((-0.9, -0.75, -2.6, -2.0),)).score(
         [
             Sample(
@@ -248,7 +249,7 @@ def test_a_brief_return_before_the_first_turn_does_not_prove_continuity() -> Non
         {"detection": [0.2, 1.8, 2.0], "following": [0.1, 1.9]},
         [],
     )
-    assert_that(result["valid"], equal_to(0), "the loss did not span both bends")
+    assert_that(result["valid"], equal_to(0), "the loss did not span the required bends")
 
 
 def test_a_later_unrecovered_wall_loss_cannot_pass_the_whole_run() -> None:
@@ -365,11 +366,12 @@ def test_spin_reports_must_belong_to_the_active_scan(
     assert_that(result[outcome], equal_to(0), "out-of-order spin events did not fail")
 
 
-def test_partition_leaves_an_initial_sighting_and_two_navigable_lanes() -> None:
+@pytest.mark.parametrize("layout", ["partitioned", "short_partition"])
+def test_partition_leaves_an_initial_sighting_and_two_navigable_lanes(layout: str) -> None:
     model, _ = Scene(
         Path(__file__).parents[2] / "src/robocell_sim/models/waffle_pi",
         False, False, False,
-    )(0.0, "partitioned")
+    )(0.0, layout)
     panel = model.geom("partition")
     inside = model.geom("inside")
     floor = model.geom("south")
