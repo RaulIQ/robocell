@@ -26,6 +26,34 @@ def partition(offset: int) -> list[int]:
     return cells
 
 
+def test_the_first_view_advances_toward_the_only_visible_opening() -> None:
+    """A wall hides the capture from the nearest patch of free floor."""
+    lookout = Lookout(Floor(partition(0), 75), 0.05, (17, 19))
+    _, points, _ = lookout.observe(((29, 30), (34, 30)), lookout.reached())
+    assert_that(
+        points[:1],
+        equal_to(((49, 19),)),
+        "The robot did not advance to the known side of the opening",
+    )
+
+
+@pytest.mark.parametrize("row", [30, 31])
+def test_more_floor_reveals_a_view_back_around_the_partition(row: int) -> None:
+    """The new frontier admits a direct ray where the old one could not."""
+    cells = partition(0)
+    for y, x in enumerate((50, 50, 50, 52, 54, 55, 57, 58), 24):
+        cells[75 * y + x : 75 * y + 64] = [0] * (64 - x)
+    floor = Floor(cells, 75)
+    lookout = Lookout(floor, 0.05, (52, 19))
+    trail = ((29, 30), (34, row))
+    _, points, _ = lookout.observe(trail, lookout.reached())
+    assert_that(
+        [floor.clear(p, trail[-1]) for p in points[:1]],
+        equal_to([True]),
+        "The new map did not reveal the capture from the known side",
+    )
+
+
 @pytest.mark.parametrize("offset", [-1, 0, 1])
 @pytest.mark.parametrize("robot", [(33, 18), (34, 19)])
 def test_the_wall_leaves_an_observation_before_the_opening(
@@ -83,6 +111,23 @@ def test_a_wall_cannot_authorize_travel_to_a_disconnected_view() -> None:
         lookout.observe(((29, 30), (34, 30)), lookout.reached())[1],
         equal_to(()),
         "An unknown gap did not prevent travel",
+    )
+
+
+@pytest.mark.parametrize("column", [60, 61])
+def test_one_missing_cell_cannot_split_a_diagonal_frontier(column: int) -> None:
+    """Two stretches of the same opening border one unseen cell."""
+    cells = partition(0)
+    for y, x in enumerate((50, 50, 52, 53, 55, 56, 58, 59, column, 62, 61), 24):
+        cells[75 * y + x : 75 * y + 64] = [0] * (64 - x)
+    cells[75 * 35 + 62] = 0
+    floor = Floor(cells, 75)
+    lookout = Lookout(floor, 0.05, (48, 19))
+    trail = ((29, 30), (34, 30))
+    assert_that(
+        bool(lookout.observe(trail, lookout.reached())[1]),
+        equal_to(obj=True),
+        "A single gap did not preserve the view of the opening",
     )
 
 

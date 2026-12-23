@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import partial
-from itertools import islice
+from itertools import islice, product
 from math import ceil, dist, sqrt
 from statistics import mean
 from typing import Protocol, final, override
@@ -23,9 +23,10 @@ _SPAN = 0.1
 @final
 @dataclass(frozen=True)
 class _Boundary:
-    """Group boundary cells across neighboring rows and columns."""
+    """Keep connected frontiers intact before selecting target-facing cells."""
 
     _cells: Region
+    _facing: Region
 
     def __iter__(self) -> Iterator[Cells]:
         """Trace diagonal steps on the edge of a visible region."""
@@ -42,14 +43,14 @@ class _Boundary:
                     for v in range(y - 1, y + 2)
                 )
                 pending.difference_update(queue)
-            yield tuple(sorted(group))
+            yield tuple(sorted(group.intersection(self._facing)))
 
 
 class _Visible(Protocol):
     """Test a local view of the forward boundary."""
 
     def along(self, point: Cell) -> int: ...
-    def ahead(self, point: Cell) -> bool: ...
+    def ahead(self, point: Cell, *, toward: bool = False) -> bool: ...
     def boundary(self, reached: Region) -> Cells: ...
     def focus(self, point: Cell, edges: Cells) -> Cells: ...
     def reserve(self, robot: Cell, reached: Region, edges: Cells) -> Cells: ...
@@ -72,7 +73,7 @@ class _Opening(_Visible):
         )
 
     @override
-    def ahead(self, point: Cell) -> bool:
+    def ahead(self, point: Cell, *, toward: bool = False) -> bool:
         x, y = self._trail[-1]
         dx, dy = x - self._trail[0][0], y - self._trail[0][1]
         u, v = point
@@ -85,7 +86,7 @@ class _Opening(_Visible):
             and any(
                 p in self._floor
                 and self._floor.unknown(p)
-                and dist(p, (x, y)) < dist(point, (x, y))
+                and (not toward or dist(p, (x, y)) < dist(point, (x, y)))
                 for p in neighbors
             )
         )
@@ -93,10 +94,11 @@ class _Opening(_Visible):
     @override
     def boundary(self, reached: Region) -> Cells:
         floor = self._floor
-        groups = _Boundary(frozenset(filter(self.ahead, reached)))
+        boundary = frozenset(filter(self.ahead, reached))
+        facing = frozenset(p for p in boundary if self.ahead(p, toward=True))
         openings = [
             cells
-            for cells in groups
+            for cells in _Boundary(boundary, facing)
             if (len(cells) - 1) * self._spacing >= _SPAN
         ]
         if len(openings) != 1:
@@ -124,13 +126,22 @@ class _Opening(_Visible):
         if not edges or last not in floor or not floor.unknown(last):
             return ()
         limit = min(map(self.along, edges))
+        radius = ceil(_SPAN / self._spacing)
+        corners = tuple(product((-radius, radius), repeat=2))
         options = Waypoint(reached, self._spacing).options(edges, frontier=True)
         return tuple(
             point
             for point in options
-            if 0 < self.along(point) < limit
+            if self.along(point) > 0
             and self.along(robot) <= self.along(point)
-            and not floor.clear(point, last)
+            and (
+                all(
+                    floor.clear((point[0] + x, point[1] + y), last)
+                    for x, y in corners
+                )
+                if floor.clear(point, last)
+                else self.along(point) < limit
+            )
             and floor.clear(robot, point, known=True)
             and self.focus(point, edges)
         )
@@ -193,7 +204,7 @@ class Lookout(Overlooking):
             and opening.along(self._robot) <= opening.along(p)
             and opening.focus(p, edges)
         )
-        return direct + indirect + opening.reserve(self._robot, reached, edges)
+        return direct + opening.reserve(self._robot, reached, edges) + indirect
 
     @override
     def approach(self, trail: Cells, reached: Region) -> Cells:

@@ -175,6 +175,39 @@ the grid at 1.46 s both the robot and the cube were in unknown cells.
 The valid physical gap gives no guarantee of map coverage for a
 prediction.
 
+### Frontier observations in partitioned (#289)
+
+The original Predictive run at `bcb088b` lost ID 0 at 0.924 s. The last
+observation still occupied an unknown cell at 16.8 s. The 16 s search
+expired without a validated target path.
+
+When a wall hides the last sighting, Predictive now prefers a reachable
+view near the single forward opening over a closer view along the wall.
+It groups the connected boundary before selecting the cells facing the
+sighting. Once the map grows, a view back around the wall requires clear
+rays from its centre and four surrounding points. Only the camera rays
+can cross unknown cells. The robot goal still needs known free floor.
+
+The [seed 284 protocol](protocol.md) was applied to the `partitioned`
+pair on `b911ee2` with the local #289 changes. Search lost ID 0 at
+0.940 s and timed out without contact. Predictive lost it at 0.912 s.
+Its observation goals in metres in the map frame advanced from
+(1.20, −0.25) to (1.95, −0.25) at 3.120 s and (2.45, 0.05) at 13.420 s.
+The camera detected ID 0 again at 13.628 s and Follow resumed at 13.700 s.
+The last sighting remained unmapped during the loss. Neither bend entered
+a validated forecast before the return.
+
+| Bend | Cube passed (s) | First known map cell (s) | Robot passed |
+| --- | ---: | ---: | --- |
+| First | 6.914 | 14.520 | No |
+| Second | 11.918 | 15.620 | No |
+
+Both runs failed. Predictive lost the marker again after the capture at
+15.396 s. The motion fit had a maximum residual of 4.7 cm against the
+3 cm limit. The velocity command reached zero at 15.980 s. The simulator
+reported contact with the partition at 16.060 and 16.140 s while the
+robot was slowing down. Follow did not resume again.
+
 ## Recessed T
 
 The original robot yaw reached about +0.26 rad on approach at 12 s,
