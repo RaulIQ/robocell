@@ -370,6 +370,28 @@ The geometry test now uses the recorded pose near 4 s (−1.85, −2.47,
 0.16 rad), with the target at (−0.10, −2.20). It still requires a clear
 initial ray and unchanged navigable lane widths.
 
+On `f47e990`, both recordings in the calibrated scene were valid and
+contact-free. Search lost ID 0 at 2.436 s and expired at 18.436 s.
+Predictive lost ID 0 at 2.368 s, recovered it at 14.540 s and resumed
+Follow at 14.660 s, before the 18.368 s deadline. Both turns were hidden
+in the first loss. Predictive lost track again at 15.288 s and held with
+the last capture in an occupied cell. Both trials failed the complete
+recovery gate. Neither generated a validated target path.
+
+| Bend | Cube passed (s) | First known map cell (s) | Validated path before return |
+| --- | ---: | ---: | --- |
+| First | 6.878 | 15.360 | No |
+| Second | 11.898 | Unobserved | No |
+
+At 3.800 s, the last capture was in unknown cell (41, 30). On its near
+side the recorded grid contained separate observable frontier groups
+at x = 26–29 and x = 32–40. The forward boundary extended from x = 48
+to x = 63. The selected observations advanced toward that forward
+boundary, and the last capture remained unknown through the first
+fresh return. The longer initial observation did not establish the
+required known start or a traversable area through the first bend
+before the cube reappeared.
+
 ## Recessed T
 
 The original robot yaw reached about +0.26 rad on approach at 12 s,
