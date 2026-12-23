@@ -319,3 +319,23 @@ def test_a_gap_cannot_extend_the_last_shift_window() -> None:
         equal_to((*history[-1], (0.0, 0.0), False)),
         "An observation gap did not invalidate the estimated shift",
     )
+
+
+@pytest.mark.parametrize(
+    ("gap", "index"),
+    [(500_000_000, 0), (500_000_001, 1), (0, 1), (-1, 1)],
+)
+def test_a_continuous_trail_retains_only_the_last_unbroken_captures(
+    gap: int, index: int
+) -> None:
+    """The observation direction must use the same time window as the map."""
+    history = (
+        (10, (1.9, 0.2)),
+        (10 + gap, (1.4, 0.2)),
+        (500_000_010 + gap, (1.6, 0.2)),
+    )
+    assert_that(
+        Motion(history).continuous(),
+        equal_to(history[index:]),
+        "A capture gap did not bound the continuous trail",
+    )

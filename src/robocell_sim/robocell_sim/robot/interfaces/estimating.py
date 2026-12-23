@@ -14,6 +14,10 @@ class Estimating(Protocol):
         """Supply capture ns, position in m, velocity in m/s and validity."""
         ...
 
+    def continuous(self) -> History:
+        """Keep all consecutive captures since the most recent interruption."""
+        ...
+
     def recent(self) -> History:
         """Isolate the latest movement uninterrupted by loss."""
         ...

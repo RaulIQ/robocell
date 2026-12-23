@@ -36,18 +36,27 @@ class Motion(Estimating):
         return *valid[-1], velocity, velocity != (0.0, 0.0)
 
     @override
-    def recent(self) -> History:
-        for index in reversed(range(len(self._history) - 1)):
-            stamp, point = self._history[index]
-            if not 0 < self._history[index + 1][0] - stamp <= OBSERVATION[-1]:
+    def continuous(self) -> History:
+        start = 0
+        for index in reversed(range(1, len(self._history))):
+            gap = self._history[index][0] - self._history[index - 1][0]
+            if not 0 < gap <= OBSERVATION[-1]:
+                start = index
                 break
-            end, last = self._history[-1]
+        return self._history[start:]
+
+    @override
+    def recent(self) -> History:
+        history = self.continuous()
+        for index in reversed(range(len(history) - 1)):
+            stamp, point = history[index]
+            end, last = history[-1]
             if (
-                len(self._history) - index >= _MIN_CAPTURES
+                len(history) - index >= _MIN_CAPTURES
                 and end - stamp >= _MIN_SPAN
                 and dist(point, last) >= _MIN_TRAVEL
             ):
-                return self._history[index:]
+                return history[index:]
         return ()
 
     @override
