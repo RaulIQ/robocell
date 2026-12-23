@@ -1,5 +1,43 @@
 # Hidden marker fixtures
 
+## Current plan for Predictive (#289)
+
+1. Establish following by prediction with a complete, fixed occupancy
+   map of the scene. The map contains the static workshop geometry and
+   is available before the first capture. Use the real target detector,
+   odometry, NavFn and navigation controller. Run Predictive alone.
+2. Start with a hidden turn and then exercise consecutive turns.
+   Record the validated target path before reacquisition, predicted
+   position error, the robot's motion during loss, recovery time and
+   contacts. Require safe travel and resumed Follow within the existing
+   16 s deadline. Review the results with the project owner.
+3. Resume work on progressive map construction after the complete-map
+   following behaviour is accepted. Repeat the accepted experiments
+   with partial maps and live SLAM, adding frontier observations and
+   prediction updates as the map expands.
+
+The experiments below retain the previous clean-map work for reference.
+
+For the first stage use `--full-map --predictive`. The validator
+rasterizes the static MJCF walls at 5 cm resolution within the fixture's
+declared prop bounds. The map origin is registered to the initial
+odometry pose. The robot uses wheel and gyro odometry with a fixed
+map-to-odom transform. RTAB-Map and RGB-D odometry are disabled for
+this controlled experiment. Every published map has identical occupancy
+and geometry.
+
+```bash
+docker compose run --rm -T -e ROS_DOMAIN_ID=89 dev bash -ec '
+  source install/setup.bash
+  export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
+  python -m docs.following.validate --scenario bends_1 --predictive \
+    --full-map --seed 284 --domain "$ROS_DOMAIN_ID" \
+    --output log/289/full-map-bends-1
+'
+```
+
+## Earlier clean-map protocol
+
 Run Search on the verified checkout first. Use seed 284 once per row and
 a fresh output root. Each call starts a separate simulation and a new
 RTAB-Map database. Keep unsuccessful runs and invalid trials.

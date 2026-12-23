@@ -336,6 +336,20 @@ def test_predictive_launch_keeps_the_search_control_unchanged() -> None:
     )
 
 
+def test_predictive_can_launch_with_an_externally_supplied_map() -> None:
+    assert_that(
+        [
+            option for option in launch(
+                trials()[0], 284, False, slam=True, predictive=True,
+                full_map=True, visual_fusion=True,
+            )
+            if option.startswith(("slam:=", "predictive:=", "full_map:=", "visual_fusion:="))
+        ],
+        equal_to(["predictive:=true", "full_map:=true", "slam:=true", "visual_fusion:=false"]),
+        "The fixed map did not retain map-based prediction with wheel odometry",
+    )
+
+
 def test_travel_starts_the_operator_cancel_clock_only_for_a_goal() -> None:
     evidence = collector(trials()[0])
     audit = Audit(evidence, [], lambda: 0.0, Clock())

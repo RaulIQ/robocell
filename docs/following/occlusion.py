@@ -19,6 +19,25 @@ from docs.following.scenarios import Scenario
 Box = tuple[float, float, float, float]
 
 
+def fixture(scenario: Scenario) -> mujoco.MjModel:
+    directory = (
+        Path(get_package_share_directory("robocell_sim")) / "models/waffle_pi"
+    )
+    return mujoco.MjModel.from_xml_path(str(directory / f"{scenario.fixture}.xml"))
+
+
+def walls(model: mujoco.MjModel) -> tuple[Box, ...]:
+    return tuple(
+        (x - w, x + w, y - h, y + h)
+        for i, (x, y, z) in enumerate(model.geom_pos)
+        for w, h, depth in (model.geom_size[i],)
+        if model.geom_bodyid[i] == 0
+        and model.geom_type[i] == mujoco.mjtGeom.mjGEOM_BOX
+        and z - depth <= 0.05
+        and z + depth >= 0.11
+    )
+
+
 @final
 @dataclass(frozen=True)
 class Occlusion:
@@ -136,6 +155,8 @@ class Occlusion:
         samples: list[Sample],
         events: dict[str, list[float]],
         trace: list[dict[str, object]],
+        *,
+        full_map: bool = False,
     ) -> dict[str, float]:
         """Match physical wall crossings to gaps between fresh RGB captures."""
         detections = self.captures(events, trace)
@@ -185,9 +206,9 @@ class Occlusion:
             return result
         if name in {"short_partition", "middle_partition", "late_partition"} and not result["episode_1_bends"]:
             return result
-        if name in {"continuous", "partitioned"} or (
+        if not full_map and (name in {"continuous", "partitioned"} or (
             name.startswith("bends_") and len(self._scenario.route) > 2
-        ):
+        )):
             later = [
                 coverage.known(capture, (x, y))
                 for x, y, _ in self._scenario.route[1:-1]
@@ -271,22 +292,7 @@ class Occlusion:
     @classmethod
     def workshop(cls, scenario: Scenario) -> "Occlusion":
         """Read only fixed wall boxes at marker height from the selected MJCF."""
-        directory = (
-            Path(get_package_share_directory("robocell_sim")) / "models/waffle_pi"
-        )
-        model = mujoco.MjModel.from_xml_path(str(directory / f"{scenario.fixture}.xml"))
-        return cls(
-            scenario,
-            tuple(
-                (x - w, x + w, y - h, y + h)
-                for i, (x, y, z) in enumerate(model.geom_pos)
-                for w, h, depth in (model.geom_size[i],)
-                if model.geom_bodyid[i] == 0
-                and model.geom_type[i] == mujoco.mjtGeom.mjGEOM_BOX
-                and z - depth <= 0.05
-                and z + depth >= 0.11
-            ),
-        )
+        return cls(scenario, walls(fixture(scenario)))
 
     def failures(self, metrics: dict[str, float]) -> list[str]:
         """Apply the declared outcome independently of fixture validity."""
