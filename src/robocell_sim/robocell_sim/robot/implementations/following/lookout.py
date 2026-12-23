@@ -1,9 +1,9 @@
 """Robot-side views of a partially observed corridor."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from functools import partial
-from itertools import islice
+from itertools import islice, product
 from math import ceil, dist, sqrt
 from statistics import mean
 from typing import Protocol, final, override
@@ -15,20 +15,23 @@ from robocell_sim.robot.interfaces.resolving import Cells, Choice
 from robocell_sim.robot.interfaces.space import Cell, Space
 
 _INSCRIBED = 0.134
-_SEPARATION = 0.2
+_SEPARATION = 0.200001
+_BUDGET = 12_000
+_SIDES = ((-1, 0), (1, 0), (0, -1), (0, 1))
 _HORIZON = 1.5
 _SPAN = 0.1
 
 
 @final
 @dataclass(frozen=True)
-class _Boundary:
-    """Group boundary cells across neighboring rows and columns."""
+class _Components:
+    """Group neighboring cells without crossing missing floor."""
 
     _cells: Region
+    _steps: Cells
 
-    def __iter__(self) -> Iterator[Cells]:
-        """Trace diagonal steps on the edge of a visible region."""
+    def __iter__(self) -> Iterator[Region]:
+        """Permit diagonal adjacency only on the edge of a visible region."""
         pending = set(self._cells)
         while pending:
             queue = {pending.pop()}
@@ -36,13 +39,10 @@ class _Boundary:
             while queue:
                 group.update(queue)
                 queue = pending.intersection(
-                    (u, v)
-                    for x, y in queue
-                    for u in range(x - 1, x + 2)
-                    for v in range(y - 1, y + 2)
+                    (x + dx, y + dy) for x, y in queue for dx, dy in self._steps
                 )
                 pending.difference_update(queue)
-            yield tuple(sorted(group))
+            yield frozenset(group)
 
 
 class _Visible(Protocol):
@@ -93,7 +93,10 @@ class _Opening(_Visible):
     @override
     def boundary(self, reached: Region) -> Cells:
         floor = self._floor
-        groups = _Boundary(frozenset(filter(self.ahead, reached)))
+        groups = _Components(
+            frozenset(filter(self.ahead, reached)),
+            tuple(product(range(-1, 2), range(-1, 2))),
+        )
         openings = [
             cells
             for cells in groups
@@ -101,7 +104,7 @@ class _Opening(_Visible):
         ]
         if len(openings) != 1:
             return ()
-        edges = openings[0]
+        edges = tuple(sorted(openings[0]))
         return (
             edges if any(floor.clear(p, self._trail[-1]) for p in edges) else ()
         )
@@ -138,6 +141,59 @@ class _Opening(_Visible):
 
 @final
 @dataclass(frozen=True)
+class _Approach:
+    """Keep the full footprint before the observed entrance."""
+
+    _floor: Space
+    _spacing: float
+    _robot: Cell
+    _trail: Cells
+
+    def __call__(self, points: Iterable[Cell]) -> Iterator[Cell]:
+        """Require known sightlines to the observation and the capture."""
+        trail = self._trail
+        floor = self._floor
+        last = trail[-1]
+        axis = _Opening(floor, self._spacing, trail)
+        depth = abs(last[0] - trail[0][0]) + abs(last[1] - trail[0][1])
+        limit = axis.along(trail[0]) - ceil(0.19 / self._spacing) * depth
+        return (
+            p
+            for p in points
+            if dist(p, last) * self._spacing <= _HORIZON
+            and axis.along(self._robot) <= axis.along(p) <= limit
+            and (
+                p == self._robot
+                or (
+                    dist(p, last) < dist(self._robot, last)
+                    and dist(p, trail[0]) < dist(self._robot, trail[0])
+                )
+            )
+            and floor.clear(p, last, known=True)
+            and floor.clear(self._robot, p, known=True)
+        )
+
+
+@final
+@dataclass(frozen=True)
+class _Separated:
+    """Keep alternatives beyond the radius retired by a single refusal."""
+
+    _spacing: float
+
+    def __call__(self, points: Iterable[Cell]) -> Iterator[Cell]:
+        """Offer distinct positions in their original order."""
+        choices: list[Cell] = []
+        for point in points:
+            if all(
+                dist(point, p) * self._spacing > _SEPARATION for p in choices
+            ):
+                choices.append(point)
+                yield point
+
+
+@final
+@dataclass(frozen=True)
 class Lookout(Overlooking):
     """Observe the last sighting or a forward frontier without entering it."""
 
@@ -164,7 +220,7 @@ class Lookout(Overlooking):
             if seeds
             else ()
         )
-        area = frozenset(cell for cell, _ in islice(walk, 12000))
+        area = frozenset(cell for cell, _ in islice(walk, _BUDGET))
         return area if area.issuperset(seeds) else frozenset()
 
     @override
@@ -196,43 +252,46 @@ class Lookout(Overlooking):
         return direct + indirect + opening.reserve(self._robot, reached, edges)
 
     @override
-    def approach(self, trail: Cells, reached: Region) -> Cells:
-        floor = self._floor
-        last = trail[-1]
-        axis = _Opening(floor, self._spacing, trail)
-        depth = abs(last[0] - trail[0][0]) + abs(last[1] - trail[0][1])
-        limit = axis.along(trail[0]) - ceil(0.19 / self._spacing) * depth
-        return tuple(
-            p
-            for p in Waypoint(reached, self._spacing).options(
-                (last,), frontier=True
-            )
-            if axis.along(self._robot) <= axis.along(p) <= limit
-            and (
-                p == self._robot
-                or (
-                    dist(p, last) < dist(self._robot, last)
-                    and dist(p, trail[0]) < dist(self._robot, trail[0])
-                )
-            )
-            and floor.clear(p, last, known=True)
-            and floor.clear(self._robot, p, known=True)
+    def reserve(self, trail: Cells, reached: Region) -> Cells:
+        if (
+            not trail
+            or dist(trail[0], trail[-1]) * self._spacing < _SPAN
+            or len(reached) > _BUDGET
+        ):
+            return ()
+        footprint = Waypoint(reached, self._spacing)
+        radius = ceil(0.19 / self._spacing)
+        centres = frozenset(p for p in reached if footprint.fits(p, radius))
+        connected = next(
+            (
+                group
+                for group in _Components(centres, _SIDES)
+                if self._robot in group
+            ),
+            frozenset(),
         )
+        options = sorted(connected, key=partial(dist, trail[-1]))
+        views = _Approach(self._floor, self._spacing, self._robot, trail)(
+            options
+        )
+        return tuple(islice(_Separated(self._spacing)(views), 3))
 
     @override
     def observe(
         self, trail: Cells, reached: Region, *, approach: bool = False
     ) -> Choice:
-        choices: list[Cell] = []
-        options = self.approach if approach else self.views
-        for point in options(trail, reached):
-            if all(
-                round(dist(point, p) * self._spacing, 6) > _SEPARATION
-                for p in choices
-            ):
-                choices.append(point)
+        options: Iterable[Cell]
+        if approach:
+            options = _Approach(self._floor, self._spacing, self._robot, trail)(
+                Waypoint(reached, self._spacing).options(
+                    (trail[-1],), frontier=True
+                )
+            )
+        else:
+            options = self.views(trail, reached)
+        choices = tuple(_Separated(self._spacing)(options))
         return (
-            ("observation", tuple(choices), reached)
+            ("observation", choices, reached)
             if choices
             else ("unknown", (), frozenset())
         )

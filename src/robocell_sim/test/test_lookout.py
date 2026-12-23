@@ -1,6 +1,7 @@
 """Stand on the observed side of an opening after nearby views fail."""
 
-from math import atan2
+from itertools import combinations
+from math import atan2, dist
 
 import pytest
 from hamcrest import assert_that, equal_to
@@ -121,4 +122,102 @@ def test_a_robot_at_the_opening_cannot_reverse_after_a_rejection() -> None:
         (reason, points),
         equal_to(("observation", ((49, 19),))),
         "An earlier view did not stay behind the current observation",
+    )
+
+
+def bend() -> list[int]:
+    """Place a sightline through a slit and an obstacle beside the approach."""
+    cells = [100] * (91 * 64)
+    for y in range(15, 30):
+        cells[91 * y + 12 : 91 * y + 65] = [0] * 53
+    cells[91 * 30 + 54 : 91 * 30 + 62] = [0] * 8
+    for y in range(31, 53):
+        cells[91 * y + 49 : 91 * y + 81] = [0] * 32
+    cells[91 * 27 + 35] = 100
+    return cells
+
+
+def test_a_safe_detour_still_permits_a_more_distant_view() -> None:
+    """The footprint can pass a pillar by moving two rows off the camera ray."""
+    lookout = Lookout(Floor(bend(), 91), 0.05, (27, 24))
+    assert_that(
+        lookout.reserve(((65, 46), (73, 47)), lookout.reached()),
+        equal_to(((58, 25), (53, 25))),
+        "The pillar did not leave the two distant views accessible",
+    )
+
+
+def test_a_clear_ray_cannot_cross_a_narrow_doorway_with_the_robot() -> None:
+    """A slit passes the camera ray but separates the clear floor centres."""
+    cells = bend()
+    for y in range(15, 22):
+        cells[91 * y + 43] = 100
+    lookout = Lookout(Floor(cells, 91), 0.05, (27, 24))
+    assert_that(
+        lookout.reserve(((65, 46), (73, 47)), lookout.reached()),
+        equal_to(()),
+        "The doorway did not prevent entry into a disconnected room",
+    )
+
+
+@pytest.mark.parametrize("occupancy", [-1, 100])
+def test_the_reserve_requires_a_confirmed_robot_start(occupancy: int) -> None:
+    """A nearby known cell cannot stand in for the robot after an abort."""
+    cells = bend()
+    cells[91 * 24 + 27] = occupancy
+    lookout = Lookout(Floor(cells, 91), 0.05, (27, 24))
+    assert_that(
+        lookout.reserve(((65, 46), (73, 47)), lookout.reached()),
+        equal_to(()),
+        "The unsupported start did not prevent a second approach",
+    )
+
+
+def test_the_observation_reserve_cannot_enter_the_observed_arm() -> None:
+    """The square footprint remains before the first confirmed capture."""
+    lookout = Lookout(Floor([0] * (91 * 40), 91), 0.05, (27, 19))
+    points = lookout.reserve(((65, 19), (73, 19)), lookout.reached())
+    first = 65
+    radius = 4
+    horizon = 30
+    assert_that(
+        (
+            len(points),
+            all(
+                x + radius <= first and dist((x, y), (73, 19)) <= horizon
+                for x, y in points
+            ),
+            all(dist(p, q) > radius for p, q in combinations(points, 2)),
+        ),
+        equal_to((3, True, True)),
+        "The reserve did not stop at three separated views before the arm",
+    )
+
+
+@pytest.mark.parametrize(
+    "trail", [(), ((65, 19),), ((65, 19), (65, 19)), ((65, 19), (73, 19))]
+)
+def test_a_robot_past_the_approach_cannot_get_an_earlier_reserve(
+    trail: tuple[tuple[int, int], ...],
+) -> None:
+    """No new viewpoint can reverse the robot or assume an entrance."""
+    lookout = Lookout(Floor([0] * (91 * 40), 91), 0.05, (69, 11))
+    assert_that(
+        lookout.reserve(trail, lookout.reached()),
+        equal_to(()),
+        "The earlier approach did not stay behind the robot",
+    )
+
+
+@pytest.mark.parametrize("column", [40, 69])
+def test_no_reserve_ray_can_cross_an_unknown_cell(column: int) -> None:
+    """A reachable view still needs known sightlines from each end."""
+    cells = [0] * (91 * 88)
+    for y in range(6, 82):
+        cells[91 * y + column] = -1
+    lookout = Lookout(Floor(cells, 91), 0.05, (27, 44))
+    assert_that(
+        lookout.reserve(((65, 44), (73, 44)), lookout.reached()),
+        equal_to(()),
+        "The break in map coverage did not prevent an unsupported observation",
     )
