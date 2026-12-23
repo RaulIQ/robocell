@@ -105,3 +105,17 @@ forecasts forward or reconstruct estimates after a return.
 
 Publish every outcome, valid paired counts and distributions with example
 traces. Distinguish missing evidence from measured zero.
+
+### Recording details
+
+Apply the recovery window in integer simulation nanoseconds. For the
+diagnostic bend table use the same geometric thresholds on stamped
+target truth. Keep the #284 verdict from the original sample stream.
+Associate each path with its own loss number and return time, even when
+the target traverses the bend during a different loss. Keep incomplete
+recordings as rows with a reason. Without evidence beyond passive + 1 s
+or positive evidence of renewed Follow leave the restart field empty.
+Lease cancellations are requests observed during a Predictive reservation
+and may include release of ordinary Follow. Search has no reservation.
+Navigation terminals include all action IDs through shutdown. Identify
+the owner and timing separately before attributing a cancellation.

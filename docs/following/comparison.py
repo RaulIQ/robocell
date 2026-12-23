@@ -62,6 +62,11 @@ def progress(route: tuple[Point, ...], point: Point) -> float:
     return min(candidates)[1]
 
 
+def active(stamp: int, beginning: int, last: float, stop: float) -> bool:
+    """Compare message stamps in nanoseconds at both window boundaries."""
+    return round(last * 1e9) + 500_000_000 <= stamp - beginning < round(stop * 1e9)
+
+
 def bins(last: int, stop: int, stamps: list[int]) -> Iterator[int]:
     """Take at most one estimate per complete hidden 100 ms interval."""
     for end in range(last + 600_000_000, stop + 1, 100_000_000):
@@ -120,7 +125,7 @@ def aligned(trace: list[dict], samples: list[Sample], start: float, truth: dict)
         base, local, cube = between(robot, time), between(odom, time), between(truth, time)
         if base and local and cube:
             transform = data["map_from_odom"], local, base
-            yield data, time - start, transform, cube
+            yield data, transform, cube
 
 
 def bends(
@@ -148,8 +153,13 @@ def bends(
         entered = min(
             (t for t, path in paths if turns(route[index], point, end, path)), default=math.inf
         )
+        episode = next((i for i, (a, b) in enumerate(gaps, 1) if a < entered < b), 0)
         rows.append(
             {
+                "path_loss": episode or "",
+                "path_return_s": gaps[episode - 1][1]
+                if episode and math.isfinite(gaps[episode - 1][1])
+                else "",
                 "bend": index + 1,
                 "mapped": mapped,
                 "path": entered if math.isfinite(entered) else "",
@@ -177,7 +187,11 @@ def metrics(scenario: Scenario, folder: Path) -> tuple[dict, list[dict]]:
     result = json.loads((folder / "outcome.json").read_text())
     with (folder / "navigation.jsonl").open() as stream:
         trace = [json.loads(line) for line in stream]
-    start = next(p["time"] for p in trace if p["event"] == "start")
+    starts = [p["time"] for p in trace if p["event"] == "start"]
+    if len(starts) != 1 or not samples:
+        raise ValueError("Missing or ambiguous scenario start or robot samples")
+    start = starts[0]
+    beginning = round(start * 1e9)
     trial = Occlusion.workshop(scenario)
     gaps = trial.gaps(trial.captures(events, trace), samples)
     route = (target_origin(scenario)[:2], *(point[:2] for point in scenario.route))
@@ -185,6 +199,9 @@ def metrics(scenario: Scenario, folder: Path) -> tuple[dict, list[dict]]:
     truth = {
         p["data"]["stamp_ns"] / 1e9: p["data"]["world"] for p in trace if p["event"] == "truth"
     }
+    crossings = trial.crossings(
+        ((round(t * 1e9) - beginning) / 1e9, x, y) for t, (x, y) in sorted(truth.items())
+    )
     estimates = list(aligned(trace, samples, start, truth))
     paths, errors, distances, clearances = [], [], [], []
     missing = wrong = 0
@@ -193,12 +210,12 @@ def metrics(scenario: Scenario, folder: Path) -> tuple[dict, list[dict]]:
         stop = min(seen, last + 16, samples[-1].moment, *events["cancel"])
         stamp = round((last + start) * 1e9)
         forecasts = {}
-        for data, time, transform, cube in estimates:
-            if data["capture_ns"] != stamp or not last + 0.5 <= time < stop:
+        for data, transform, cube in estimates:
+            if data["capture_ns"] != stamp or not active(data["stamp_ns"], beginning, last, stop):
                 continue
             path = [register(point, *transform) for point in data["path"]]
             if path:
-                paths.append((time, path))
+                paths.append(((data["stamp_ns"] - beginning) / 1e9, path))
             for x, y in path:
                 clearances.append(
                     min(
@@ -244,7 +261,7 @@ def metrics(scenario: Scenario, folder: Path) -> tuple[dict, list[dict]]:
         "clearance": min(clearances, default=""),
         "wrong": wrong,
     } | actions(trace, samples, events, scenario.name, result), bends(
-        route, trial.turns(samples), trace, gaps, robot, paths
+        route, crossings, trace, gaps, robot, paths
     )
 
 
@@ -263,24 +280,22 @@ def actions(
         uid: status for p in trace if p["event"] == "navigation" for uid, status in p["data"]
     }
     reasons = [p["data"]["reason"] for p in reports]
+    settled = [t for t in passive if samples and samples[-1].moment >= t + 1]
+    restarted = any(t >= p for t in events.get("following", ()) for p in passive)
     return {
         "contacts": len(events["contact"]),
         "scans": len(spins),
         "extra": max(0, len(spins) - int(allowed)),
         "expired": len(events["expired"]),
         "passive": int(result.get("passive", 0)),
-        "restart": int(
-            any(
-                not stationary(samples, t + 1)
-                or any(time >= t for time in events.get("following", ()))
-                for t in passive
-            )
-        ),
+        "restart": int(restarted or any(not stationary(samples, t + 1) for t in settled))
+        if restarted or settled
+        else "",
         "plans": len(plans),
         "cancel": " ".join(map(str, events["cancel"])),
         "spin_status": " ".join(map(str, spins.values())),
         "spin_cancel": reasons.count("spin_cancel"),
-        "travel_cancel": reasons.count("cancel"),
+        "lease_cancel": reasons.count("cancel") if reports else "",
         "refused": reasons.count("refused") + reasons.count("spin_refused"),
         "nav_canceled": sum(status == 5 for status in navigation.values()),
     }
@@ -291,13 +306,17 @@ def replay(root: Path) -> None:
     rows, turns = [], []
     for scenario in trials():
         for mode in ("search", "predictive"):
-            data, crossings = metrics(scenario, root / scenario.name / mode / scenario.name)
+            try:
+                data, crossings = metrics(scenario, root / scenario.name / mode / scenario.name)
+            except (FileNotFoundError, ValueError, KeyError) as error:
+                data, crossings = {"verdict": "incomplete", "error": str(error)}, []
             key = {"scenario": scenario.name, "mode": mode}
             rows.append(key | data)
             turns.extend(key | bend for bend in crossings)
     for name, table in (("pairs", rows), ("bends", turns)):
         with (root / f"{name}.csv").open("w") as stream:
-            writer = csv.DictWriter(stream, fieldnames=table[0])
+            columns = dict.fromkeys(k for row in table for k in row)
+            writer = csv.DictWriter(stream, fieldnames=columns, lineterminator="\n")
             writer.writeheader()
             for row in table:
                 writer.writerow(

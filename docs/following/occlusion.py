@@ -3,6 +3,7 @@
 import base64
 import math
 import zlib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -50,22 +51,25 @@ class Occlusion:
 
     def turns(self, samples: list[Sample]) -> tuple[float, ...]:
         """Require an ordered approach and departure along each outgoing leg."""
+        return self.crossings((s.moment, s.state.target.x, s.state.target.y) for s in samples)
+
+    def crossings(self, positions: Iterable[tuple[float, float, float]]) -> tuple[float, ...]:
+        """Apply the same bend geometry to any ordered world trajectory."""
         crossings = []
-        pending = iter(samples)
+        pending = iter(positions)
         for (x, y, _), (east, north, _) in pairwise(self._scenario.route):
             if not any(
-                math.hypot(s.state.target.x - x, s.state.target.y - y) < 0.08
-                for s in pending
+                math.hypot(a - x, b - y) < 0.08 for _, a, b in pending
             ):
                 break
             dx, dy = east - x, north - y
             length = math.hypot(dx, dy)
-            for s in pending:
-                u, v = s.state.target.x - x, s.state.target.y - y
+            for moment, a, b in pending:
+                u, v = a - x, b - y
                 if (u * dx + v * dy) / length >= 0.1 and abs(
                     u * dy - v * dx
                 ) / length <= 0.1:
-                    crossings.append(s.moment)
+                    crossings.append(moment)
                     break
         return tuple(crossings)
 
