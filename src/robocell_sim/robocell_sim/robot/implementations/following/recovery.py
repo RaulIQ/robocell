@@ -1,7 +1,7 @@
 """Progress from one camera capture through successive mapped passages."""
 
 from dataclasses import dataclass
-from math import ceil, cos, dist, remainder, sin, tau
+from math import atan2, ceil, cos, dist, remainder, sin, tau
 from typing import Protocol, final, override
 
 from robocell_sim.robot.implementations.following.clearance import Clearance
@@ -14,6 +14,7 @@ from robocell_sim.robot.implementations.following.motion import Motion
 from robocell_sim.robot.implementations.following.settled import Settled
 from robocell_sim.robot.implementations.following.waypoint import Waypoint
 from robocell_sim.robot.interfaces.estimating import Estimate
+from robocell_sim.robot.interfaces.forecasting import Goal
 from robocell_sim.robot.interfaces.predicting import Episode
 from robocell_sim.robot.interfaces.recovering import (
     Decision,
@@ -110,7 +111,7 @@ class Recovery(_Recovery):
         ):
             reason = "stationary"
         else:
-            return step.survey(version, mapping, motion, track[1])
+            return step.survey(version, mapping, motion, track)
         return step.hold(version, reason)
 
 
@@ -137,7 +138,7 @@ class _Transition(Protocol):
         version: Version,
         mapping: Snapshot,
         motion: Estimate,
-        trail: Trail,
+        track: Track,
     ) -> tuple[Loss, Decision]: ...
     def hold(self, version: Version, reason: str) -> tuple[Loss, Decision]: ...
     def renew(self, version: Version, scene: Scene) -> Version: ...
@@ -169,18 +170,23 @@ class _Step(_Transition):
         version: Version,
         mapping: Snapshot,
         motion: Estimate,
-        trail: Trail,
+        track: Track,
     ) -> tuple[Loss, Decision]:
         scene, robot, _ = mapping
         renewed = self.renew(version, scene)
         reason, points, _ = scene[2]
         if not points or not motion:
             return self.hold(renewed, reason)
-        choice = _Choice(renewed[1] or scene, robot, self._travel)
+        choice = _Choice(
+            renewed[1] or scene,
+            robot,
+            self._travel,
+            Motion(track[0]).continuous()[0][1],
+        )
         return self.advance(
             renewed,
             choice,
-            choice.model(motion, trail, self._timing[1]),
+            choice.model(motion, track[1], self._timing[1]),
             points,
         )
 
@@ -320,6 +326,7 @@ class _Choice(_Selection):
     _scene: Scene
     _robot: Point
     _travel: Travel
+    _first: Point
 
     @override
     def intent(self) -> tuple[str, Point]:
@@ -354,14 +361,10 @@ class _Choice(_Selection):
             else ()
         )
         goal = forecast[1] if forecast else ()
-        if mode == "observation" or (
-            mode == "frontier" and forecast and forecast[2] > 0
-        ):
-            goal = model.inspect(
-                point,
-                origin,
-                visible=mode == "observation" and reach.visible(point, origin),
-            )
+        if mode == "observation":
+            goal = reach.observe(model, point, self._first)
+        elif mode == "frontier" and forecast and forecast[2] > 0:
+            goal = model.inspect(point, origin, visible=False)
         chosen = model.choose(self._travel[1], goal, reach)
         return (
             mode if chosen else reason,
@@ -374,7 +377,9 @@ class _Choice(_Selection):
 class _Reachable(Protocol):
     """Reuse the known floor beneath the robot and check camera rays."""
 
-    def visible(self, start: Point, end: Point) -> bool: ...
+    def observe(
+        self, model: Continuation, point: Point, first: Point
+    ) -> Goal: ...
     def __call__(self, point: Point) -> bool: ...
 
 
@@ -387,9 +392,23 @@ class _Reach(_Reachable):
     _robot: Point
 
     @override
-    def visible(self, start: Point, end: Point) -> bool:
-        (cells, width, _, _), (_, _, cell, _), _ = self._scene
-        return Floor(cells, width).clear(cell(start), cell(end))
+    def observe(self, model: Continuation, point: Point, first: Point) -> Goal:
+        (cells, width, spacing, _), (forward, _, cell, last), (_, _, area) = (
+            self._scene
+        )
+        floor = Floor(cells, width)
+        position = cell(point)
+        if floor.clear(position, cell(last)):
+            return model.inspect(point, last, visible=True)
+        trail = cell(forward(first)), cell(last)
+        focus = Lookout(floor, spacing, cell(self._robot)).focus(
+            position, trail, area
+        )
+        return (
+            (point, atan2(focus[0][1] - position[1], focus[0][0] - position[0]))
+            if focus
+            else ()
+        )
 
     @override
     def __call__(self, point: Point) -> bool:

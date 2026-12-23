@@ -4,11 +4,11 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import final, override
 
-from robocell_sim.robot.implementations.detection.recent import OBSERVATION
 from robocell_sim.robot.implementations.following.clearance import Clearance
 from robocell_sim.robot.implementations.following.floor import Floor
 from robocell_sim.robot.implementations.following.junction import Junction
 from robocell_sim.robot.implementations.following.lookout import Lookout
+from robocell_sim.robot.implementations.following.motion import Motion
 from robocell_sim.robot.interfaces.resolving import Cells, Choice
 from robocell_sim.robot.interfaces.searching import History, Point
 from robocell_sim.robot.interfaces.space import Cell
@@ -29,16 +29,9 @@ class Mapped(Mapping):
     @override
     def resolve(self, history: History, robot: Point) -> Route:
         grid = Grid(self._grid)
-        start = 0
-        for index in range(1, len(history)):
-            if (
-                not 0
-                < history[index][0] - history[index - 1][0]
-                <= OBSERVATION[-1]
-            ):
-                start = index
         transformed = tuple(
-            self._frame.forward(point) for _, point in history[start:]
+            self._frame.forward(point)
+            for _, point in Motion(history).continuous()
         )
         if not self.aligned() or not all(
             isfinite(value)
