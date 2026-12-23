@@ -137,87 +137,101 @@ def bend() -> list[int]:
     return cells
 
 
-def test_a_safe_detour_still_permits_a_more_distant_view() -> None:
-    """The footprint can pass a pillar by moving two rows off the camera ray."""
-    lookout = Lookout(Floor(bend(), 91), 0.05, (27, 24))
-    assert_that(
-        lookout.reserve(((65, 46), (73, 47)), lookout.reached()),
-        equal_to(((58, 25), (53, 25))),
-        "The pillar did not leave the two distant views accessible",
-    )
-
-
-def test_a_clear_ray_cannot_cross_a_narrow_doorway_with_the_robot() -> None:
-    """A slit passes the camera ray but separates the clear floor centres."""
+@pytest.mark.parametrize("bottom", [15, 22])
+def test_a_distant_view_cannot_extend_the_approach_past_a_bend(
+    bottom: int,
+) -> None:
+    """A clear camera ray through a slit cannot extend the approach."""
     cells = bend()
-    for y in range(15, 22):
+    for y in range(15, bottom):
         cells[91 * y + 43] = 100
-    lookout = Lookout(Floor(cells, 91), 0.05, (27, 24))
-    assert_that(
-        lookout.reserve(((65, 46), (73, 47)), lookout.reached()),
-        equal_to(()),
-        "The doorway did not prevent entry into a disconnected room",
+    floor = Floor(cells, 91)
+    lookout = Lookout(floor, 0.05, (27, 24))
+    result = lookout.observe(
+        ((65, 46), (73, 47)), lookout.reached(), approach=True
     )
-
-
-@pytest.mark.parametrize("occupancy", [-1, 100])
-def test_the_reserve_requires_a_confirmed_robot_start(occupancy: int) -> None:
-    """A nearby known cell cannot stand in for the robot after an abort."""
-    cells = bend()
-    cells[91 * 24 + 27] = occupancy
-    lookout = Lookout(Floor(cells, 91), 0.05, (27, 24))
-    assert_that(
-        lookout.reserve(((65, 46), (73, 47)), lookout.reached()),
-        equal_to(()),
-        "The unsupported start did not prevent a second approach",
-    )
-
-
-def test_the_observation_reserve_cannot_enter_the_observed_arm() -> None:
-    """The square footprint remains before the first confirmed capture."""
-    lookout = Lookout(Floor([0] * (91 * 40), 91), 0.05, (27, 19))
-    points = lookout.reserve(((65, 19), (73, 19)), lookout.reached())
-    first = 65
-    radius = 4
-    horizon = 30
     assert_that(
         (
-            len(points),
             all(
-                x + radius <= first and dist((x, y), (73, 19)) <= horizon
-                for x, y in points
+                floor.clear(p, (73, 47), known=True)
+                for p in ((58, 25), (53, 25))
             ),
-            all(dist(p, q) > radius for p, q in combinations(points, 2)),
+            result,
         ),
-        equal_to((3, True, True)),
-        "The reserve did not stop at three separated views before the arm",
+        equal_to((True, ("unknown", (), frozenset()))),
+        "The distant views did not stay outside the local approach",
     )
 
 
 @pytest.mark.parametrize(
-    "trail", [(), ((65, 19),), ((65, 19), (65, 19)), ((65, 19), (73, 19))]
+    ("occupancy", "expected"), [(-1, ()), (0, ((48, 23),)), (100, ())]
 )
-def test_a_robot_past_the_approach_cannot_get_an_earlier_reserve(
-    trail: tuple[tuple[int, int], ...],
+def test_a_nearby_view_requires_a_known_robot_start(
+    occupancy: int, expected: tuple[tuple[int, int], ...]
 ) -> None:
-    """No new viewpoint can reverse the robot or assume an entrance."""
+    """The robot needs known free space beside the pillar."""
+    cells = bend()
+    cells[91 * 24 + 27] = occupancy
+    lookout = Lookout(Floor(cells, 91), 0.05, (27, 24))
+    _, points, _ = lookout.observe(
+        ((52, 23), (60, 23)), lookout.reached(), approach=True
+    )
+    assert_that(
+        points,
+        equal_to(expected),
+        "The approach did not respect the occupancy under the robot",
+    )
+
+
+def test_the_approach_cannot_enter_the_observed_arm() -> None:
+    """The entire square footprint stays before the first capture."""
+    lookout = Lookout(Floor([0] * (91 * 40), 91), 0.05, (27, 19))
+    reason, points, area = lookout.observe(
+        ((65, 19), (73, 19)), lookout.reached(), approach=True
+    )
+    first = 65
+    radius = 4
+    horizon = 13
+    assert_that(
+        (
+            reason,
+            len(points),
+            all(
+                (x, y) in area
+                and x + radius <= first
+                and dist((x, y), (73, 19)) <= horizon
+                for x, y in points
+            ),
+            all(dist(p, q) > radius for p, q in combinations(points, 2)),
+        ),
+        equal_to(("observation", 3, True, True)),
+        "The approach did not keep three separate views before the arm",
+    )
+
+
+def test_a_robot_past_the_approach_cannot_return_to_the_entrance() -> None:
+    """Lateral displacement cannot justify reversing through the entrance."""
     lookout = Lookout(Floor([0] * (91 * 40), 91), 0.05, (69, 11))
     assert_that(
-        lookout.reserve(trail, lookout.reached()),
-        equal_to(()),
+        lookout.observe(((65, 19), (73, 19)), lookout.reached(), approach=True),
+        equal_to(("unknown", (), frozenset())),
         "The earlier approach did not stay behind the robot",
     )
 
 
 @pytest.mark.parametrize("column", [40, 69])
-def test_no_reserve_ray_can_cross_an_unknown_cell(column: int) -> None:
-    """A reachable view still needs known sightlines from each end."""
+def test_neither_approach_ray_can_cross_an_unknown_cell(column: int) -> None:
+    """A detour leaves reachable views but breaks a required sightline."""
     cells = [0] * (91 * 88)
     for y in range(6, 82):
         cells[91 * y + column] = -1
     lookout = Lookout(Floor(cells, 91), 0.05, (27, 44))
+    area = lookout.reached()
     assert_that(
-        lookout.reserve(((65, 44), (73, 44)), lookout.reached()),
-        equal_to(()),
-        "The break in map coverage did not prevent an unsupported observation",
+        (
+            (61, 44) in area,
+            lookout.observe(((65, 44), (73, 44)), area, approach=True),
+        ),
+        equal_to((True, ("unknown", (), frozenset()))),
+        "The unseen strip did not prevent an unsupported observation",
     )

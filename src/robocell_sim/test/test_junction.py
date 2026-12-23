@@ -449,3 +449,15 @@ def test_a_return_bend_can_end_behind_the_observed_entry() -> None:
         equal_to(("frontier", False, ((10, 35),))),
         "The bend did not preserve the frontier beyond its second turn",
     )
+
+
+@pytest.mark.parametrize("trail", [(), ((65, 19),), ((65, 19), (65, 19))])
+def test_an_incomplete_trail_cannot_establish_an_entrance(
+    trail: tuple[Cell, ...],
+) -> None:
+    """The search requires two distinct observations before any approach."""
+    assert_that(
+        Junction([0] * (91 * 40), 91, 0.05, (69, 11)).resolve(trail),
+        equal_to(("unknown", (), frozenset())),
+        "The incomplete trail did not prevent an unsupported approach",
+    )
