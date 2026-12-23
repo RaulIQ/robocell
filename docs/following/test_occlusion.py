@@ -1,0 +1,224 @@
+"""Physical occlusion and independent fixture acceptance."""
+
+import base64
+import zlib
+from pathlib import Path
+
+import pytest
+from hamcrest import assert_that, equal_to
+from robocell_sim.hardware.implementations.physics.scene import Scene
+
+from docs.following.metrics import Pose, Sample, State
+from docs.following.occlusion import Coverage, Occlusion
+from docs.following.scenarios import trials
+
+
+@pytest.mark.parametrize("layout", ["bends", "junction", "blocked"])
+def test_walls_stop_the_robot_and_hide_the_marker(layout: str) -> None:
+    model, _ = Scene(
+        Path(__file__).parents[2] / "src/robocell_sim/models/waffle_pi",
+        False,
+        False,
+        False,
+    )(0.0, layout)
+    assert_that(
+        model.geom("screen").contype,
+        equal_to(1),
+        "the screen did not participate in physical collisions",
+    )
+
+
+def test_visibility_without_a_loss_cannot_pass_as_recovery() -> None:
+    state = State(Pose(-2.1, -2.5, 0), Pose(-1.1, -2.5, 0), Pose(0, 0, 0))
+    events = {"detection": [0.2, 1.8], "following": [2.1]}
+    result = Occlusion(trials()[0], ()).score(
+        [
+            Sample(1.0, state, 0.1, (0.1, 0.0)),
+            Sample(
+                1.5,
+                State(state.robot, Pose(0.1, -2.0, 0), state.obstacle),
+                0.1,
+                (0.1, 0.0),
+            ),
+        ],
+        events,
+        [],
+    )
+    assert_that(
+        (result["valid"], result["recovered"]),
+        equal_to((0, 0)),
+        "a visible target incorrectly passed the occlusion fixture",
+    )
+
+
+def test_a_wall_loss_is_valid_even_when_the_robot_never_recovers() -> None:
+    state = State(Pose(-2.1, -2.5, 0), Pose(0.1, -2.2, 0), Pose(0, 0, 0))
+    events = {"detection": [0.2, 0.3], "following": [0.25]}
+    result = Occlusion(trials()[0], ((-0.9, -0.75, -2.4, -2.28),)).score(
+        [
+            Sample(1.0, state, 0.1, (0.1, 0.0)),
+            Sample(
+                1.5,
+                State(state.robot, Pose(0.1, -2.0, 0), state.obstacle),
+                0.1,
+                (0.1, 0.0),
+            ),
+        ],
+        events,
+        [],
+    )
+    assert_that(
+        (result["valid"], result["recovered"]),
+        equal_to((1, 0)),
+        "a failed search incorrectly invalidated the fixture",
+    )
+
+
+@pytest.mark.parametrize(
+    ("sighting", "resumed", "expected"),
+    [(1.9, 2.2, 1), (2.1, 18.0, 0), (17.0, 17.1, 0)],
+)
+def test_a_fresh_sighting_requires_follow_before_expiry(
+    sighting: float,
+    resumed: float,
+    expected: int,
+) -> None:
+    state = State(Pose(-2.1, -2.5, 0), Pose(0.1, -2.2, 0), Pose(0, 0, 0))
+    result = Occlusion(trials()[0], ((-0.9, -0.75, -2.4, -2.28),)).score(
+        [
+            Sample(1.0, state, 0.1, (0.1, 0.0)),
+            Sample(
+                1.5,
+                State(state.robot, Pose(0.1, -2.0, 0), state.obstacle),
+                0.1,
+                (0.1, 0.0),
+            ),
+        ],
+        {"detection": [0.2, 0.3, sighting], "following": [0.25, resumed]},
+        [],
+    )
+    assert_that(
+        result["recovered"],
+        equal_to(expected),
+        "recovery did not respect the original capture deadline",
+    )
+
+
+@pytest.mark.parametrize(
+    ("events", "expected"),
+    [
+        ({"detection": [0.2, 0.3]}, 0),
+        ({"detection": [0.2, 0.3, 21.3]}, 1),
+        ({"detection": [0.2, 0.3, 21.3], "following": [22.0]}, 0),
+    ],
+)
+def test_late_sightings_must_leave_the_robot_passive(
+    events: dict[str, list[float]],
+    expected: int,
+) -> None:
+    state = State(Pose(-2.1, -2.5, 0), Pose(0.1, -2.2, 0), Pose(0, 0, 0))
+    scenario = next(s for s in trials() if s.name == "scan_late")
+    result = Occlusion(scenario, ((-0.9, -0.75, -2.4, -2.28),)).score(
+        [Sample(t, state, 0.0, (0.0, 0.0)) for t in (1, 13, 23)],
+        events,
+        [
+            {"event": "prediction", "time": t, "data": {"reason": reason}}
+            for t, reason in [(2, "scan"), (12, "passive")]
+        ]
+        + [
+            {"event": "spin", "time": t, "data": [("abc", code)]}
+            for t, code in [(2, 2), (12, 4)]
+        ],
+    )
+    assert_that(
+        result["passive"],
+        equal_to(expected),
+        "the late-sighting fixture did not require a sustained passive stop",
+    )
+
+
+def test_a_turn_is_unknown_only_with_an_aligned_map() -> None:
+    trace = [
+        {
+            "event": "pose",
+            "time": 1.81,
+            "truth_time": 1.81,
+            "truth": [-2.1, -2.5, 0.0],
+            "map": [-1.1, -2.5, 0.0],
+        },
+        {
+            "event": "map",
+            "time": 0.81,
+            "receipt_ns": 1810000000,
+            "data": {
+                "width": 2,
+                "height": 1,
+                "origin": [0, 0, 0],
+                "frame": "map",
+                "resolution": 1.0,
+                "cells": base64.b64encode(zlib.compress(bytes([0, 255]))).decode(),
+            },
+        },
+    ]
+    assert_that(
+        Coverage(trace).known(1.0, (-2.0, -2.45)),
+        equal_to((False,)),
+        "map-frame translation did not move the tested point to unknown space",
+    )
+
+
+def test_arriving_at_a_vertex_does_not_count_as_turning() -> None:
+    state = State(Pose(-2.1, -2.5, 0), Pose(0.1, -2.2, 0), Pose(0, 0, 0))
+    result = Occlusion(trials()[0], ((-0.9, -0.75, -2.4, -2.28),)).score(
+        [Sample(1.0, state, 0.1, (0.1, 0.0))],
+        {"detection": [0.2, 0.3], "following": [0.25]},
+        [],
+    )
+    assert_that(
+        result["valid"],
+        equal_to(0),
+        "a cube that did not leave the corner passed the fixture",
+    )
+
+
+def test_a_new_following_event_after_the_next_loss_cannot_confirm_recovery() -> None:
+    state = State(Pose(-2.1, -2.5, 0), Pose(0.1, -2.2, 0), Pose(0, 0, 0))
+    result = Occlusion(
+        next(s for s in trials() if s.name == "covered_stop"),
+        ((-0.9, -0.75, -2.4, -2.28),),
+    ).score(
+        [Sample(t, state, 0.1, (0.1, 0.0)) for t in (1, 3, 5)],
+        {"detection": [0.2, 0.3, 2.0, 4.0], "following": [0.25, 4.1]},
+        [],
+    )
+    assert_that(
+        result["recovered"],
+        equal_to(0),
+        "a later episode incorrectly confirmed the first recovery",
+    )
+
+
+def test_a_stale_capture_cannot_recover_the_target() -> None:
+    state = State(Pose(-2.1, -2.5, 0), Pose(0.1, -2.2, 0), Pose(0, 0, 0))
+    result = Occlusion(
+        next(s for s in trials() if s.name == "covered_stop"),
+        ((-0.9, -0.75, -2.4, -2.28),),
+    ).score(
+        [Sample(t, state, 0.1, (0.1, 0.0)) for t in (1, 1.5)],
+        {"detection": [0.2, 0.3, 2.0], "following": [0.25, 2.7]},
+        [{"event": "start", "time": 1.0}]
+        + [
+            {"event": "capture", "data": {"stamp_ns": capture}, "receipt_ns": receipt}
+            for capture, receipt in [(1300000000, 1350000000), (3000000000, 3650000000)]
+        ],
+    )
+    assert_that(
+        result["recovered"], equal_to(0), "a stale image incorrectly restored tracking"
+    )
+
+
+def test_a_second_spin_cannot_be_a_successful_scan() -> None:
+    result = Occlusion(trials()[0], ()).failures(
+        {"valid": 1, "scans": 2, "recovered": 1},
+    )
+    assert_that(bool(result), equal_to(True), "multiple scans did not fail the trial")

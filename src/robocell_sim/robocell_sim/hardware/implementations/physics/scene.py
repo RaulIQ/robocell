@@ -18,7 +18,9 @@ class Scene:
     _corner: bool
     _landmarks: bool
 
-    def __call__(self, yaw: float) -> tuple[mujoco.MjModel, mujoco.MjData]:
+    def __call__(
+        self, yaw: float, fixture: str = "workshop"
+    ) -> tuple[mujoco.MjModel, mujoco.MjData]:
         """Restore the start keyframe with the requested heading."""
         layout = next(
             (
@@ -30,7 +32,7 @@ class Scene:
                 )
                 if selected
             ),
-            "workshop",
+            fixture,
         )
         model = mujoco.MjModel.from_xml_path(
             str(self._directory / f"{layout}.xml")

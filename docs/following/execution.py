@@ -1,5 +1,6 @@
 """Execute production ArUco following against deterministic MuJoCo props."""
 
+import base64
 import csv
 import json
 import math
@@ -8,6 +9,7 @@ import shlex
 import signal
 import subprocess
 import time
+import zlib
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -48,6 +50,7 @@ from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates
 from std_srvs.srv import Empty
 
 from docs.following.metrics import Pose, Sample, State, gates, measure, odometry
+from docs.following.occlusion import Occlusion
 from docs.following.pacing import Pacing
 from docs.following.profile import Profile
 from docs.following.report import Record
@@ -298,7 +301,9 @@ def launch(
         "robocell_sim",
         "follow.launch.xml",
         "fake_target:=true",
-        *(["corridor:=true"] if scenario.route else []),
+        *(["corridor:=true"] if scenario.route and not scenario.fixture else []),
+        *([f"fixture:={scenario.fixture}", "search_timeout:=16.0"] if scenario.fixture else []),
+        *(["grid_range:=1.4"] if scenario.name == "partial" else []),
         *(["interactive_rgbd:=true"] if interactive or workshop_camera(scenario) else []),
         *(["search_timeout:=2.0"] if scenario.name == "corner_timeout" else []),
         *(["corner:=true"] if scenario.name in {"corner_reacquisition", "corner_timeout", "corner_cancel", "blocked_search"} else []),
@@ -332,6 +337,59 @@ class Localization:
     errors: list[tuple[float, float]] = field(default_factory=list)
     reports: dict[float, tuple[bool, int, int]] = field(default_factory=dict)
     visuals: set[float] = field(default_factory=set)
+
+
+@final
+@dataclass(frozen=True)
+class Audit:
+    """Preserve raw timing, geometry and forecast evidence for paired replay."""
+
+    _evidence: Collector
+    _trace: list[dict[str, object]]
+    _start: Callable[[], float | None]
+    _node: Node
+
+    def record(self, name: str, data: object) -> None:
+        beginning = self._start()
+        now = self._evidence.moment()
+        self._trace.append({
+            "event": name, "time": now - beginning if beginning is not None else 0.0,
+            "receipt_ns": self._node.get_clock().now().nanoseconds, "data": data,
+        })
+
+    def spin(self, message: GoalStatusArray) -> None:
+        self.record("spin", [
+            (bytes(item.goal_info.goal_id.uuid).hex(), item.status)
+            for item in message.status_list
+        ])
+
+    def target(self, pose: PoseStamped) -> None:
+        position = pose.pose.position
+        self.record("truth", {
+            "stamp_ns": Time.from_msg(pose.header.stamp).nanoseconds,
+            "world": [position.x - 2.1, position.y - 2.5],
+        })
+
+    def capture(self, pose: PoseStamped) -> None:
+        position = pose.pose.position
+        self.record("capture", {
+            "stamp_ns": Time.from_msg(pose.header.stamp).nanoseconds,
+            "frame": pose.header.frame_id, "point": [position.x, position.y],
+        })
+
+    def mapping(self, message: OccupancyGrid) -> None:
+        info = message.info
+        self.record("map", {
+            "stamp_ns": Time.from_msg(message.header.stamp).nanoseconds,
+            "frame": message.header.frame_id, "width": info.width, "height": info.height,
+            "resolution": info.resolution,
+            "origin": [info.origin.position.x, info.origin.position.y,
+                       yaw(info.origin.orientation.z, info.origin.orientation.w)],
+            "cells": base64.b64encode(zlib.compress(message.data.tobytes())).decode("ascii"),
+        })
+
+    def prediction(self, message: String) -> None:
+        self.record("prediction", json.loads(message.data))
 
 
 @final
@@ -419,6 +477,18 @@ def observe(
                                      navigation_status, 10),
             node.create_subscription(String, "/target/status",
                                      lambda msg: record("visibility", msg.data), 10),
+        ])
+    if scenario.fixture:
+        audit = Audit(evidence, trace, start, node)
+        subscriptions.extend([
+            node.create_subscription(
+                OccupancyGrid, "/map", audit.mapping,
+                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+            ),
+            node.create_subscription(String, "/follow/prediction", audit.prediction, 100),
+            node.create_subscription(GoalStatusArray, "/spin/_action/status", audit.spin, 10),
+            node.create_subscription(PoseStamped, "/target/ground_truth", audit.target, 10),
+            node.create_subscription(PoseStamped, "/target/pose", audit.capture, 10),
         ])
     if scenario.name == "blocked_search":
         footprint = node.create_publisher(Polygon, "/local_costmap/footprint", 1)
@@ -519,6 +589,9 @@ def observe(
                 message.pose.pose.orientation.z, message.pose.pose.orientation.w
             )],
             "map_to_odom": list(correction),
+            "odom_from_base": [point.x, point.y, yaw(
+                message.pose.pose.orientation.z, message.pose.pose.orientation.w
+            )],
         })
 
     def match(message: Info) -> None:
@@ -692,7 +765,7 @@ def execute(
 
     home_buffer = (
         Buffer(node=node)
-        if scenario.name in {"home_return", "collision_home"}
+        if scenario.fixture or scenario.name in {"home_return", "collision_home"}
         else None
     )
     home_listeners = (
@@ -729,6 +802,7 @@ def execute(
         mapping=(home_buffer,) if home_buffer is not None else (),
     )
     completed = False
+    previous = ""
     home_cancelled = False
     home_sent = False
     duration = 0.0
@@ -757,12 +831,15 @@ def execute(
                     and evidence.moment() - scan >= 1.0
                     and publishers[0].get_subscription_count() > 0
                     and (not slam or bool(recording.maps))
+                    and (not scenario.fixture or node.count_publishers("/contacts") > 0)
                     and (
                         scenario.name not in {"crossing_obstacle", "loss_recovery"}
                         or publishers[1].get_subscription_count() > 0
                     )
                 ):
                     beginning = evidence.moment()
+                    if scenario.fixture:
+                        recording.trace.append({"event": "start", "time": beginning})
                     if probe is not None:
                         probe.sample()
                     print(
@@ -783,7 +860,7 @@ def execute(
                     trigger.call_async(Empty.Request())
                     impact_sent = True
                 if (
-                    scenario.name == "corner_cancel" and evidence._events["search"]
+                    scenario.name in {"corner_cancel", "operator_cancel"} and evidence._events["search"]
                     and not evidence._events["cancel"]
                     and evidence.moment() >= evidence._events["search"][0] + 1.0
                 ):
@@ -812,11 +889,20 @@ def execute(
                 if scenario.name == "collision_home" and elapsed < 36.0:
                     publishers[2].publish(velocity(*manual(scenario, elapsed)))
                 velocities = command(scenario, elapsed)
-                if beginning is not None and scenario.route:
+                if beginning is not None and scenario.route and (route or not scenario.fixture):
                     cube = evidence._state[0].target
                     velocities = (corridor_command(route, cube.x, cube.y, cube.yaw), (0.0, 0.0))
-                for publisher, speeds in zip(publishers[:2], velocities, strict=True):
-                    publisher.publish(velocity(speeds[0], speeds[1]))
+                if scenario.fixture and beginning is not None:
+                    progress, label = requested.status().follow()
+                    if label != previous:
+                        recording.trace.append({"event": "owner", "time": elapsed, "data": label})
+                        previous = label
+                        if label == "following" and progress.requested() and not progress.searching():
+                            evidence._events.setdefault("following", []).append(evidence.moment())
+                    recording.trace.append({"event": "cube", "time": elapsed, "data": velocities[0]})
+                publishers[0].publish(velocity(*velocities[0]))
+                if not scenario.fixture:
+                    publishers[1].publish(velocity(*velocities[1]))
                 rclpy.spin_once(node, timeout_sec=0.02)
             completed = (
                 beginning is not None
@@ -825,7 +911,7 @@ def execute(
             if probe is not None and beginning is not None:
                 probe.sample()
                 duration = evidence.moment() - beginning
-            for publisher in publishers:
+            for publisher in publishers[:1] if scenario.fixture else publishers:
                 publisher.publish(Twist())
             rclpy.spin_once(node, timeout_sec=0.05)
         finally:
@@ -890,6 +976,10 @@ def score(
                 path[-1].x - path[0].x, path[-1].y - path[0].y
             )
     failures = gates(scenario, metrics, LIMITS, recovery=recovery)
+    if scenario.fixture:
+        trial = Occlusion.workshop(scenario)
+        metrics.update(trial.score(samples, events, recording.trace))
+        failures.extend(trial.failures(metrics))
     if probe is not None and beginning is not None:
         metrics.update(probe.report(output, duration))
         if not metrics["matched_commands"]:

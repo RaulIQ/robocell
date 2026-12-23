@@ -27,6 +27,7 @@ from docs.following.scenarios import (
     expansion,
     scenarios,
     target_origin,
+    trials,
 )
 
 
@@ -282,4 +283,15 @@ def test_standing_at_the_target_cannot_prove_a_direct_approach() -> None:
         evidence._events["direct_goal"],
         equal_to([]),
         "a stationary goal within the stand-off distance counted as an approach",
+    )
+
+
+def test_occlusion_trials_use_only_the_requested_workshop() -> None:
+    assert_that(
+        [
+            arg for arg in launch(trials()[0], 284, False, slam=True)
+            if arg.startswith(("fixture:=", "corridor:=", "search_timeout:="))
+        ],
+        equal_to(["fixture:=bends", "search_timeout:=16.0"]),
+        "the test did not preserve the production deadline in the selected workshop",
     )

@@ -29,6 +29,7 @@ class Scenario:
     phases: tuple[Phase, ...]
     steady: tuple[float, float] | None
     route: tuple[tuple[float, float, float], ...] = ()
+    fixture: str = ""
 
 
 @final
@@ -88,6 +89,8 @@ def scenarios() -> tuple[Scenario, ...]:
 
 def target_origin(scenario: Scenario) -> tuple[float, float, float]:
     """Start map expansion beyond the initial range of the occupancy grid."""
+    if scenario.fixture:
+        return (-1.1, -2.57 if scenario.name in {"tee_left", "tee_right"} else -2.2, 0.0)
     return (1.5 if scenario.name == "map_expansion" else -1.1, -2.5, 0.0)
 
 
@@ -212,3 +215,28 @@ def command(scenario: Scenario, moment: float) -> tuple[Velocity, Velocity]:
         if phase.start <= moment < phase.end:
             return phase.target, phase.obstacle
     return (0.0, 0.0), (0.0, 0.0)
+
+
+def trials() -> tuple[Scenario, ...]:
+    """Exercise different routes on one switchback and one T junction."""
+    bends = (
+        (0.10, -2.20, 0.26),
+        (0.10, -1.37, 0.26),
+        (1.30, -1.37, 0.26),
+        (1.30, 0.40, 0.26),
+        (0.02, 0.40, 0.26),
+    )
+    return (
+        *(Scenario(f"bends_{n}", 25.0 + n * 8, (), None, bends[:n+1], "bends")
+          for n in range(1, 5)),
+        Scenario("tee_left", 36.0, (), None, ((0.48, -2.57, 0.20), (0.48, -0.75, 0.22)), "junction"),
+        Scenario("tee_right", 36.0, (), None, ((0.48, -2.57, 0.20), (0.48, -4.25, 0.22)), "junction"),
+        Scenario("tee_hidden", 32.0, (), None, bends[:1] + ((0.1, -0.75, 0.24),), "junction"),
+        Scenario("partial", 32.0, (), None, bends[:2], "junction"),
+        Scenario("scan_return", 29.0, (Phase(7.0, 10.0, (-0.26, 0.0), (0.0, 0.0)),), None, bends[:1], "junction"),
+        Scenario("scan_absent", 29.0, (), None, bends[:1], "junction"),
+        Scenario("scan_late", 34.0, (Phase(23.0, 26.0, (-0.26, 0.0), (0.0, 0.0)),), None, bends[:1], "junction"),
+        Scenario("covered_stop", 26.0, (), None, bends[:1], "bends"),
+        Scenario("narrow", 31.0, (), None, bends[:2], "blocked"),
+        Scenario("operator_cancel", 26.0, (), None, bends[:2], "bends"),
+    )

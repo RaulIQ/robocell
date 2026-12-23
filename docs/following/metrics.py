@@ -195,7 +195,7 @@ def measure(
     losses = events.get("loss", [])
     if scenario.name == "loss_recovery":
         result["stop_s"] = stopping(samples, detections, losses)
-    if scenario.route:
+    if scenario.route and not scenario.fixture:
         delays = []
         occlusions: set[float] = set()
         for loss in losses:
@@ -387,7 +387,7 @@ def gates(
         failures.append(f"robot contacts: {int(metrics['contacts'])}, expected 0")
     if scenario.name == "collision_home" and not metrics.get("pallet_contacts"):
         failures.append("collision scenario did not hit the pallet")
-    if scenario.route:
+    if scenario.route and not scenario.fixture:
         if not metrics.get("tracking_at_exit"):
             failures.append("Follow did not observe the cube at the exit")
         if scenario.name == "corridor_occlusion" and not metrics.get("wall_losses"):

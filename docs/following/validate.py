@@ -23,6 +23,7 @@ from docs.following.scenarios import (
     pacing,
     scenarios,
     target_origin,
+    trials,
 )
 
 
@@ -31,6 +32,7 @@ def main() -> int:
     optional = (
         expansion(), corner(), corner_timeout(), corner_cancel(), blocked_search(),
         pacing(), corridor(), corridor(occlusion=True),
+        *trials(),
     )
     mapped = (home_return(), collision_return(), *optional)
     available = scenarios() + mapped
@@ -98,6 +100,8 @@ def main() -> int:
     slam = arguments.slam or arguments.scenario in {scenario.name for scenario in mapped}
     if selected[0].route:
         arguments.visual_fusion = True
+    if selected[0].fixture and arguments.database is not None:
+        parser.error("Occlusion trials require a fresh SLAM database")
     arguments.output.mkdir(parents=True, exist_ok=False)
     changes = subprocess.check_output(["git", "diff", "HEAD"])
     (arguments.output / "source.diff").write_bytes(changes)

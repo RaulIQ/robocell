@@ -1,0 +1,287 @@
+"""Evaluate hidden targets using the actual workshop wall extents."""
+
+import base64
+import math
+import zlib
+from dataclasses import dataclass
+from itertools import pairwise
+from pathlib import Path
+from typing import final
+
+import mujoco
+from ament_index_python.packages import get_package_share_directory
+
+from docs.following.metrics import Sample, State, stationary
+from docs.following.scenarios import Scenario
+
+Box = tuple[float, float, float, float]
+
+
+@final
+@dataclass(frozen=True)
+class Occlusion:
+    """Separate evidence of a valid loss from the robot response."""
+
+    _scenario: Scenario
+    _walls: tuple[Box, ...]
+
+    def hidden(self, state: State) -> bool:
+        """Clip the camera ray against vertical walls in the MuJoCo model."""
+        robot, target = state.robot, state.target
+        x = robot.x + 0.076 * math.cos(robot.yaw)
+        y = robot.y + 0.076 * math.sin(robot.yaw)
+        for west, east, south, north in self._walls:
+            first, last = 0.0, 1.0
+            for start, end, lower, upper in (
+                (x, target.x, west, east),
+                (y, target.y, south, north),
+            ):
+                delta = end - start
+                if abs(delta) < 1e-9:
+                    if not lower <= start <= upper:
+                        break
+                    continue
+                near, far = sorted(((lower - start) / delta, (upper - start) / delta))
+                first, last = max(first, near), min(last, far)
+            else:
+                if first < last:
+                    return True
+        return False
+
+    def turns(self, samples: list[Sample]) -> tuple[float, ...]:
+        """Require an ordered approach and departure along each outgoing leg."""
+        crossings = []
+        pending = iter(samples)
+        for (x, y, _), (east, north, _) in pairwise(self._scenario.route):
+            if not any(
+                math.hypot(s.state.target.x - x, s.state.target.y - y) < 0.08
+                for s in pending
+            ):
+                break
+            dx, dy = east - x, north - y
+            length = math.hypot(dx, dy)
+            for s in pending:
+                u, v = s.state.target.x - x, s.state.target.y - y
+                if (u * dx + v * dy) / length >= 0.1 and abs(
+                    u * dy - v * dx
+                ) / length <= 0.1:
+                    crossings.append(s.moment)
+                    break
+        return tuple(crossings)
+
+    def captures(
+        self,
+        events: dict[str, list[float]],
+        trace: list[dict[str, object]],
+    ) -> list[float]:
+        """Keep fresh RGB capture times regardless of callback delivery order."""
+        detections = sorted(set(events.get("detection", ())))
+        for entry in trace:
+            if entry["event"] == "start":
+                beginning = round(entry["time"] * 1e9)
+                detections = sorted(
+                    {
+                        (item["data"]["stamp_ns"] - beginning) / 1e9
+                        for item in trace
+                        if item["event"] == "capture"
+                        and item["data"]["stamp_ns"] >= beginning
+                        and -10000000
+                        <= item["receipt_ns"] - item["data"]["stamp_ns"]
+                        <= 500000000
+                    }
+                )
+                break
+        return detections
+
+    def score(
+        self,
+        samples: list[Sample],
+        events: dict[str, list[float]],
+        trace: list[dict[str, object]],
+    ) -> dict[str, float]:
+        """Match physical wall crossings to gaps between fresh RGB captures."""
+        detections = self.captures(events, trace)
+        gaps = [
+            (start, end)
+            for start, end in zip(detections, [*detections[1:], math.inf])
+            if end - start > 0.5
+            and any(
+                start + 0.5 <= s.moment < end and self.hidden(s.state) for s in samples
+            )
+        ]
+        result = {"valid": 0.0, "recovered": 0.0, "wall_losses": float(len(gaps))}
+        turns = self.turns(samples)
+        result["turns"] = float(len(turns))
+        result["detections"] = float(len(detections))
+        result["occluded"] = float(any(self.hidden(s.state) for s in samples))
+        if not gaps or len(turns) != len(self._scenario.route) - 1:
+            return result
+        capture, fresh = gaps[0]
+        name = self._scenario.name
+        first = self._scenario.route[0]
+        previous = [s for s in samples if s.moment <= capture]
+        if name in {"tee_left", "tee_right"}:
+            sign = 1 if name == "tee_left" else -1
+            if not previous or sign * (previous[-1].state.target.y + 2.5) <= 0.60:
+                return result
+        elif previous and previous[-1].state.target.x >= first[0] - 0.035:
+            return result
+        coverage = Coverage(trace)
+        if name == "partial":
+            if coverage.known(capture, (0.15, -3.4)) != (False,):
+                return result
+        if name.startswith("bends_") and len(self._scenario.route) > 2:
+            later = [
+                coverage.known(capture, (x, y))
+                for x, y, _ in self._scenario.route[1:-1]
+            ]
+            result["unmapped_bends"] = float(later.count((False,)))
+            if not result["unmapped_bends"]:
+                return result
+        deadline = capture + 16.0
+        result.update(valid=1.0, capture_s=capture, deadline_s=deadline)
+        limit = min(deadline, gaps[1][0] + 0.5 if len(gaps) > 1 else deadline)
+        if fresh < limit and any(
+            fresh <= moment < limit for moment in events.get("following", ())
+        ):
+            result.update(recovered=1.0, recovery_s=fresh - capture)
+        if math.isfinite(fresh):
+            result["fresh_s"] = fresh
+        result["continuous_bends"] = float(
+            max(sum(start < t < end for t in turns) for start, end in gaps)
+        )
+        cancellations = events.get("cancel", [])
+        if cancellations:
+            result["canceled"] = float(stationary(samples, cancellations[0] + 1))
+        result["stopped"] = float(stationary(samples, deadline + 1))
+        self.scan(result, samples, events, trace)
+        return result
+
+    def scan(
+        self,
+        result: dict[str, float],
+        samples: list[Sample],
+        events: dict[str, list[float]],
+        trace: list[dict[str, object]],
+    ) -> None:
+        """Check release, passive termination and any later attempt to move."""
+        name = self._scenario.name
+        capture, deadline = result["capture_s"], result["deadline_s"]
+        fresh = result.get("fresh_s", math.inf)
+        spins = [
+            (entry["time"], identity, status)
+            for entry in trace
+            if entry["event"] == "spin"
+            for identity, status in entry["data"]
+        ]
+        reasons = [
+            (entry["time"], entry["data"]["reason"])
+            for entry in trace
+            if entry["event"] == "prediction"
+        ]
+        passive = next((t for t, reason in reasons if reason == "passive"), math.inf)
+        result["scans"] = float(len({identity for _, identity, _ in spins}))
+        result["passive"] = float(
+            result["scans"] == 1
+            and capture < passive <= deadline
+            and any(capture < t <= deadline and code == 4 for t, _, code in spins)
+            and any(capture < t < passive and reason == "scan" for t, reason in reasons)
+            and stationary(samples, passive + 1)
+            and samples[-1].moment >= max(deadline, fresh if name == "scan_late" else 0)
+            and not any(t >= passive for t in events.get("following", ()))
+            and (
+                math.isfinite(fresh) and fresh > passive
+                if name == "scan_late"
+                else not math.isfinite(fresh)
+            )
+        )
+        result["scan_recovery"] = float(
+            result["scans"] == 1
+            and result["recovered"]
+            and any(t < fresh and code == 2 for t, _, code in spins)
+            and any(fresh <= t < deadline and code == 5 for t, _, code in spins)
+        )
+
+    @classmethod
+    def workshop(cls, scenario: Scenario) -> "Occlusion":
+        """Read only fixed wall boxes at marker height from the selected MJCF."""
+        directory = (
+            Path(get_package_share_directory("robocell_sim")) / "models/waffle_pi"
+        )
+        model = mujoco.MjModel.from_xml_path(str(directory / f"{scenario.fixture}.xml"))
+        return cls(
+            scenario,
+            tuple(
+                (x - w, x + w, y - h, y + h)
+                for i, (x, y, z) in enumerate(model.geom_pos)
+                for w, h, depth in (model.geom_size[i],)
+                if model.geom_bodyid[i] == 0
+                and model.geom_type[i] == mujoco.mjtGeom.mjGEOM_BOX
+                and z - depth <= 0.05
+                and z + depth >= 0.11
+            ),
+        )
+
+    def failures(self, metrics: dict[str, float]) -> list[str]:
+        """Apply the declared outcome independently of fixture validity."""
+        if not metrics["valid"]:
+            return ["invalid fixture: the intended wall loss did not occur"]
+        if metrics["scans"] > 1:
+            return ["the robot attempted more than one scan"]
+        if metrics["scans"] and self._scenario.fixture != "junction":
+            return ["a unique route triggered a scan"]
+        expected = {
+            "operator_cancel": "canceled",
+            "narrow": "stopped",
+            "scan_return": "scan_recovery",
+            "scan_absent": "passive",
+            "scan_late": "passive",
+            "tee_hidden": "passive",
+        }.get(self._scenario.name, "recovered")
+        return [] if metrics.get(expected) else [f"missing outcome: {expected}"]
+
+
+@final
+@dataclass(frozen=True)
+class Coverage:
+    """Locate a workshop point on the grid available before an event."""
+
+    _trace: list[dict[str, object]]
+
+    def known(self, moment: float, point: tuple[float, float]) -> tuple[bool, ...]:
+        """Distinguish unavailable registration from a genuinely unknown cell."""
+        snapshots = [
+            entry
+            for entry in self._trace
+            if entry["event"] == "map" and entry["time"] <= moment
+        ]
+        if not snapshots:
+            return ()
+        latest = snapshots[-1]
+        grid = latest["data"]
+        poses = [
+            entry
+            for entry in self._trace
+            if entry["event"] == "pose"
+            and 0 <= latest["receipt_ns"] * 1e-9 - entry["time"] <= 0.15
+            and abs(entry["time"] - entry["truth_time"]) <= 0.15
+        ]
+        if not poses or grid["frame"] != "map":
+            return ()
+        x, y, angle = poses[-1]["truth"]
+        u, v, heading = poses[-1]["map"]
+        dx, dy = point[0] - x, point[1] - y
+        cosine, sine = math.cos(heading - angle), math.sin(heading - angle)
+        west, south, yaw = grid["origin"]
+        east = u + 2.1 + cosine * dx - sine * dy - west
+        north = v + 2.5 + sine * dx + cosine * dy - south
+        column = math.floor(
+            (math.cos(yaw) * east + math.sin(yaw) * north) / grid["resolution"]
+        )
+        row = math.floor(
+            (math.cos(yaw) * north - math.sin(yaw) * east) / grid["resolution"]
+        )
+        if not (0 <= column < grid["width"] and 0 <= row < grid["height"]):
+            return (False,)
+        cells = zlib.decompress(base64.b64decode(grid["cells"]))
+        return (cells[row * grid["width"] + column] != 255,)

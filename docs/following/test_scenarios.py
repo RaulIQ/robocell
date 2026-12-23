@@ -13,6 +13,7 @@ from docs.following.scenarios import (
     manual,
     scenarios,
     target_origin,
+    trials,
 )
 
 
@@ -106,3 +107,11 @@ def test_the_cube_uses_the_next_legs_speed_after_reaching_a_waypoint() -> None:
     route = deque([(0.62, 1.18, 0.11), (1.45, 1.18, 0.24)])
     assert_that(corridor_command(route, 0.62, 1.18, 0.0), equal_to((0.24, 0.0)),
                 "the cube kept the approach speed when it entered the next leg")
+
+
+def test_the_three_junction_choices_use_the_same_geometry() -> None:
+    assert_that(
+        [s.fixture for s in trials() if s.name.startswith("tee_")],
+        equal_to(["junction", "junction", "junction"]),
+        "the three choices did not share one T junction",
+    )
