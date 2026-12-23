@@ -80,3 +80,35 @@ The two Twist topics carry no frame identifier. After sorting the score and velo
 `rgb_coverage_pct` and `visibility_pct` give the percentages of observed calibration stamps with an RGB delivery to ArUco and a valid camera detection, respectively. Centering is the absolute horizontal angle from the optical axis, computed as atan2 of lateral displacement and depth. Reacquisition is the longest completed interval from a loss notification to a fresh camera observation, including time spent occluded. The outage and reacquisition counts expose unfinished intervals.
 
 CPU usage is expressed per logical core (100% each). Host usage includes other workloads. Container usage includes the validator. The baseline composition process covers the three RTAB-Map nodes. The [expanded pipeline](composition.md) also includes depth processing and C++ ArUco. The real-time factor is elapsed simulation time divided by elapsed monotonic time.
+
+## Predictive travel and braking
+
+The predictive search checks the live SLAM map before travel and at each
+100 ms update. It transforms nearby occupied cell centres into the current
+base frame, including during turns. The forward rectangle extends 134 mm
+from the origin plus an 85 mm braking allowance. Its half-width is 141 mm.
+Both bounds include 10 mm of padding and half a cell diagonal. A hit
+withdraws the goal through the existing cancellation path. The original
+capture deadline still applies. The check uses the full configured search
+speed even at rest so that stopping cannot immediately rearm travel.
+
+The allowance is empirical for the [simulated wheels](../../src/robocell_sim/models/waffle_pi/README.md)
+and [HomePath controller](../../src/robocell_sim/config/follow.yaml).
+In the seed 284 paired runs, align the cancel stamp in
+`navigation.jsonl` to the nearest `samples.csv` row after subtracting the
+start time. Sum consecutive robot displacements until speed first falls
+below 0.01 m/s. Examples at initial speeds above 0.10 m/s follow.
+
+| Scenario | Cancel time (s) | Initial speed (m/s) | Travel after cancel (m) |
+| --- | ---: | ---: | ---: |
+| bends_2 | 4.48 | 0.218 | 0.0369 |
+| bends_4 | 12.20 | 0.212 | 0.0356 |
+| tee_right | 14.28 | 0.218 | 0.0396 |
+
+In these examples the zero command arrived within 80 ms. At 0.22 m/s,
+one 100 ms check interval, 80 ms to zero, one 100 ms wheel filter time
+constant and one additional time constant for margin give 83.6 mm,
+rounded up to 85 mm. The contact at 13.9 s in bends_4 invalidates that
+stop as a free braking measurement. This forward check supplements Nav2.
+It cannot cover unseen obstacles, localization errors, sideways sweep,
+late or refused cancellation, or different hardware dynamics.

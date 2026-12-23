@@ -51,16 +51,17 @@ class _Idle(Plans):
         return True
 
 
-def snapshot(wall: int) -> Snapshot:
+def snapshot(wall: int, screen: tuple[int, int] = (0, 0)) -> Snapshot:
     """Place a wall ending at a visible frontier."""
     cells = [-1] * (65 * 41)
     for y in range(13, 24):
         cells[65 * y : 65 * y + 64] = [0] * 64
     cells[65 * 24 : 65 * 24 + wall] = [100] * wall
+    cells[65 * screen[1] + screen[0]] = 100
     area = Lookout(Floor(cells, 65), 0.05, (33, 18)).reached()
     return (
         (
-            (cells, 65, 0.05, (0.0, 0.0)),
+            (cells, 65, 0.05, (-0.025, -0.025)),
             (
                 lambda p: (p[1], -p[0]),
                 -pi / 2,
@@ -82,9 +83,14 @@ def inspect(wall: int) -> tuple[Loss, Decision]:
         (0, (), (), ((), "new")),
         (0, (), ()),
     )
+    return update(state, snapshot(wall))
+
+
+def update(state: Loss, mapping: Snapshot) -> tuple[Loss, Decision]:
+    """Apply one observation without a new capture."""
     track: Track = (
         (
-            (0, (-1.5, 1.75)),
+            (0, (-1.5, 1.95)),
             (600_000_000, (-1.5, 1.45)),
             (900_000_000, (-1.5, 1.60)),
             (1_100_000_000, (-1.5, 1.70)),
@@ -95,7 +101,7 @@ def inspect(wall: int) -> tuple[Loss, Decision]:
     return Recovery(state).update(
         _Idle("An observation did not bypass NavFn"),
         track,
-        snapshot(wall),
+        mapping,
         (10_400_000_000, 0.53),
     )
 
@@ -121,4 +127,72 @@ def test_a_closed_wall_cannot_authorize_travel_on_the_old_heading() -> None:
         inspect(64)[1][1:3],
         equal_to(("hold", ())),
         "The missing focus did not withdraw travel",
+    )
+
+
+@pytest.mark.parametrize(
+    ("screen", "action"),
+    [
+        ((38, 18), "hold"),
+        ((38, 21), "hold"),
+        ((39, 18), "travel"),
+        ((38, 22), "travel"),
+        ((31, 18), "travel"),
+    ],
+)
+def test_only_occupied_floor_in_the_forward_sweep_stops_travel(
+    screen: tuple[int, int], action: str
+) -> None:
+    """Withdraw motion at the braking margin and retain the episode."""
+    loss, _ = inspect(0)
+    state, decision = update(loss, snapshot(0, screen))
+    assert_that(
+        (decision[1], state[0], state[3][2]),
+        equal_to((action, loss[0], ())),
+        "The predictive guard did not respect the forward footprint",
+    )
+
+
+def test_turning_toward_a_wall_requires_a_fresh_braking_check() -> None:
+    """An obstacle just to the side moves ahead as the base turns."""
+    loss, _ = inspect(0)
+    scene, robot, base = snapshot(0, (33, 23))
+    blocked, hold = update(
+        loss, (scene, robot, lambda p: (base(p)[1], -base(p)[0]))
+    )
+    _, resumed = update(blocked, (scene, robot, base))
+    assert_that(
+        (hold[1], resumed[1]),
+        equal_to(("hold", "travel")),
+        "A changed heading did not refresh the braking check on the same map",
+    )
+
+
+def shift(screen: tuple[int, int], point: Point, corner: int) -> Snapshot:
+    """Apply a small base correction and change a distant wall."""
+    scene, _, _ = snapshot(corner, screen)
+    return scene, point, lambda p: (p[0] - point[0], p[1] - point[1])
+
+
+@pytest.mark.parametrize(
+    ("screen", "outside", "inside", "clear"),
+    [
+        ((38, 18), (1.635, 0.9), (1.636, 0.9), (1.62, 0.9)),
+        ((36, 21), (1.65, 0.863), (1.65, 0.864), (1.65, 0.85)),
+        ((33, 21), (1.6505, 0.9), (1.6495, 0.9), (1.67, 0.9)),
+    ],
+)
+def test_small_pose_changes_cannot_oscillate_across_a_braking_boundary(
+    screen: tuple[int, int], outside: Point, inside: Point, clear: Point
+) -> None:
+    """Only material clearance permits travel again on a changing map."""
+    loss, _ = inspect(0)
+    actions = []
+    for corner, point in enumerate((outside, inside, outside, clear)):
+        loss, decision = update(loss, shift(screen, point, corner))
+        actions.append(decision[1])
+    assert_that(
+        actions,
+        equal_to(["travel", "hold", "hold", "travel"]),
+        "Position jitter did not leave the braking stop latched",
     )

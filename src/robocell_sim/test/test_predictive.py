@@ -452,3 +452,40 @@ def test_a_short_reversal_cannot_override_a_centered_nearby_target() -> None:
         equal_to("hold"),
         "A short reversal did not retain the settled stand-off",
     )
+
+
+def obstructed(index: int) -> OccupancyGrid:
+    """Place a screen before the base and change a distant cell."""
+    message = bend(-1)
+    message.data[65 * 41 + 19] = 100
+    message.data[index] = -1
+    return message
+
+
+def test_pending_planning_waits_for_clearance_and_cancellation() -> None:
+    """Do not restart NavFn when jitter momentarily uncovers a blocked path."""
+    requests, busy, events = list[Ends](), list[int](), list[String]()
+    prediction = prediction_with(
+        _Service(requests, [((), "pending")], busy), events, []
+    )
+    tick(prediction, 6_000_000_000, bend(-1), (0.685, 0.75))
+    busy.append(1)
+    for index, x in enumerate((0.686, 0.685, 0.67), start=1):
+        tick(
+            prediction,
+            6_000_000_000 + 100_000_000 * index,
+            obstructed(index),
+            (x, 0.75),
+        )
+    pending = len(requests)
+    busy.clear()
+    tick(prediction, 6_400_000_000, obstructed(4), (0.67, 0.75))
+    assert_that(
+        (
+            pending,
+            len(requests),
+            [json.loads(e.data)["reason"] for e in events[-4:-2]],
+        ),
+        equal_to((1, 2, ["braking", "braking"])),
+        "An obsolete ticket did not wait for stable clearance and release",
+    )
