@@ -116,8 +116,27 @@ class Occlusion:
         result["occluded"] = float(any(self.hidden(s.state) for s in samples))
         if not gaps or len(turns) != len(self._scenario.route) - 1:
             return result
+        following = events.get("following", ())
+        successes = []
+        for index, (last, seen) in enumerate(gaps, 1):
+            prefix = f"episode_{index}_"
+            limit = last + 16.0
+            if index < len(gaps):
+                limit = min(limit, gaps[index][0] + 0.5)
+            resumed = next((t for t in following if seen <= t < limit), math.inf)
+            result[prefix + "capture_s"] = last
+            result[prefix + "bends"] = float(sum(last < t < seen for t in turns))
+            result[prefix + "recovered"] = float(math.isfinite(resumed))
+            if math.isfinite(seen):
+                result[prefix + "fresh_s"] = seen
+            if math.isfinite(resumed):
+                result[prefix + "resumed_s"] = resumed
+                successes.append(seen - last)
+        result["continuous_bends"] = max(
+            result[f"episode_{i + 1}_bends"] for i in range(len(gaps))
+        )
         capture, fresh = gaps[0]
-        name = self._scenario.name
+        name = self._scenario.name.replace("screen_", "tee_")
         first = self._scenario.route[0]
         previous = [s for s in samples if s.moment <= capture]
         if name in {"tee_left", "tee_right"}:
@@ -130,7 +149,11 @@ class Occlusion:
         if name == "partial":
             if coverage.known(capture, (0.15, -3.4)) != (False,):
                 return result
-        if name.startswith("bends_") and len(self._scenario.route) > 2:
+        if name == "continuous" and result["episode_1_bends"] != 2:
+            return result
+        if name == "continuous" or (
+            name.startswith("bends_") and len(self._scenario.route) > 2
+        ):
             later = [
                 coverage.known(capture, (x, y))
                 for x, y, _ in self._scenario.route[1:-1]
@@ -140,16 +163,10 @@ class Occlusion:
                 return result
         deadline = capture + 16.0
         result.update(valid=1.0, capture_s=capture, deadline_s=deadline)
-        limit = min(deadline, gaps[1][0] + 0.5 if len(gaps) > 1 else deadline)
-        if fresh < limit and any(
-            fresh <= moment < limit for moment in events.get("following", ())
-        ):
-            result.update(recovered=1.0, recovery_s=fresh - capture)
+        if len(successes) == len(gaps):
+            result.update(recovered=1.0, recovery_s=max(successes))
         if math.isfinite(fresh):
             result["fresh_s"] = fresh
-        result["continuous_bends"] = float(
-            max(sum(start < t < end for t in turns) for start, end in gaps)
-        )
         cancellations = events.get("cancel", [])
         if cancellations:
             result["canceled"] = float(stationary(samples, cancellations[0] + 1))
@@ -165,7 +182,7 @@ class Occlusion:
         trace: list[dict[str, object]],
     ) -> None:
         """Check release, passive termination and any later attempt to move."""
-        name = self._scenario.name
+        name = self._scenario.name.replace("screen_", "tee_")
         capture, deadline = result["capture_s"], result["deadline_s"]
         fresh = result.get("fresh_s", math.inf)
         spins = [
@@ -180,12 +197,16 @@ class Occlusion:
             if entry["event"] == "prediction"
         ]
         passive = next((t for t, reason in reasons if reason == "passive"), math.inf)
+        started = next((t for t, reason in reasons if reason == "scan"), math.inf)
+        active = next((t for t, _, status in spins if status == 2), math.inf)
+        finished = next(
+            ((t, status) for t, _, status in spins if status >= 4), (math.inf, 0)
+        )
         result["scans"] = float(len({identity for _, identity, _ in spins}))
         result["passive"] = float(
             result["scans"] == 1
-            and capture < passive <= deadline
-            and any(capture < t <= deadline and code == 4 for t, _, code in spins)
-            and any(capture < t < passive and reason == "scan" for t, reason in reasons)
+            and capture < started <= active < finished[0] <= passive <= deadline
+            and finished[1] == 4
             and stationary(samples, passive + 1)
             and samples[-1].moment >= max(deadline, fresh if name == "scan_late" else 0)
             and not any(t >= passive for t in events.get("following", ()))
@@ -198,8 +219,8 @@ class Occlusion:
         result["scan_recovery"] = float(
             result["scans"] == 1
             and result["recovered"]
-            and any(t < fresh and code == 2 for t, _, code in spins)
-            and any(fresh <= t < deadline and code == 5 for t, _, code in spins)
+            and capture < started <= active < fresh <= finished[0] < deadline
+            and finished[1] == 5
         )
 
     @classmethod
@@ -228,8 +249,14 @@ class Occlusion:
             return ["invalid fixture: the intended wall loss did not occur"]
         if metrics["scans"] > 1:
             return ["the robot attempted more than one scan"]
-        if metrics["scans"] and self._scenario.fixture != "junction":
-            return ["a unique route triggered a scan"]
+        if metrics["scans"] and self._scenario.name not in {
+            "tee_hidden",
+            "screen_hidden",
+            "scan_return",
+            "scan_absent",
+            "scan_late",
+        }:
+            return ["a scan started without unresolved alternatives"]
         expected = {
             "operator_cancel": "canceled",
             "narrow": "stopped",
@@ -237,6 +264,7 @@ class Occlusion:
             "scan_absent": "passive",
             "scan_late": "passive",
             "tee_hidden": "passive",
+            "screen_hidden": "passive",
         }.get(self._scenario.name, "recovered")
         return [] if metrics.get(expected) else [f"missing outcome: {expected}"]
 

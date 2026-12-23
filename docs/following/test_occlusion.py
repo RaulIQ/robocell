@@ -13,7 +13,9 @@ from docs.following.occlusion import Coverage, Occlusion
 from docs.following.scenarios import trials
 
 
-@pytest.mark.parametrize("layout", ["bends", "junction", "blocked"])
+@pytest.mark.parametrize(
+    "layout", ["bends", "junction", "blocked", "continuous", "screened"]
+)
 def test_walls_stop_the_robot_and_hide_the_marker(layout: str) -> None:
     model, _ = Scene(
         Path(__file__).parents[2] / "src/robocell_sim/models/waffle_pi",
@@ -222,3 +224,142 @@ def test_a_second_spin_cannot_be_a_successful_scan() -> None:
         {"valid": 1, "scans": 2, "recovered": 1},
     )
     assert_that(bool(result), equal_to(True), "multiple scans did not fail the trial")
+
+
+def test_a_brief_return_before_the_first_turn_does_not_prove_continuity() -> None:
+    scenario = next(s for s in trials() if s.name == "continuous")
+    result = Occlusion(scenario, ((-0.9, -0.75, -2.6, -2.0),)).score(
+        [
+            Sample(
+                t,
+                State(Pose(-2.1, -2.5, 0), Pose(x, y, 0), Pose(0, 0, 0)),
+                0.1,
+                (0.1, 0),
+            )
+            for t, x, y in (
+                (0.1, -1.1, -2.2),
+                (1.0, -0.1, -2.2),
+                (2.5, 0.1, -2.2),
+                (3.0, 0.1, -2.0),
+                (5.0, 0.1, -1.37),
+                (5.5, 0.3, -1.37),
+            )
+        ],
+        {"detection": [0.2, 1.8, 2.0], "following": [0.1, 1.9]},
+        [],
+    )
+    assert_that(result["valid"], equal_to(0), "the loss did not span both bends")
+
+
+def test_a_later_unrecovered_wall_loss_cannot_pass_the_whole_run() -> None:
+    scenario = next(s for s in trials() if s.name == "covered_stop")
+    state = State(Pose(-2.1, -2.5, 0), Pose(0.1, -2.2, 0), Pose(0, 0, 0))
+    result = Occlusion(scenario, ((-0.9, -0.75, -2.4, -2.28),)).score(
+        [Sample(t, state, 0.1, (0.1, 0.0)) for t in (1, 3, 5)],
+        {"detection": [0.2, 0.3, 2.0], "following": [0.25, 2.1]},
+        [],
+    )
+    assert_that(
+        (
+            result["episode_1_recovered"],
+            result["episode_2_recovered"],
+            result["recovered"],
+        ),
+        equal_to((1, 0, 0)),
+        "a successful first search incorrectly hid the second failure",
+    )
+
+
+def test_both_departures_must_happen_inside_the_same_capture_gap() -> None:
+    scenario = next(s for s in trials() if s.name == "continuous")
+    timeline = [
+        {
+            "event": "pose",
+            "time": 1.0,
+            "truth_time": 1.0,
+            "truth": [-2.1, -2.5, 0.0],
+            "map": [-2.1, -2.5, 0.0],
+        },
+        {
+            "event": "map",
+            "time": 0.1,
+            "receipt_ns": 1000000000,
+            "data": {
+                "width": 1,
+                "height": 1,
+                "origin": [0, 0, 0],
+                "frame": "map",
+                "resolution": 1.0,
+                "cells": base64.b64encode(zlib.compress(bytes([0]))).decode(),
+            },
+        },
+    ]
+    result = Occlusion(scenario, ((-0.9, -0.75, -2.6, -2.0),)).score(
+        [
+            Sample(
+                t,
+                State(Pose(-2.1, -2.5, 0), Pose(x, y, 0), Pose(0, 0, 0)),
+                0.1,
+                (0.1, 0),
+            )
+            for t, x, y in (
+                (0.1, -1.1, -2.2),
+                (1.0, -0.1, -2.2),
+                (2.5, 0.1, -2.2),
+                (3.0, 0.1, -2.0),
+                (5.0, 0.1, -1.37),
+                (5.5, 0.3, -1.37),
+            )
+        ],
+        {"detection": [0.2, 6.5], "following": [0.1, 6.8]},
+        timeline,
+    )
+    assert_that(
+        (result["valid"], result["recovered"], result["continuous_bends"]),
+        equal_to((1, 1, 2)),
+        "the aligned grid and ordered departures did not verify recovery",
+    )
+
+
+@pytest.mark.parametrize("name", ["tee_left", "tee_right", "partial"])
+def test_observed_entry_or_missing_coverage_cannot_justify_a_scan(name: str) -> None:
+    scenario = next(s for s in trials() if s.name == name)
+    errors = Occlusion(scenario, ()).failures({"valid": 1, "scans": 1, "recovered": 1})
+    assert_that(bool(errors), equal_to(True), "an unnecessary spin did not fail")
+
+
+@pytest.mark.parametrize(
+    ("executing", "terminal", "outcome"),
+    [
+        (0.25, 4.1, "scan_recovery"),
+        (2.1, 13.0, "passive"),
+    ],
+)
+def test_spin_reports_must_belong_to_the_active_scan(
+    executing: float,
+    terminal: float,
+    outcome: str,
+) -> None:
+    scenario = next(s for s in trials() if s.name == "scan_absent")
+    state = State(Pose(-2.1, -2.5, 0), Pose(0.1, -2.2, 0), Pose(0, 0, 0))
+    events = (
+        {"detection": [0.2, 0.3, 4.0, 13.0, 23.0], "following": [4.5]}
+        if outcome == "scan_recovery"
+        else {"detection": [0.2, 0.3]}
+    )
+    result = Occlusion(scenario, ((-0.9, -0.75, -2.4, -2.28),)).score(
+        [Sample(t, state, 0.0, (0.0, 0.0)) for t in (1, 13, 23)],
+        events,
+        [
+            {"event": "prediction", "time": t, "data": {"reason": reason}}
+            for t, reason in [(2, "scan"), (12, "passive")]
+        ]
+        + [
+            {"event": "spin", "time": t, "data": [("abc", code)]}
+            for t, code in [
+                (executing, 2),
+                (terminal, 4 if outcome == "passive" else 5),
+            ]
+        ],
+    )
+    assert_that(result[outcome], equal_to(0), "out-of-order spin events did not fail")

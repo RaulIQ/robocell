@@ -26,6 +26,7 @@ from action_msgs.msg import GoalStatus, GoalStatusArray  # type: ignore[import-u
 from geometry_msgs.msg import Point32, Polygon, PoseStamped, Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav_msgs.msg import Path as NavPath
+from rclpy.clock import Clock
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
@@ -347,15 +348,18 @@ class Audit:
     _evidence: Collector
     _trace: list[dict[str, object]]
     _start: Callable[[], float | None]
-    _node: Node
+    _clock: Clock
 
     def record(self, name: str, data: object) -> None:
         beginning = self._start()
         now = self._evidence.moment()
         self._trace.append({
             "event": name, "time": now - beginning if beginning is not None else 0.0,
-            "receipt_ns": self._node.get_clock().now().nanoseconds, "data": data,
+            "receipt_ns": self._clock.now().nanoseconds, "data": data,
         })
+
+    def contact(self, message: String) -> None:
+        self.record("contact", message.data)
 
     def spin(self, message: GoalStatusArray) -> None:
         self.record("spin", [
@@ -479,13 +483,14 @@ def observe(
                                      lambda msg: record("visibility", msg.data), 10),
         ])
     if scenario.fixture:
-        audit = Audit(evidence, trace, start, node)
+        audit = Audit(evidence, trace, start, node.get_clock())
         subscriptions.extend([
             node.create_subscription(
                 OccupancyGrid, "/map", audit.mapping,
                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
             ),
             node.create_subscription(String, "/follow/prediction", audit.prediction, 100),
+            node.create_subscription(String, "/contacts", audit.contact, 10),
             node.create_subscription(GoalStatusArray, "/spin/_action/status", audit.spin, 10),
             node.create_subscription(PoseStamped, "/target/ground_truth", audit.target, 10),
             node.create_subscription(PoseStamped, "/target/pose", audit.capture, 10),

@@ -1,6 +1,7 @@
 """Tests for the bounded deterministic following scenarios."""
 
 from collections import deque
+from dataclasses import replace
 
 from hamcrest import assert_that, equal_to
 
@@ -114,4 +115,16 @@ def test_the_three_junction_choices_use_the_same_geometry() -> None:
         [s.fixture for s in trials() if s.name.startswith("tee_")],
         equal_to(["junction", "junction", "junction"]),
         "the three choices did not share one T junction",
+    )
+
+
+def test_longer_screen_does_not_change_any_target_commands() -> None:
+    catalog = {s.name: s for s in trials()}
+    assert_that(
+        [catalog[f"screen_{arm}"] for arm in ("left", "right", "hidden")],
+        equal_to([
+            replace(catalog[f"tee_{arm}"], name=f"screen_{arm}", fixture="screened")
+            for arm in ("left", "right", "hidden")
+        ]),
+        "the extended screen did not retain the three original commands",
     )

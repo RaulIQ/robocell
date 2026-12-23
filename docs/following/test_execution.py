@@ -6,10 +6,12 @@ import pytest
 from geometry_msgs.msg import PoseStamped, TransformStamped, Twist  # type: ignore[import-untyped]
 from hamcrest import assert_that, close_to, equal_to
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]
+from rclpy.clock import Clock
 from robocell_sim.ros.messages import Buffer
 from std_msgs.msg import String
 
 from docs.following.execution import (
+    Audit,
     align,
     collector,
     exposed,
@@ -295,3 +297,9 @@ def test_occlusion_trials_use_only_the_requested_workshop() -> None:
         equal_to(["fixture:=bends", "search_timeout:=16.0"]),
         "the test did not preserve the production deadline in the selected workshop",
     )
+
+
+def test_contact_trace_preserves_the_physical_obstacle_name() -> None:
+    trace = []
+    Audit(collector(trials()[0]), trace, lambda: 0.0, Clock()).contact(String(data="screen"))
+    assert_that(trace[0]["data"], equal_to("screen"), "the physical contact lost its name")

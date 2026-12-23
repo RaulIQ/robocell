@@ -83,7 +83,14 @@ class _Options:
         arguments = self._arguments
         arguments.add_argument(
             "--fixture",
-            choices=("workshop", "bends", "junction", "blocked"),
+            choices=(
+                "workshop",
+                "bends",
+                "junction",
+                "blocked",
+                "continuous",
+                "screened",
+            ),
             default="workshop",
         )
         for name, description in (

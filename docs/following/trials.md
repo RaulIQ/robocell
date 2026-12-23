@@ -14,8 +14,8 @@ docker compose -p rc284 run --rm -T -e ROS_DOMAIN_ID=84 \
     python -m colcon build --packages-up-to robocell_sim
     source install/setup.bash
     export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
-    for name in bends_1 bends_2 bends_3 bends_4 tee_left tee_right tee_hidden partial \
-                scan_return scan_absent scan_late covered_stop narrow operator_cancel
+    for name in bends_1 bends_2 bends_3 bends_4 continuous tee_left tee_right tee_hidden \
+                screen_left screen_right screen_hidden partial scan_return scan_absent scan_late covered_stop narrow operator_cancel
     do
         python -m docs.following.validate --scenario "$name" --seed 284 \
             --domain "$ROS_DOMAIN_ID" --output "log/search-284/$name" || echo "Check $name"
@@ -36,8 +36,10 @@ entries instead pass south of it on the identical T layout.
 | Scenario | Simulation seconds | Intended sequence |
 | --- | ---: | --- |
 | bends_1 through bends_4 | 33, 41, 49, 57 | Lose ID before turning north, then add east, north and west turns. Resume Follow. |
+| continuous | 41 | Use bends_2 commands, with a deeper screen and a corner lip. Lose ID before the first turn and keep it hidden until the second departure. |
 | tee_left, tee_right | 36 | Observe entry into the north or south arm, lose ID, resume in that arm. |
 | tee_hidden | 32 | Lose ID before choosing an arm, stop and scan once, remain passive. |
+| screen_left, screen_right, screen_hidden | 36, 36, 32 | Repeat the same three T commands on a common extended screen layout. |
 | partial | 32 | Use 1.4 m grid range to leave the south arm unknown, observe from known space. |
 | scan_return | 29 | Reverse from 7 to 10 s, cancel Spin on detection and resume Follow. |
 | scan_absent | 29 | Hold behind the screen throughout the scan, then stay passive. |
@@ -88,3 +90,58 @@ bytes in row-major order, compressed with zlib and encoded in base64.
 The pose records include robot truth, odometry and the current map
 correction. Cube commands and all Nav2 and Spin status IDs are recorded
 separately. Simulator truth never supplies a navigation decision.
+
+## Continuous loss
+
+In the initial Search trial on `8c055f0` the screen hid the cube
+from 2.320 through 5.856 s on `bends_2`. It reappeared briefly before
+a separate loss at 6.33 s. Retain the original layouts for the paired
+runs. The additional `continuous` layout extends the same screen south
+to y = -2.47 m and the inside corner east to x = -0.13 m. It uses
+identical cube commands, seed, camera and deadline. To count this trial
+as valid, the first capture gap must span both measured departures and
+the second bend must be unknown at loss.
+
+Read each loss separately from the numbered `episode_N_` metrics.
+Capture, fresh sighting and accepted Follow times are scenario seconds.
+Missing timestamps mean that the event was absent. The run-wide
+`recovered` flag requires every wall loss to recover before its deadline.
+The recovery time is the longest such delay. A brief reacquisition
+before the first turn does not prove a continuous two-bend recovery.
+
+A scan is allowed only on hidden T choices. Record the first executing
+and terminal status for the Spin goal, including its UUID. A terminal
+result must precede or coincide with passive mode. Cancellation must
+follow a fresh capture taken during that spin. Contradictory status
+delivery across topics leaves the outcome unconfirmed and fails the check.
+
+## Original Search baseline
+
+The first fourteen runs used commit `8c055f0d388506b9e2e646b17b1c6e80431db982`,
+domain 84 and the command above without the four additional cases
+(`continuous` and the three `screen_*` entries). In each trial directory
+the original outcome.json used only the first loss. Replaying all
+episodes with the same 16 s limit exposed a later loss at 22.516 s in
+`bends_3` that never recovered. Keep both records. The additional
+episodes.json beside each original outcome contains the corrected
+per-loss accounting.
+
+| Outcome after replay | Scenarios |
+| --- | --- |
+| Passed | bends_1, bends_2, tee_left, operator_cancel |
+| Failed | bends_3, bends_4, covered_stop, narrow, partial, scan_absent, scan_late, scan_return, tee_hidden |
+| Invalid | tee_right |
+
+The baseline recorded 333 contact notifications across bends_4 (63),
+covered_stop (25), narrow (106), partial (108) and scan_return (31).
+Repeated touches count separately. The robot centre was within 16 cm of
+the screen in all five cases. The original contact timestamps cannot
+identify the object directly. Subsequent runs record the geometry name
+from /contacts in navigation.jsonl.
+
+In tee_right, the last fresh capture at 11.232 s showed the cube at
+y = -2.92 m, short of the required entry beyond -3.1 m. The robot
+turned north while passing the screen. The three extra T trials test
+a longer fixed screen reaching x = -0.635 m to extend the approach
+past the post. They retain the original commands, camera, seed and entry
+criteria. Report invalid runs separately even when another layout works.
