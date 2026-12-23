@@ -392,6 +392,62 @@ fresh return. The longer initial observation did not establish the
 required known start or a traversable area through the first bend
 before the cube reappeared.
 
+### Predictive observations near the capture (#289)
+
+When the last marker cell is unknown, look for a common viewpoint
+covering both the near frontier and the forward openings. Face the
+capture when that heading keeps all boundaries in the depth camera's
+field of view. If the common viewpoint is unavailable and there is
+one opening on each side, prefer a known free position from which the
+near frontier is visible while facing the capture. A fresh grid can
+then replace the observation with a validated forecast using the
+original capture time and deadline.
+
+Run Predictive alone from the built workspace with a fresh output
+directory for each experiment.
+
+```bash
+docker compose run --rm -T -e ROS_DOMAIN_ID=89 dev bash -ec '
+  source install/setup.bash
+  export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
+  python -m docs.following.validate --scenario partitioned --predictive \
+    --seed 284 --domain "$ROS_DOMAIN_ID" --output log/289/predictive-only
+'
+```
+
+| Revision | Scene | Last capture (s) | Fresh ID 0 (s) | Follow (s) | Second loss (s) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `3d230ab` | partitioned | 0.892 | 14.152 | 14.280 | 14.696 |
+| `3d230ab` | late_partition | 2.388 | 7.624 | 7.680 | 8.032 |
+| `f2def19` | partitioned | 0.912 | 14.308 | 14.400 | 14.716 |
+| `f2def19` | late_partition | 2.436 | 6.924 | 7.060 | 7.672 |
+
+All four runs had zero contacts and failed the second recovery. On
+`3d230ab` neither scene provided the 10 cm of measured displacement
+needed for a second motion estimate. The late partition used the
+shared view at 3.120 s. On `f2def19` the original scene selected
+(0.85, −0.25) m at 1.620 s, then a shared view at 2.560 s. The capture
+remained unknown. Six later observations provided at most 6.82 cm
+of displacement to the final point. In the late partition both
+captures were marked occupied. The marker returned while the robot
+was holding. Neither scene provided a valid start for NavFn.
+
+| Scene at `f2def19` | Bend | Cube passed (s) | First known cell (s) | Validated path | Robot passed |
+| --- | --- | ---: | ---: | --- | --- |
+| partitioned | First | 6.974 | Unobserved | No | No |
+| partitioned | Second | 11.994 | Unobserved | No | No |
+| late_partition | First | 6.906 | 8.020 | No | No |
+| late_partition | Second | 11.922 | Unobserved | No | No |
+
+In a separate controlled check, Predictive received the two test
+grids from `test_a_shared_view_gives_way_to_a_new_forecast_after_mapping`
+with the installed Home NavFn server. The first grid yielded a shared
+observation at 4.0 s. The second grid exposed a bend. A 107-point
+path passed validation and the bend test at 5.1 s. The predicted
+marker moved from (2.628, 1.763) m to (2.654, 2.062) m by 5.7 s with
+the same 1.0 s capture and 17.0 s deadline. Live SLAM coverage through
+the bend before the first fresh return remains unverified.
+
 ## Recessed T
 
 The original robot yaw reached about +0.26 rad on approach at 12 s,
