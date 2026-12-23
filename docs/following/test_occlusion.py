@@ -377,16 +377,16 @@ def test_spin_reports_must_belong_to_the_active_scan(
 
 
 @pytest.mark.parametrize(
-    ("layout", "robot_x", "target_x"),
+    ("layout", "robot", "target"),
     [
-        ("partitioned", -2.1, -0.4),
-        ("short_partition", -2.1, -0.4),
-        ("middle_partition", -2.1, -0.4),
-        ("late_partition", -1.75, -0.05),
+        ("partitioned", Pose(-2.1, -2.5, 0), Pose(-0.4, -2.2, 0)),
+        ("short_partition", Pose(-2.1, -2.5, 0), Pose(-0.4, -2.2, 0)),
+        ("middle_partition", Pose(-2.1, -2.5, 0), Pose(-0.4, -2.2, 0)),
+        ("late_partition", Pose(-1.85, -2.47, 0.16), Pose(-0.1, -2.2, 0)),
     ],
 )
 def test_partition_leaves_an_initial_sighting_and_two_navigable_lanes(
-    layout: str, robot_x: float, target_x: float,
+    layout: str, robot: Pose, target: Pose,
 ) -> None:
     model, _ = Scene(
         Path(__file__).parents[2] / "src/robocell_sim/models/waffle_pi",
@@ -406,7 +406,7 @@ def test_partition_leaves_an_initial_sighting_and_two_navigable_lanes(
             inside.pos[1] - inside.size[1] - panel.pos[1] - panel.size[1] > 0.47,
             trial.hidden(State(origin, Pose(-1.1, -2.2, 0), origin)),
             trial.hidden(State(origin, Pose(-0.4, -2.2, 0), origin)),
-            trial.hidden(State(Pose(robot_x, -2.5, 0), Pose(target_x, -2.2, 0), origin)),
+            trial.hidden(State(robot, target, origin)),
         ),
         equal_to((True, True, False, layout != "late_partition", True)),
         "the two lanes did not preserve the initial sighting and later occlusion",

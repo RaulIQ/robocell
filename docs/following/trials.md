@@ -355,6 +355,21 @@ route, seed and deadline and the supplemental hidden-bend gate. Run
 the paired command above with `--scenario late_partition` and
 `log/late-partition/$mode` as the output directory.
 
+On `76e027e`, the first version was invalid in both modes. Search and
+Predictive lost ID 0 at 7.672 s and 7.712 s respectively, after the first
+turn. Neither recovered or made contact. The preceding attempt had
+failed to start because the installed simulator script used system
+Python without MuJoCo. Rebuild with the documented `python -m colcon`
+command. The invalid recordings and the startup log are retained.
+
+In the Search recording, the camera ray crossed the north edge of the
+divider at x = −1.349 m at 3 s and x = −1.264 m at 4 s. The robot had
+turned toward the cube, so the ray did not reach the proposed west end
+at x = −1.10 m before the first turn. Move this end to x = −1.34 m.
+The geometry test now uses the recorded pose near 4 s (−1.85, −2.47,
+0.16 rad), with the target at (−0.10, −2.20). It still requires a clear
+initial ray and unchanged navigable lane widths.
+
 ## Recessed T
 
 The original robot yaw reached about +0.26 rad on approach at 12 s,
