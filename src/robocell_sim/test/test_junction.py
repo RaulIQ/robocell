@@ -1,5 +1,8 @@
 """Decisions at the same junction with different observed entries."""
 
+from itertools import combinations
+from math import dist
+
 import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.robot.implementations.following.junction import Junction
@@ -187,7 +190,21 @@ def test_a_narrow_strip_keeps_a_safe_view_on_the_known_side() -> None:
     )
     assert_that(
         (reason, (41, 27) in area, points),
-        equal_to(("observation", False, ((41, 22),))),
+        equal_to(
+            (
+                "observation",
+                False,
+                (
+                    (41, 22),
+                    (46, 22),
+                    (36, 22),
+                    (40, 18),
+                    (45, 18),
+                    (32, 21),
+                    (50, 21),
+                ),
+            )
+        ),
         "The narrow frontier did not leave a clear view on the known side",
     )
 
@@ -213,7 +230,7 @@ def test_an_unknown_strip_cannot_be_crossed_to_observe_the_target() -> None:
     )
     assert_that(
         (reason, (38, 27) in area, (15, 20) in area, points),
-        equal_to(("observation", False, True, ((37, 22),))),
+        equal_to(("observation", False, True, ((37, 22), (32, 22), (36, 18)))),
         "A break in the map did not keep motion on the observed side",
     )
 
@@ -245,4 +262,125 @@ def test_the_opposite_frontier_cannot_pull_an_observed_turn_back(
         (reason, (55, 41) in area, points[0][1] in range(68, 79)),
         equal_to(("passage", False, True)),
         "An observed turn did not exclude the earlier opening",
+    )
+
+
+def strip() -> list[int]:
+    """Place an eastbound strip at a frontier south of the last sighting."""
+    cells = [-1] * (68 * 40)
+    for y in range(13, 24):
+        cells[68 * y + 11 : 68 * y + 62] = [0] * 51
+    return cells
+
+
+def test_a_free_neighbor_inside_the_footprint_can_anchor_observation() -> None:
+    """The unknown robot cell remains outside the connected floor."""
+    reason, points, area = Junction(strip(), 68, 0.05, (10, 23)).resolve(
+        ((29, 30), (34, 30))
+    )
+    assert_that(
+        (reason, (34, 19) in points, (10, 23) in area, (11, 23) in area),
+        equal_to(("observation", True, False, True)),
+        "The viewpoint did not stay connected to known floor under the robot",
+    )
+
+
+@pytest.mark.parametrize(
+    ("cell", "spacing", "occupancy"),
+    [
+        ((10, 23), 0.05, 100),
+        ((-1, 23), 0.05, -1),
+        ((10, 23), 0.15, -1),
+        ((10, 23), 0.05, 0),
+    ],
+)
+def test_an_invalid_origin_cannot_start_a_walk(
+    cell: Cell, spacing: float, occupancy: int
+) -> None:
+    """An isolated second neighbor cannot choose which side is reachable."""
+    cells = strip()
+    if occupancy == 0:
+        cells[68 * 23 + 9] = 0
+    else:
+        cells[68 * 23 + 10] = occupancy
+    assert_that(
+        Junction(cells, 68, spacing, cell).resolve(((29, 30), (34, 30))),
+        equal_to(("unknown", (), frozenset())),
+        "The unsupported origin did not prevent motion",
+    )
+
+
+def test_a_blocked_first_ray_cannot_hide_a_nearby_view() -> None:
+    """A second clear sightline still reaches the marker."""
+    cells = strip()
+    cells[68 * 24 + 34] = 100
+    reason, points, _ = Junction(cells, 68, 0.05, (14, 23)).resolve(
+        ((29, 30), (34, 30))
+    )
+    assert_that(
+        (reason, (34, 19) in points, (35, 19) in points or (33, 19) in points),
+        equal_to(("observation", False, True)),
+        "The obstructed centre did not give way to a neighboring view",
+    )
+
+
+def test_a_forward_frontier_can_be_seen_beside_a_wall() -> None:
+    """A wall hides the capture but the visible opening admits more views."""
+    cells = strip()
+    cells[68 * 24 + 10 : 68 * 24 + 48] = [100] * 38
+    reason, points, area = Junction(cells, 68, 0.05, (14, 23)).resolve(
+        ((29, 30), (34, 30))
+    )
+    assert_that(
+        (
+            reason,
+            (34, 19) in points,
+            len(points) > 1,
+            all(p in area for p in points),
+        ),
+        equal_to(("observation", True, True, True)),
+        "The visible boundary did not offer alternative clear viewpoints",
+    )
+
+
+def test_a_closed_wall_cannot_authorize_a_blind_observation() -> None:
+    """A frontier behind the robot cannot support a forward view."""
+    cells = strip()
+    cells[68 * 24 + 10 : 68 * 24 + 63] = [100] * 53
+    cells[68 * 12 + 10 : 68 * 12 + 63] = [100] * 53
+    for y in range(13, 24):
+        cells[68 * y + 62] = 100
+    assert_that(
+        Junction(cells, 68, 0.05, (14, 23)).resolve(((29, 30), (34, 30))),
+        equal_to(("unknown", (), frozenset())),
+        "The wall did not prevent a blind approach",
+    )
+
+
+def test_float_map_resolution_cannot_reoffer_a_rejected_neighbor() -> None:
+    """Four cells at 5 cm remain within the rejection radius."""
+    points = Junction(strip(), 68, 0.05000000074505806, (14, 23)).resolve(
+        ((29, 30), (34, 30))
+    )[1]
+    radius = 4
+    assert_that(
+        len(points) > 1
+        and all(dist(a, b) > radius for a, b in combinations(points, 2)),
+        equal_to(obj=True),
+        "The next view did not move beyond the rejected neighborhood",
+    )
+
+
+def test_a_single_direct_view_leaves_room_for_a_frontier_alternative() -> None:
+    """Keep a view of the opening if navigation rejects a narrow slit."""
+    cells = strip()
+    cells[68 * 24 + 10 : 68 * 24 + 48] = [100] * 38
+    cells[68 * 24 + 35] = -1
+    _, points, _ = Junction(cells, 68, 0.05, (14, 23)).resolve(
+        ((29, 30), (34, 30))
+    )
+    assert_that(
+        (points[:1], len(points) > 1),
+        equal_to((((35, 19),), True)),
+        "A direct view did not retain alternatives facing the opening",
     )

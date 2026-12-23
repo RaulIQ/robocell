@@ -1,7 +1,9 @@
 """Clearance at a passage end or the edge of observed space."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import partial
+from itertools import islice
 from math import ceil, dist
 from statistics import mean
 from typing import final, override
@@ -24,6 +26,10 @@ class Waypoint(Destination):
 
     @override
     def choose(self, tips: Cells, *, frontier: bool) -> Cells:
+        return tuple(islice(self.options(tips, frontier=frontier), 1))
+
+    @override
+    def options(self, tips: Cells, *, frontier: bool) -> Iterator[Cell]:
         middle = mean(x for x, _ in tips), mean(y for _, y in tips)
         distance = partial(dist, middle)
         nearby = sorted(
@@ -32,14 +38,11 @@ class Waypoint(Destination):
         )
         minimum = ceil((0.19 if frontier else 0.05) / self._spacing)
         maximum = minimum if frontier else ceil(0.35 / self._spacing)
-        return next(
-            (
-                (point,)
-                for radius in range(maximum, minimum - 1, -1)
-                for point in nearby
-                if self.fits(point, radius)
-            ),
-            (),
+        return (
+            point
+            for radius in range(maximum, minimum - 1, -1)
+            for point in nearby
+            if self.fits(point, radius)
         )
 
     @override
