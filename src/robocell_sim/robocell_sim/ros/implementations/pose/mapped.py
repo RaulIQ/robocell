@@ -5,8 +5,13 @@ from math import isfinite
 from typing import final, override
 
 from robocell_sim.robot.implementations.detection.recent import OBSERVATION
+from robocell_sim.robot.implementations.following.clearance import Clearance
+from robocell_sim.robot.implementations.following.floor import Floor
 from robocell_sim.robot.implementations.following.junction import Junction
+from robocell_sim.robot.implementations.following.lookout import Lookout
+from robocell_sim.robot.interfaces.resolving import Cells, Choice
 from robocell_sim.robot.interfaces.searching import History, Point
+from robocell_sim.robot.interfaces.space import Cell
 from robocell_sim.ros.implementations.pose.grid import Grid
 from robocell_sim.ros.interfaces.coordinates import Coordinates
 from robocell_sim.ros.interfaces.mapping import Mapping, Route
@@ -23,7 +28,6 @@ class Mapped(Mapping):
 
     @override
     def resolve(self, history: History, robot: Point) -> Route:
-        info = self._grid.info
         grid = Grid(self._grid)
         start = 0
         for index in range(1, len(history)):
@@ -43,10 +47,25 @@ class Mapped(Mapping):
         ):
             return "unknown", (), frozenset()
         trail = tuple(map(grid.cell, transformed))
-        reason, points, area = Junction(
-            self._grid.data, info.width, info.resolution, grid.cell(robot)
-        ).resolve(trail)
+        reason, points, area = self.route(trail, grid.cell(robot))
         return reason, tuple(map(grid.center, points)), area
+
+    @override
+    def route(self, trail: Cells, robot: Cell) -> Choice:
+        info = self._grid.info
+        floor = Floor(self._grid.data, info.width)
+        decision = Junction(
+            self._grid.data, info.width, info.resolution, robot
+        ).resolve(trail)
+        clearance = Clearance(
+            floor, Grid(self._grid).cell, info.resolution, decision[2]
+        )
+        if decision[0] in {"passage", "frontier"} and not clearance.safe(
+            trail[-1]
+        ):
+            lookout = Lookout(floor, info.resolution, robot)
+            return lookout.observe(trail, lookout.reached(), approach=True)
+        return decision
 
     @override
     def aligned(self) -> bool:

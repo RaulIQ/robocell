@@ -3,8 +3,9 @@
 from typing import Protocol
 
 from robocell_sim.robot.interfaces.passages import Region
-from robocell_sim.robot.interfaces.resolving import Reason
+from robocell_sim.robot.interfaces.resolving import Cells, Choice, Reason
 from robocell_sim.robot.interfaces.searching import History, Point, Trail
+from robocell_sim.robot.interfaces.space import Cell
 
 Route = tuple[Reason, Trail, Region]
 
@@ -14,6 +15,10 @@ class Mapping(Protocol):
 
     def resolve(self, history: History, robot: Point) -> Route:
         """Transform the observations and the resulting destination."""
+        ...
+
+    def route(self, trail: Cells, robot: Cell) -> Choice:
+        """Check target clearance before requesting a path."""
         ...
 
     def aligned(self) -> bool:
