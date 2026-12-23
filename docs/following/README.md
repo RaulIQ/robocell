@@ -237,6 +237,48 @@ the deadline while the marker is still hidden, and zero physical contacts.
 For seeds 192 and 193, Nav2 accepted the replacement goal 0.22 s and 0.12 s
 after the failed viewpoint notification. Both runs reacquired marker 0.
 
+### Planning beyond the last sighting
+
+The prediction adapter asks `/home/compute_path_to_pose` for a `GridBased`
+path in `map`. Both ends use the same map transform. With `use_start=true`,
+the start is the last observed target position. Follow and Search use the
+other planner, whose rolling 8 × 8 m window in `odom` follows the robot
+and uses local sensor observations. A hidden bend can lie outside it.
+The Home planner instead tracks the full nonrolling `/home/map`.
+
+Home fills some unknown space along the robot's measured trail. A returned
+path must therefore also pass a check against the original SLAM grid.
+Each vertex and every intervening cell must lie in the selected passage
+with a known-free margin of at least 5 cm, rounded up to whole cells.
+The check includes both side cells on a diagonal step. This conservative
+rule can reject a narrow bend. Inflation and the robot footprint used by
+Home can also prevent NavFn from finding a path for a smaller target.
+The path approximates motion and does not authorize driving the robot.
+
+The caller supplies the Follow ID, capture time, planning attempt and
+map revision including the transform snapshot. A different ticket or
+an expired simulation deadline invalidates the answer. Cancel the old
+request on a change and wait for `released()` before retrying or handing
+the planner to Home. Even late acceptance triggers cancellation. Rejection
+or a terminal result releases the slot. A missing terminal acknowledgement
+keeps it reserved. The adapter sends no navigation or velocity commands.
+
+Run the installed ROS planner test from the built development environment
+in an isolated ROS domain.
+
+```bash
+source install/setup.bash
+python -m pytest -q docs/following/test_target_plan.py
+```
+
+The test places the robot at (0.625, 1.125) m and the target at
+(5.125, 1.125) m on a 10 × 5 m grid. On Jazzy the first NavFn vertex
+was (5.100, 1.100) m. The path passed the end of a 3 m wall and reached
+the waypoint on the opposite side. The adapter accepts up to 10 cm of
+endpoint discretization, checks both connecting segments and preserves
+the exact requested endpoints for distance interpolation. A goal at
+x = 11 m is outside the grid and fails before dispatch.
+
 ## Map expansion
 
 The `map_expansion` scenario runs for 40 seconds with depth-only sensing.
