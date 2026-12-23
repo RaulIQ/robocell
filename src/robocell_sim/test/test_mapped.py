@@ -1,7 +1,8 @@
 """The observation history follows a single current map correction."""
 
-from math import sqrt
+from math import inf, nan, sqrt
 
+import pytest
 from hamcrest import (
     assert_that,
     close_to,
@@ -72,4 +73,35 @@ def test_an_invalid_map_resolution_cannot_create_a_route() -> None:
         ),
         equal_to(("unknown", (), frozenset())),
         "Incomplete map metadata did not stop the search",
+    )
+
+
+@pytest.mark.parametrize("value", [inf, nan])
+def test_a_nonfinite_observation_cannot_create_a_goal(value: float) -> None:
+    """A broken capture cannot reach the grid conversion."""
+    history = ((7, (value, 0.42)), (177000007, (0.92, 0.44)))
+    assert_that(
+        Mapped(corridor(), Planar(Transform())).resolve(history, (0.5, 0.35)),
+        equal_to(("unknown", (), frozenset())),
+        "The malformed sighting did not stop the search",
+    )
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "rotation"),
+    [(0, 15, 0.0), (60, 0, 0.0), (59, 15, 0.0), (60, 15, 0.5)],
+)
+def test_invalid_map_geometry_cannot_offer_a_view(
+    width: int, height: int, rotation: float
+) -> None:
+    """Reject malformed or rotated maps before converting a point."""
+    grid = corridor()
+    grid.info.width = width
+    grid.info.height = height
+    grid.info.origin.orientation.z = rotation
+    history = ((7, (0.31, 0.42)), (177000007, (0.92, 0.44)))
+    assert_that(
+        Mapped(grid, Planar(Transform())).resolve(history, (0.5, 0.35)),
+        equal_to(("unknown", (), frozenset())),
+        "The unsupported map did not stop the search",
     )

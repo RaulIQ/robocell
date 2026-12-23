@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from functools import partial
 from itertools import islice
 from math import ceil, dist
-from typing import final, override
+from typing import Protocol, final, override
 
 from robocell_sim.robot.implementations.following.floor import Floor
 from robocell_sim.robot.implementations.following.passages import Passages
@@ -16,6 +16,49 @@ from robocell_sim.robot.interfaces.space import Cell
 
 _STEP = 0.1
 _ENTRY = 0.2
+
+
+class _Crossing(Protocol):
+    """Distinguish a turn within a junction from a turn beyond it."""
+
+    def lateral(self, point: Cell) -> int: ...
+    def crossed(self, section: Region) -> bool: ...
+    def turning(self) -> bool: ...
+
+
+@final
+@dataclass(frozen=True)
+class _Entry(_Crossing):
+    """Project two separate recent observations across the incoming section."""
+
+    _first: Cell
+    _approach: Cell
+    _prior: Cell
+    _last: Cell
+
+    @override
+    def lateral(self, point: Cell) -> int:
+        x, y = self._first
+        return (self._approach[0] - x) * (point[1] - y) - (
+            self._approach[1] - y
+        ) * (point[0] - x)
+
+    @override
+    def crossed(self, section: Region) -> bool:
+        positions = self.lateral(self._last), self.lateral(self._prior)
+        offsets = tuple(map(self.lateral, section))
+        return bool(offsets) and (
+            min(positions) > max(offsets) or max(positions) < min(offsets)
+        )
+
+    @override
+    def turning(self) -> bool:
+        across = self.lateral(self._last) - self.lateral(self._prior)
+        x, y = self._first
+        along = (self._approach[0] - x) * (self._last[0] - self._prior[0]) + (
+            self._approach[1] - y
+        ) * (self._last[1] - self._prior[1])
+        return abs(across) > abs(along)
 
 
 @final
@@ -52,33 +95,41 @@ class Junction(Resolving):
     @override
     def survey(self, trail: Cells) -> Survey:
         passages = Passages(self._cells, self._width, self._spacing)
-        current = passages.survey(trail[-1], (trail[0],))
+        first, last = trail[0], trail[-1]
         previous = next(
-            (
-                point
-                for point in trail[1:]
-                if dist(point, trail[0]) * self._spacing >= _STEP
-            ),
-            trail[-1],
+            point
+            for point in trail
+            if dist(point, first) * self._spacing >= _STEP
         )
-        if previous != trail[-1] and len(current[0]) == 1:
-            past = passages.survey(previous, (trail[0],))
-            if len(past[0]) > 1 and not self.entered(past[0], trail):
-                current = past
-        return current
+        prior = next(
+            point
+            for point in reversed(trail)
+            if dist(point, last) * self._spacing >= _STEP
+        )
+        entry = _Entry(first, previous, prior, last)
+        if entry.crossed(passages.entrance(previous, (first,))):
+            return passages.survey(last, trail)
+        past = passages.survey(previous, (first,))
+        return (
+            past
+            if previous == last
+            or self.unresolved(past, trail, turn=entry.turning())
+            else passages.survey(last, (first,))
+        )
 
     @override
-    def entered(self, arms: Candidates, trail: Cells) -> bool:
+    def unresolved(self, past: Survey, trail: Cells, *, turn: bool) -> bool:
+        arms, edges, _, _ = past
         last = trail[-1]
         areas = [area for _, area in arms if last in area]
-        if len(areas) != 1:
-            return False
+        if len(arms) <= 1 or len(areas) != 1 or turn:
+            return len(arms) > 1 or (turn and bool(edges))
         others = frozenset().union(
             *(area for _, area in arms if last not in area)
         )
         return min(
             dist(last, p) for p in others
-        ) * self._spacing >= _ENTRY and any(
+        ) * self._spacing < _ENTRY or not any(
             p in areas[0]
             and p not in others
             and dist(last, p) * self._spacing >= _STEP

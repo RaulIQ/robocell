@@ -24,12 +24,6 @@ class Mapped(Mapping):
     @override
     def resolve(self, history: History, robot: Point) -> Route:
         info = self._grid.info
-        if (
-            self._grid.header.frame_id != "map"
-            or not info.resolution > 0
-            or not isfinite(info.resolution)
-        ):
-            return "unknown", (), frozenset()
         grid = Grid(self._grid)
         start = 0
         for index in range(1, len(history)):
@@ -39,11 +33,32 @@ class Mapped(Mapping):
                 <= OBSERVATION[-1]
             ):
                 start = index
-        trail = tuple(
-            grid.cell(self._frame.forward(point))
-            for _, point in history[start:]
+        transformed = tuple(
+            self._frame.forward(point) for _, point in history[start:]
         )
+        if not self.aligned() or not all(
+            isfinite(value)
+            for point in (*transformed, robot)
+            for value in point
+        ):
+            return "unknown", (), frozenset()
+        trail = tuple(map(grid.cell, transformed))
         reason, points, area = Junction(
             self._grid.data, info.width, info.resolution, grid.cell(robot)
         ).resolve(trail)
         return reason, tuple(map(grid.center, points)), area
+
+    @override
+    def aligned(self) -> bool:
+        info = self._grid.info
+        q = info.origin.orientation
+        point = info.origin.position
+        return (
+            self._grid.header.frame_id == "map"
+            and info.width > 0
+            and info.height > 0
+            and len(self._grid.data) == info.width * info.height
+            and info.resolution > 0
+            and all(map(isfinite, (point.x, point.y, info.resolution)))
+            and (q.x, q.y, q.z, abs(q.w)) == (0.0, 0.0, 0.0, 1.0)
+        )

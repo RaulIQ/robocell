@@ -15,3 +15,7 @@ class Mapping(Protocol):
     def resolve(self, history: History, robot: Point) -> Route:
         """Transform the observations and the resulting destination."""
         ...
+
+    def aligned(self) -> bool:
+        """Verify the frame, scale and dimensions of the occupancy grid."""
+        ...

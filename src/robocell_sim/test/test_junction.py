@@ -216,3 +216,33 @@ def test_an_unknown_strip_cannot_be_crossed_to_observe_the_target() -> None:
         equal_to(("observation", False, True, ((37, 22),))),
         "A break in the map did not keep motion on the observed side",
     )
+
+
+@pytest.mark.parametrize(
+    ("lower", "expected"), [(0, "ambiguous"), (-1, "frontier")]
+)
+def test_a_turn_inside_the_shared_zone_cannot_establish_entry(
+    lower: int, expected: str
+) -> None:
+    """No observation crossed the mouth of either arm."""
+    trail = ((51, 41), (53, 41), (55, 41), (55, 43), (55, 45), (55, 47))
+    assert_that(
+        junction(lower, 0).resolve(trail)[0],
+        equal_to(expected),
+        "The choice did not stay open inside the split",
+    )
+
+
+@pytest.mark.parametrize("begin", [36, 42, 46, 51])
+def test_the_opposite_frontier_cannot_pull_an_observed_turn_back(
+    begin: int,
+) -> None:
+    """A crossed mouth excludes the earlier frontier."""
+    approach = tuple((x, 41) for x in range(begin, 55, 2))
+    entry = tuple((55, y) for y in range(41, 56, 2))
+    reason, points, area = junction(-1, 0).resolve(approach + entry)
+    assert_that(
+        (reason, (55, 41) in area, points[0][1] in range(68, 79)),
+        equal_to(("passage", False, True)),
+        "An observed turn did not exclude the earlier opening",
+    )

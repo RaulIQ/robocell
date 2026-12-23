@@ -26,8 +26,8 @@ class Resolving(Protocol):
         """Trace the local passage from the last observed position."""
         ...
 
-    def entered(self, arms: Candidates, trail: Cells) -> bool:
-        """Check for observed progress inside an exclusive branch."""
+    def unresolved(self, past: Survey, trail: Cells, *, turn: bool) -> bool:
+        """Check whether earlier alternatives are still possible."""
         ...
 
     def views(self, edges: Candidates, start: Cell) -> Choice:
