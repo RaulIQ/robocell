@@ -89,6 +89,7 @@ class _Options:
                 "junction",
                 "blocked",
                 "continuous",
+                "forked",
                 "offset",
                 "partitioned",
                 "recessed",

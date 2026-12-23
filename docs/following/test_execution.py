@@ -324,3 +324,17 @@ def test_spawn_relative_truth_preserves_the_cube_on_the_offset_layout() -> None:
         equal_to(Pose(-1.1, -2.2, 0)),
         "the shifted odometry frame displaced the physical target",
     )
+
+
+def test_execution_wakes_the_operator_monitor_only_for_a_running_turn() -> None:
+    from action_msgs.msg import GoalStatus, GoalStatusArray
+
+    trace: list[dict[str, object]] = []
+    evidence = collector(trials()[0])
+    audit = Audit(evidence, trace, lambda: 0.0, Clock())
+    for status in (1, 2, 5):
+        audit.spin(GoalStatusArray(status_list=[GoalStatus(status=status)]))
+    assert_that(
+        len(evidence._events["spin_executing"]), equal_to(1),
+        "a pending or terminal action triggered the operator monitor",
+    )

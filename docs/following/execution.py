@@ -55,6 +55,7 @@ from docs.following.occlusion import Occlusion
 from docs.following.pacing import Pacing
 from docs.following.profile import Profile
 from docs.following.report import Record
+from docs.following.rotation import Rotation
 from docs.following.scenarios import (
     LIMITS,
     RETREAT_END,
@@ -369,6 +370,8 @@ class Audit:
         self.record("contact", message.data)
 
     def spin(self, message: GoalStatusArray) -> None:
+        if any(goal.status == GoalStatus.STATUS_EXECUTING for goal in message.status_list):
+            self._evidence._events.setdefault("spin_executing", []).append(self._evidence.moment())
         self.record("spin", [
             (bytes(item.goal_info.goal_id.uuid).hex(), item.status)
             for item in message.status_list
@@ -860,6 +863,10 @@ def execute(
                     beginning = evidence.moment()
                     if scenario.fixture:
                         recording.trace.append({"event": "start", "time": beginning})
+                        if scenario.fixture == "forked":
+                            recording.trace[-1]["mode"] = (
+                                "predictive" if "predictive:=true" in commandline else "search"
+                            )
                     if probe is not None:
                         probe.sample()
                     print(
@@ -880,9 +887,20 @@ def execute(
                     trigger.call_async(Empty.Request())
                     impact_sent = True
                 if (
-                    scenario.name in {"corner_cancel", "operator_cancel"} and evidence._events["search"]
-                    and not evidence._events["cancel"]
-                    and evidence.moment() >= evidence._events["search"][0] + 1.0
+                    not evidence._events["cancel"]
+                    and (
+                        (
+                            scenario.name in {"corner_cancel", "operator_cancel"}
+                            and evidence._events["search"]
+                            and evidence.moment() >= evidence._events["search"][0] + 1.0
+                        )
+                        or (
+                            scenario.name == "spin_cancel"
+                            and beginning is not None
+                            and evidence._events.get("spin_executing")
+                            and Rotation(trace).interrupt()
+                        )
+                    )
                 ):
                     requested.stop()
                     evidence._events["cancel"].append(evidence.moment())

@@ -23,6 +23,7 @@ from docs.following.scenarios import (
     pacing,
     scenarios,
     robot_origin,
+    rotations,
     target_origin,
     trials,
 )
@@ -33,7 +34,7 @@ def main() -> int:
     optional = (
         expansion(), corner(), corner_timeout(), corner_cancel(), blocked_search(),
         pacing(), corridor(), corridor(occlusion=True),
-        *trials(),
+        *trials(), *rotations(),
     )
     mapped = (home_return(), collision_return(), *optional)
     available = scenarios() + mapped
