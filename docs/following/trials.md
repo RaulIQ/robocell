@@ -44,6 +44,18 @@ It retains the original target route and approach screen in a closed
 L-shaped corridor with 0.85 m and 1.0 m passage widths. The complete
 map regression requires one continuation through the northbound turn.
 
+On `084c89f`, the complete-map `single_bend` trial produced a validated
+forecast through the bend at 3.140 s, before the cube's departure from
+the bend at 6.850 s. The median forecast error was 0.114 m over
+69 covered intervals. ID 0 returned at 6.904 s and Follow resumed at
+7.040 s. The second loss remained unrecovered. Contacts were zero.
+At 11.840 s the braking check stopped travel near the approach screen.
+The screen's upper edge stood only 9 cm from the cube's straight route.
+The complete-map control scene moves the screen to x = −1.75 m,
+y = −2.475 m with a 3 cm half-height in the floor plane. A regression
+checks the unobstructed initial camera ray, occlusion at the recorded
+approach pose, and the 19 cm square clearance along the straight route.
+
 ## Earlier clean-map protocol
 
 Run Search on the verified checkout first. Use seed 284 once per row and

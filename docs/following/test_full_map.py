@@ -1,11 +1,16 @@
 """Verify the geometry of the complete-map prediction experiment."""
 
+from itertools import product
+from math import ceil
+
 import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.robot.implementations.following.junction import Junction
 from robocell_sim.ros.implementations.pose.grid import Grid
 
 from docs.following.full_map import occupancy
+from docs.following.metrics import Pose, State
+from docs.following.occlusion import Occlusion
 from docs.following.scenarios import robot_origin, single_bend, trials
 
 
@@ -43,4 +48,34 @@ def test_a_complete_single_bend_map_has_one_forward_passage() -> None:
         (reason, len(points), all(grid.center(p)[1] > 0.8 for p in points)),
         equal_to(("passage", 1, True)),
         "The complete turn did not retain a single forward continuation",
+    )
+
+
+def test_the_screen_hides_the_marker_beside_a_robot_width_route() -> None:
+    scenario = single_bend()
+    trial = Occlusion.workshop(scenario)
+    message = occupancy(scenario)
+    grid = Grid(message)
+    radius = ceil(0.19 / message.info.resolution)
+    x, y = grid.cell((0.0, 0.30))
+    end, _ = grid.cell((2.2, 0.30))
+    origin = Pose(-2.1, -2.5, 0)
+    assert_that(
+        (
+            trial.hidden(State(origin, Pose(-1.1, -2.2, 0), origin)),
+            trial.hidden(
+                State(
+                    Pose(-2.051, -2.497, 0.085), Pose(-0.533, -2.2, 0), origin
+                )
+            ),
+            all(
+                grid.occupancy((u, v)) == "0"
+                for u, v in product(
+                    range(x - radius, end + radius + 1),
+                    range(y - radius, y + radius + 1),
+                )
+            ),
+        ),
+        equal_to((False, True, True)),
+        "The screen did not hide the marker beside a clear robot footprint",
     )
