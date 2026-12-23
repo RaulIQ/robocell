@@ -89,6 +89,7 @@ def main() -> int:
         action="store_true",
         help="Fuse validated RGB-D forward velocity in depth SLAM scenarios",
     )
+    parser.add_argument("--predictive", action="store_true")
     arguments = parser.parse_args()
     selected = [
         scenario
@@ -99,6 +100,8 @@ def main() -> int:
     if not 0 <= arguments.domain <= 101 - len(selected):
         parser.error("The base ROS domain must leave room for every scenario")
     slam = arguments.slam or arguments.scenario in {scenario.name for scenario in mapped}
+    if arguments.predictive and not selected[0].fixture:
+        parser.error("Predictive comparison requires an occlusion trial")
     if selected[0].route:
         arguments.visual_fusion = True
     if selected[0].fixture and arguments.database is not None:
@@ -122,6 +125,7 @@ def main() -> int:
         "rviz": arguments.show and not arguments.no_rviz,
         "landmarks": arguments.landmarks,
         "recovery": arguments.recovery,
+        "predictive": arguments.predictive,
         "depth_cloud": arguments.depth_cloud,
         "visual_fusion": arguments.visual_fusion,
         "database": (
@@ -147,6 +151,7 @@ def main() -> int:
             rviz=not arguments.no_rviz,
             landmarks=arguments.landmarks,
             recovery=arguments.recovery,
+            predictive=arguments.predictive,
             database=arguments.database,
             depth_cloud=arguments.depth_cloud,
             visual_fusion=arguments.visual_fusion,
