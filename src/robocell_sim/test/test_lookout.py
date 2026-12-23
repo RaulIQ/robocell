@@ -424,6 +424,25 @@ def test_a_robot_past_the_approach_cannot_return_to_the_entrance() -> None:
     )
 
 
+def test_a_known_approach_cannot_be_hidden_by_the_capture_radius() -> None:
+    """A clear near-side view can lie just outside the last capture's radius."""
+    cells = [100] * (68 * 40)
+    for y in range(13, 22):
+        cells[68 * y + 10 : 68 * y + 60] = [0] * 50
+    for y in range(22, 27):
+        cells[68 * y + 30 : 68 * y + 60] = [0] * 30
+    floor = Floor(cells, 68)
+    lookout = Lookout(floor, 0.05, (13, 17))
+    reason, points, _ = lookout.observe(
+        ((33, 23), (41, 23)), lookout.reached(), approach=True
+    )
+    assert_that(
+        (reason, points[:1]),
+        equal_to(("observation", ((29, 17),))),
+        "The capture radius did not retain the known view before the entrance",
+    )
+
+
 @pytest.mark.parametrize("column", [40, 69])
 def test_neither_approach_ray_can_cross_an_unknown_cell(column: int) -> None:
     """A detour leaves reachable views but breaks a required sightline."""

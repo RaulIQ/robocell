@@ -109,6 +109,19 @@ later improvements. The next stage is to repeat these controlled
 corridors with incomplete maps and verify that frontier observations
 permit prediction and recovery as the map expands.
 
+### Initial live-map counterpart
+
+The same `single_bend_outage` experiment on `65a531d` with live depth
+SLAM and visual fusion lost ID 0 at 2.336 s and expired at 18.336 s.
+It issued no target plan or observation goal and had zero contacts.
+At 2.960 s the capture cell (41, 23) was free but the adjoining cells
+were occupied, so the valid target-path start lacked clearance.
+The predicted approach remained before the first capture; its safe
+viewpoint (29, 17) lay 0.671 m from the last capture, outside the
+0.65 m waypoint radius. When no such approach is available near the
+last capture, search near the first capture with the same footprint,
+known-ray and entrance limitations.
+
 ## Earlier clean-map protocol
 
 Run Search on the verified checkout first. Use seed 284 once per row and

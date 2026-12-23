@@ -506,22 +506,26 @@ class Lookout(Overlooking):
         axis = _Opening(floor, self._spacing, trail)
         depth = abs(last[0] - trail[0][0]) + abs(last[1] - trail[0][1])
         limit = axis.along(trail[0]) - ceil(0.19 / self._spacing) * depth
-        return tuple(
-            p
-            for p in Waypoint(reached, self._spacing).options(
-                (last,), frontier=True
-            )
-            if axis.along(self._robot) <= axis.along(p) <= limit
-            and (
-                p == self._robot
-                or (
-                    dist(p, last) < dist(self._robot, last)
-                    and dist(p, trail[0]) < dist(self._robot, trail[0])
+        for anchor in (last, trail[0]):
+            points = tuple(
+                p
+                for p in Waypoint(reached, self._spacing).options(
+                    (anchor,), frontier=True
                 )
+                if axis.along(self._robot) <= axis.along(p) <= limit
+                and (
+                    p == self._robot
+                    or (
+                        dist(p, last) < dist(self._robot, last)
+                        and dist(p, trail[0]) < dist(self._robot, trail[0])
+                    )
+                )
+                and floor.clear(p, last, known=True)
+                and floor.clear(self._robot, p, known=True)
             )
-            and floor.clear(p, last, known=True)
-            and floor.clear(self._robot, p, known=True)
-        )
+            if points:
+                return points
+        return ()
 
     @override
     def observe(
