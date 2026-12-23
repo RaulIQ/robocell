@@ -432,7 +432,7 @@ class _Reach(_Reachable):
         focus = Lookout(floor, spacing, cell(self._robot)).focus(
             position, trail, area, shared=self._scene[2][0] == "shared"
         )
-        if focus == (cell(last),):
+        if self._scene[2][0] != "shared" and focus == (cell(last),):
             return model.inspect(point, last)
         return (
             (point, atan2(focus[0][1] - position[1], focus[0][0] - position[0]))

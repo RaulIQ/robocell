@@ -144,9 +144,19 @@ class _Shared(_Survey):
     _floor: Space
     _spacing: float
     _groups: _Openings
+    _capture: Cell | tuple[()] = ()
 
     @override
     def focus(self, point: Cell) -> Cells:
+        floor = self._floor
+        if (
+            self._capture
+            and floor.clear(point, self._capture)
+            and _DepthView(floor, self._spacing, point, self._capture)(
+                self._groups
+            )
+        ):
+            return (self._capture,)
         edges = tuple(chain.from_iterable(self._groups))
         centre = mean(x for x, _ in edges), mean(y for _, y in edges)
         return tuple(
@@ -181,6 +191,40 @@ class _Shared(_Survey):
             )
             and floor.clear(robot, p, known=True)
             and self.focus(p)
+        )
+
+
+@final
+@dataclass(frozen=True)
+class _Viewpoints:
+    """Prefer a common view of the missing capture and the onward route."""
+
+    _floor: Space
+    _spacing: float
+    _robot: Cell
+
+    def __call__(
+        self,
+        opening: _Visible,
+        reached: Region,
+        last: Cell,
+        *,
+        nearby: bool = False,
+    ) -> tuple[_Openings, _Shared, Cells]:
+        floor = self._floor
+        groups = opening.boundary(reached)
+        if groups and floor.unknown(last):
+            near = opening.boundary(reached, before=self._robot)
+            view = _Shared(floor, self._spacing, near + groups, last)
+            if near and (points := view(opening, self._robot, reached)):
+                return near + groups, view, points
+        if not groups and not nearby:
+            groups = opening.boundary(reached, before=self._robot)
+        view = _Shared(floor, self._spacing, groups)
+        return (
+            groups,
+            view,
+            view(opening, self._robot, reached) if len(groups) > 1 else (),
         )
 
 
@@ -374,16 +418,15 @@ class Lookout(Overlooking):
         shared: bool = False,
     ) -> Cells:
         opening = _Opening(self._floor, self._spacing, trail)
+        if shared:
+            _, view, points = _Viewpoints(
+                self._floor, self._spacing, self._robot
+            )(opening, reached, trail[-1])
+            return view.focus(point) if point in points else ()
+        floor = self._floor
         groups = opening.boundary(reached) or opening.boundary(
             reached, before=self._robot
         )
-        if shared:
-            return (
-                _Shared(self._floor, self._spacing, groups).focus(point)
-                if len(groups) > 1
-                else ()
-            )
-        floor = self._floor
         return (
             (trail[-1],)
             if floor.clear(point, trail[-1])
@@ -403,13 +446,11 @@ class Lookout(Overlooking):
         )
         direct = tuple(p for p in nearby if floor.clear(p, last))
         opening = _Opening(floor, self._spacing, trail)
-        groups = opening.boundary(reached) or (
-            opening.boundary(reached, before=self._robot) if not nearby else ()
+        groups, _, points = _Viewpoints(floor, self._spacing, self._robot)(
+            opening, reached, last, nearby=bool(nearby)
         )
         if len(groups) > 1:
-            return "shared", _Shared(floor, self._spacing, groups)(
-                opening, self._robot, reached
-            )
+            return "shared", points
         edges = groups[0] if groups else ()
         indirect = tuple(
             p

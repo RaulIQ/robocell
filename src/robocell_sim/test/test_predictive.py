@@ -3,7 +3,7 @@
 import json
 from dataclasses import dataclass, field
 from functools import partial
-from math import dist, pi
+from math import atan2, dist, pi
 from types import SimpleNamespace
 from typing import final, override
 
@@ -207,6 +207,44 @@ def test_a_visible_bend_moves_the_standoff_around_the_corner() -> None:
         ),
         equal_to((1_000_000_000, 2, "passage", pi / 2, True, True)),
         "The robot did not turn onto the newly verified path",
+    )
+
+
+def test_a_shared_view_gives_way_to_a_new_forecast_after_mapping() -> None:
+    """Resolve the same lost marker again once its bend becomes visible."""
+    events: list[String] = []
+    requests: list[Ends] = []
+    prediction = prediction_with(_Service(requests, []), events, [])
+    message = frontier()
+    for x in (*range(11, 26), *range(30, 33)):
+        message.data[68 * 24 + x] = 100
+    tick(prediction, 4_000_000_000, message, (0.7, 0.15))
+    tick(prediction, 7_200_000_000, bend(100))
+    view, forecast = (json.loads(event.data) for event in events[-2:])
+    assert_that(
+        (
+            view["reason"],
+            [round(value, 3) for value in view["goal"]],
+            view["path"],
+            [start for start, _ in requests],
+            forecast["capture_ns"],
+            forecast["deadline_ns"],
+            forecast["goal"][2],
+            forecast["target"][1] > forecast["goal"][1],
+        ),
+        equal_to(
+            (
+                "shared",
+                [0.9, 0.2, round(atan2(11, 13), 3)],
+                [],
+                [(1.55, 0.75)],
+                1_000_000_000,
+                17_000_000_000,
+                pi / 2,
+                True,
+            )
+        ),
+        "The near frontier did not lead to a new forecast on the same clock",
     )
 
 
