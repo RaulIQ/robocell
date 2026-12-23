@@ -384,3 +384,68 @@ def test_a_single_direct_view_leaves_room_for_a_frontier_alternative() -> None:
         equal_to((((35, 19),), True)),
         "A direct view did not retain alternatives facing the opening",
     )
+
+
+def recessed(robot: Cell) -> Junction:
+    """Place a pillar on the sloped section behind the entered arm."""
+    cells = [100] * (79 * 82)
+    for y in range(24, 46):
+        cells[79 * y + 11 : 79 * y + 68] = [0] * 57
+    for y in range(46, 61):
+        cells[79 * y + 48 : 79 * y + 68] = [0] * 20
+    cells[79 * 23 + 20 : 79 * 23 + 36] = [-1] * 16
+    cells[79 * 41 + 60] = 100
+    cells[79 * 61 + 60] = -1
+    cells[79 * 53 + 60] = 100
+    return Junction(cells, 79, 0.05, robot)
+
+
+@pytest.mark.parametrize("drift", [1, 2])
+def test_a_pillar_cannot_reopen_the_previous_junction(drift: int) -> None:
+    """Observation still approaches the entered arm after a noisy sighting."""
+    robot = (44, 40)
+    trail = (*((60, y) for y in range(47, 54)), (61, 52), (60 + drift, 53))
+    reason, points, area = recessed(robot).resolve(trail)
+    assert_that(
+        (
+            reason,
+            bool(points),
+            all(
+                p in area
+                and dist(p, trail[0]) < dist(robot, trail[0])
+                and dist(p, trail[-1]) < dist(robot, trail[-1])
+                for p in points
+            ),
+        ),
+        equal_to(("observation", True, True)),
+        "The noisy sighting did not keep the previous junction behind",
+    )
+
+
+def test_a_robot_inside_the_arm_cannot_reverse_to_its_entrance() -> None:
+    """No known observation position improves the current view."""
+    trail = (*((60, y) for y in range(47, 54)), (61, 52), (62, 53))
+    assert_that(
+        recessed((62, 51)).resolve(trail),
+        equal_to(("unknown", (), frozenset())),
+        "The old frontier did not stay behind the robot",
+    )
+
+
+def test_a_return_bend_can_end_behind_the_observed_entry() -> None:
+    """The forward route turns twice to reach a frontier on the left."""
+    cells = [100] * (65 * 48)
+    for y in range(6, 42):
+        cells[65 * y + 46 : 65 * y + 59] = [0] * 13
+    for y in (*range(6, 19), *range(29, 42)):
+        cells[65 * y + 6 : 65 * y + 46] = [0] * 40
+    for y in range(29, 42):
+        cells[65 * y + 5] = -1
+    reason, points, area = Junction(cells, 65, 0.05, (14, 12)).resolve(
+        ((19, 12), (21, 12), (27, 12))
+    )
+    assert_that(
+        (reason, (10, 12) in area, points),
+        equal_to(("frontier", False, ((10, 35),))),
+        "The bend did not preserve the frontier beyond its second turn",
+    )
