@@ -226,3 +226,34 @@ the earlier robot path by this offset puts the wall on the sightline
 from 0.70 s past the turn. Record the new origin in profile.robot_spawn
 and in every pose entry as spawn. Use that origin to compare odometry,
 ground truth and the map. All initial headings remain east.
+
+## Baseline ledger
+
+[All 23 Search runs](search-284.csv) retain the original revision,
+initial verdict and a second evaluation of the same recordings using
+`b014e7eb21165a56c4e4825cc7f784945e7e4d1b`. The two verdicts count
+as one trial. In the audited column 6 passed, 10 failed and 7 were
+invalid. Of 482 contact notifications, 333 occurred on valid trials
+and 149 on invalid trials. The phases column counts each notification
+under the most recently reported owner. The geometries column counts
+available object names only. Blank values mean evidence was unavailable.
+The first capture and first fresh columns refer to the first wall
+loss, in scenario seconds.
+
+Use `recessed_left`, `recessed_right` and `offset_hidden` for the
+common T geometry. In the last case Search lost ID at 0.436 s and
+reacquired at 7.644 s after the target turned. It resumed Follow at
+7.800 s. A separate loss lasted from 8.732 to 18.184 s and Follow
+resumed at 18.300 s. No contacts or spins occurred. Search failed
+the declared passive termination criterion despite both recoveries.
+
+Local raw records are in the 284 worktree under
+`log/search-284/<scenario>/<scenario>/`. Preserve outcome.json and
+the separately computed audit.json. The latter uses samples.csv,
+events.json and navigation.jsonl with the same scenario and fixed
+wall geometry. The top-level directory retains runs.log, additional.log,
+partitioned.log, recessed.log, offset_hidden.log and audit.log. The
+first three layouts predate the final validation rules. Rerunning the
+commands above with the current evaluator applies the audited rules
+to new observations. These baseline runs establish the controls and
+cannot demonstrate a comparative improvement.
