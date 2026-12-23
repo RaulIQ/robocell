@@ -12,6 +12,7 @@ from robocell_sim.robot.implementations.following.wave import Wave
 from robocell_sim.robot.interfaces.passages import (
     Candidates,
     Evidence,
+    Region,
     Survey,
     Surveying,
 )
@@ -41,26 +42,28 @@ class Passages(Surveying):
         ):
             error = "Passages require a rectangular grid and positive spacing"
             raise ValueError(error)
-        floor = Floor(self._cells, self._width, self.entrance(start, trail))
+        entrance = self.entrance(start, trail)
+        barrier = frozenset(y * self._width + x for x, y in entrance)
+        floor = Floor(self._cells, self._width, barrier)
         if floor.unknown(start) or not floor.clear(start, start):
             return (), (), "unknown" if floor.unknown(start) else "blocked", 0
-        return self.inspect(floor, start)
+        return self.inspect(floor, start, entrance)
 
     @override
-    def inspect(self, floor: Space, start: Cell) -> Survey:
+    def inspect(self, floor: Space, start: Cell, entrance: Region) -> Survey:
         walk = floor.reachable(start, ceil(_HORIZON / self._spacing))
         depths = dict(islice(walk, _BUDGET))
         if len(depths) == _BUDGET:
             return (), (), "limit", len(depths)
         edges, unknown = self.edges(floor, depths)
-        arms = Wave(depths, self._spacing).arms()
+        arms = Wave(depths, self._spacing, entrance).arms()
         reason: Evidence = "unknown" if unknown else "closed"
         if edges or arms:
             reason = "frontier" if edges else "passage"
         return arms, edges, reason, len(depths)
 
     @override
-    def entrance(self, start: Cell, trail: tuple[Cell, ...]) -> frozenset[int]:
+    def entrance(self, start: Cell, trail: tuple[Cell, ...]) -> Region:
         previous = next(
             (
                 cell
@@ -75,10 +78,18 @@ class Passages(Surveying):
         length = hypot(*direction)
         corridor = Corridor(start, direction, length * self._spacing)
         step = self._spacing * length / max(map(abs, direction))
-        return frozenset(
-            index
-            for sign in (-1, 1)
-            for index in self.side(corridor, sign * step)
+        sections = (
+            frozenset(
+                cell
+                for sign in (-1, 1)
+                for cell in self.side(corridor, sign * step, depth)
+            )
+            for depth in (0.25, 0.6)
+        )
+        return min(
+            (section for section in sections if section),
+            key=len,
+            default=frozenset(),
         )
 
     @override
@@ -103,11 +114,14 @@ class Passages(Surveying):
 
     @override
     def side(
-        self, corridor: Callable[[float, float], Cell], step: float
-    ) -> Iterator[int]:
+        self,
+        corridor: Callable[[float, float], Cell],
+        step: float,
+        depth: float,
+    ) -> Iterator[Cell]:
         floor = Floor(self._cells, self._width)
-        for offset in range(ceil(0.9 / abs(step)) + 1):
-            point = corridor(-max(0.25, self._spacing * 2), offset * step)
+        for offset in range(ceil(_HORIZON / abs(step)) + 1):
+            point = corridor(-max(depth, self._spacing * 2), offset * step)
             if floor.unknown(point) or not floor.clear(point, point):
                 break
-            yield point[1] * self._width + point[0]
+            yield point

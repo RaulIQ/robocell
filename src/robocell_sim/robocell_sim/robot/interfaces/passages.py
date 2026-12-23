@@ -21,7 +21,7 @@ class Surveying(Protocol):
         """Return passages, frontiers, evidence and visited cell count."""
         ...
 
-    def inspect(self, floor: Space, start: Cell) -> Survey:
+    def inspect(self, floor: Space, start: Cell, entrance: Region) -> Survey:
         """Inspect the free space remaining beyond the entrance."""
         ...
 
@@ -32,11 +32,14 @@ class Surveying(Protocol):
         ...
 
     def side(
-        self, corridor: Callable[[float, float], Cell], step: float
-    ) -> Iterator[int]:
+        self,
+        corridor: Callable[[float, float], Cell],
+        step: float,
+        depth: float,
+    ) -> Iterator[Cell]:
         """Trace the local boundary to the first obstacle on one side."""
         ...
 
-    def entrance(self, start: Cell, trail: tuple[Cell, ...]) -> frozenset[int]:
+    def entrance(self, start: Cell, trail: tuple[Cell, ...]) -> Region:
         """Locate the cross-section just behind the last sighting."""
         ...

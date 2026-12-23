@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from math import ceil
+from math import ceil, dist
 from typing import final, override
 
 from robocell_sim.robot.interfaces.passages import Candidate, Candidates, Region
@@ -22,6 +22,7 @@ class Wave(Sections):
 
     _depths: Mapping[Cell, int]
     _spacing: float
+    _entrance: Region = frozenset()
 
     @override
     def arms(self) -> Candidates:
@@ -39,6 +40,13 @@ class Wave(Sections):
                 if (max(map(self._depths.__getitem__, group)) - level)
                 * self._spacing
                 >= _PERSISTENCE
+                and any(
+                    all(
+                        dist(point, entry) * self._spacing >= _PERSISTENCE
+                        for entry in self._entrance
+                    )
+                    for point in group
+                )
             )
             if len(arms) > 1:
                 return tuple(

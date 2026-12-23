@@ -197,3 +197,44 @@ def test_a_narrow_unseen_end_cannot_confirm_a_wall() -> None:
         equal_to("unknown"),
         "The narrow frontier did not preserve incomplete coverage",
     )
+
+
+@pytest.mark.parametrize(
+    ("row", "end", "expected"),
+    [(5, 102, ("passage", 1)), (5, 60, ("closed", 0)), (16, 60, ("closed", 0))],
+)
+def test_the_width_of_a_corridor_cannot_be_a_second_route(
+    row: int, end: int, expected: tuple[str, int]
+) -> None:
+    """Moving off centre cannot open a return through the entrance."""
+    cells = [100] * (110 * 32)
+    for y in range(1, 31):
+        cells[110 * y + 2 : 110 * y + end + 1] = [0] * (end - 1)
+    arms, _, reason, _ = Passages(cells, 110, 0.05).survey(
+        (55, row), ((50, row),)
+    )
+    assert_that(
+        (reason, len(arms)),
+        equal_to(expected),
+        "The entrance did not exclude the whole source passage",
+    )
+
+
+@pytest.mark.parametrize("slope", [-1, 0, 1])
+def test_the_entrance_cannot_close_a_junction_at_the_last_sighting(
+    slope: int,
+) -> None:
+    """The target reached the split without entering either arm."""
+    cells = [100] * (65 * 83)
+    for y in range(1, 82):
+        cells[65 * y + 48 : 65 * y + 63] = [0] * 15
+    for y in range(34, 49):
+        cells[65 * y + 1 : 65 * y + 48] = [0] * 47
+    arms, _, _, _ = Passages(cells, 65, 0.05).survey(
+        (55, 41), ((41, 41 - slope), (49, 41 - slope))
+    )
+    assert_that(
+        len(arms),
+        equal_to(2),
+        "The visible split did not retain both arms",
+    )
