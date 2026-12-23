@@ -1,5 +1,8 @@
 """The control panel and experiments share one navigation lifecycle."""
 
+import dataclasses
+import json
+import math
 import queue
 import time
 from collections.abc import Callable, Sequence
@@ -10,8 +13,9 @@ from types import SimpleNamespace
 import pytest
 from action_msgs.msg import GoalStatus
 from action_msgs.srv import CancelGoal
+from geometry_msgs.msg import Twist
 from hamcrest import assert_that, contains_exactly, equal_to, less_than
-from nav2_msgs.action import NavigateToPose
+from nav2_msgs.action import NavigateToPose, Spin
 from rclpy.action.server import ActionServer, ServerGoalHandle
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -26,7 +30,13 @@ from robocell_sim.ros.implementations.command.navigation import (
 )
 from robocell_sim.ros.interfaces.follow_request import String
 from robocell_sim.ros.interfaces.navigation import Mode, Navigation
-from robocell_sim.ros.messages import Bool, GoalInfo, PoseStamped
+from robocell_sim.ros.messages import (
+    Bool,
+    GoalInfo,
+    OccupancyGrid,
+    Odometry,
+    PoseStamped,
+)
 
 from test.held import Held
 from test.navigation_session import (
@@ -43,9 +53,11 @@ from test.navigation_session import (
     finish_goal,
     mapped_buffer,
     session,
+    simulated,
     simulation,
     stamped_pose,
 )
+from test.spin_stub import SpinStub
 
 
 def started_session(
@@ -1705,4 +1717,828 @@ def test_a_terminal_result_at_late_acceptance_releases_motion(
         (run[0].status().released(), not attempts, len(run[1].goals())),
         equal_to((True, mode == "follow" or deferred, 1)),
         "late acceptance did not respect a known terminal result during Stop",
+    )
+
+
+def directive(
+    owner: GoalInfo, number: int, action: str, position: tuple[float, ...] = ()
+) -> String:
+    """Issue a versioned decision on a simulated loss."""
+    return String(
+        data=json.dumps(
+            [
+                bytes(owner.goal_id.uuid).hex(),
+                12_050_000_000,
+                28_050_000_000,
+                12_900_000_000 + number,
+                action,
+                position,
+            ]
+        )
+    )
+
+
+def prediction(
+    robot: Node, *, deferred: bool
+) -> tuple[Session, GoalInfo, Goal]:
+    """Grant the planner while a Follow action awaits cancellation."""
+    run = started_session(deferred=deferred, create=lambda: robot)
+    begin_follow(run)
+    owner = session(robot)
+    run[2]["/follow/directive"](directive(owner, 1, "claim"))
+    advance_clock(run)
+    return run, owner, accept_goal(run)
+
+
+def predicted(robot: Node, *, deferred: bool) -> tuple[Session, GoalInfo]:
+    """Issue a prediction after the last Follow goal ends."""
+    run, owner, pursuit = prediction(robot, deferred=deferred)
+    run[2]["/follow/directive"](directive(owner, 2, "travel", (1.3, 1.8, 0.3)))
+    complete(run, pursuit)
+    return run, owner
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_prediction_release_is_required_before_home(
+    robot: Node, *, deferred: bool
+) -> None:
+    """Even a planner awaiting acceptance owns its reservation."""
+    run, owner, pursuit = prediction(robot, deferred=deferred)
+    commands, endpoint, callbacks, _, _ = run
+    commands.toggle("home")
+    complete(run, pursuit)
+    waiting = endpoint.goals()
+    callbacks["/follow/directive"](directive(owner, 2, "release"))
+    advance_clock(run)
+    assert_that(
+        (waiting, endpoint.goals()),
+        equal_to(([""], ["", "home.xml"])),
+        "Home did not wait for both the planner and the last goal",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_withdrawn_prediction_cannot_restart_from_an_old_directive(
+    robot: Node,
+    *,
+    deferred: bool,
+) -> None:
+    """A later hold supersedes travel even while its acceptance is pending."""
+    run, owner = predicted(robot, deferred=deferred)
+    send = run[2]["/follow/directive"]
+    send(directive(owner, 4, "hold"))
+    send(directive(owner, 3, "travel", (1.6, 0.3, 0.2)))
+    advance_clock(run)
+    goal = accept_goal(run)
+    complete(run, goal)
+    assert_that(
+        (len(goal[1]), run[1].goals()),
+        equal_to((1, ["", "search.xml"])),
+        "The hold did not cancel the pending action permanently",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_same_tick_hold_preempts_the_previous_command(
+    robot: Node, *, deferred: bool
+) -> None:
+    """A map can close the route during the same simulation tick."""
+    run, owner = predicted(robot, deferred=deferred)
+    goal = accept_goal(run)
+    run[2]["/follow/directive"](directive(owner, 2, "hold"))
+    advance_clock(run)
+    assert_that(
+        len(goal[1]),
+        equal_to(1),
+        "The client did not cancel the old pose during a map update",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_fresh_camera_goal_supersedes_a_prediction(
+    robot: Node, *, deferred: bool
+) -> None:
+    """A capture can precede publication of the latest prediction."""
+    run, owner = predicted(robot, deferred=deferred)
+    goal = accept_goal(run)
+    run[2]["/goal_update"](captured(840, 0.75))
+    run[2]["/follow/directive"](directive(owner, 4, "travel", (1.6, 0.3, 0.2)))
+    complete(run, goal)
+    assert_that(
+        (len(goal[1]), run[1].goals()),
+        equal_to((1, ["", "search.xml", ""])),
+        "The capture did not prevent an obsolete plan from resuming",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_stale_camera_goal_cannot_supersede_a_prediction(
+    robot: Node, *, deferred: bool
+) -> None:
+    """A delayed duplicate and an unversioned status cannot refresh a loss."""
+    run, _ = predicted(robot, deferred=deferred)
+    goal = accept_goal(run)
+    run[2]["/target/status"](String(data="detected"))
+    run[2]["/goal_update"](captured(499, 0.75))
+    advance_clock(run)
+    assert_that(
+        len(goal[1]),
+        equal_to(0),
+        "The client did not reject an unconfirmed detection",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_stop_before_grant_fences_a_delayed_claim(
+    robot: Node, *, deferred: bool
+) -> None:
+    """A delayed request cannot reserve the idle client after STOP."""
+    run = started_session(deferred=deferred, create=lambda: robot)
+    begin_follow(run)
+    owner = session(robot)
+    goal = accept_goal(run)
+    run[0].stop()
+    run[2]["/follow/directive"](directive(owner, 1, "claim"))
+    complete(run, goal)
+    assert_that(
+        run[0].status().released(),
+        equal_to(obj=True),
+        "A late reservation did not respect STOP",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_untrusted_pose_fields_cannot_move_the_robot(
+    robot: Node, *, deferred: bool
+) -> None:
+    """Refuse stale, non-finite, incomplete and malformed commands."""
+    run, owner, pursuit = prediction(robot, deferred=deferred)
+    send = run[2]["/follow/directive"]
+    for pose in ((float("nan"), 1.0, 0.3), (1.0, 2.0), (1.0, 2.0, 0.3, 0.7)):
+        send(directive(owner, 2, "travel", pose))
+    send(String(data="bad"))
+    send(directive(owner, -1_200_000_000, "travel", (1.3, 1.8, 0.3)))
+    complete(run, pursuit)
+    assert_that(
+        run[1].goals(),
+        equal_to([""]),
+        "A corrupt directive did not keep motion withdrawn",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_duplicate_releases_cannot_stop_a_new_sighting(
+    robot: Node, *, deferred: bool
+) -> None:
+    """Preserve Follow after retiring an obsolete planning reservation."""
+    run, owner = predicted(robot, deferred=deferred)
+    search = accept_goal(run)
+    run[2]["/goal_update"](captured(840, 0.75))
+    complete(run, search)
+    pursuit = accept_goal(run)
+    for _ in range(2):
+        run[2]["/follow/directive"](directive(owner, 5, "release"))
+        advance_clock(run)
+    assert_that(
+        len(pursuit[1]),
+        equal_to(0),
+        "The second release did not preserve the new pursuit",
+    )
+
+
+def late_update(run: Session, owner: GoalInfo, *, first: bool) -> None:
+    """Deliver expiry and a late camera update in either order."""
+    late = partial(run[2]["/goal_update"], captured(16850, 0.7))
+    release = partial(
+        run[2]["/follow/directive"], directive(owner, 16_100_000_000, "release")
+    )
+    for deliver in (release, late) if first else (late, release):
+        deliver()
+
+
+def outdated_reply(run: Session, goal: tuple[Goal, ...]) -> None:
+    """Complete an old action with either a rejection or an arrival."""
+    if goal:
+        finish_goal(goal[0], GoalStatus.STATUS_SUCCEEDED)
+    else:
+        reject(run)
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("first", [False, True])
+def test_a_capture_after_expiry_cannot_resume_the_old_request(
+    robot: Node, *, deferred: bool, first: bool
+) -> None:
+    """Enforce the capture deadline even if expiry is still in transit."""
+    run, owner = predicted(robot, deferred=deferred)
+    goal = accept_goal(run)
+    simulated(robot, 29)
+    late_update(run, owner, first=first)
+    complete(run, goal)
+    run[2]["/follow/expired"](
+        GoalInfo(goal_id=owner.goal_id, stamp=captured(50, 0.2).header.stamp)
+    )
+    advance_clock(run)
+    assert_that(
+        (run[0].status().released(), run[1].goals()),
+        equal_to((True, ["", "search.xml"])),
+        "A late sighting did not respect the original episode deadline",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("accepted", [False, True])
+def test_an_old_yaw_reply_cannot_block_a_new_view(
+    robot: Node, *, deferred: bool, accepted: bool
+) -> None:
+    """The latest orientation remains eligible after an obsolete reply."""
+    run, owner = predicted(robot, deferred=deferred)
+    goal = (accept_goal(run),) if accepted else ()
+    send = run[2]["/follow/directive"]
+    send(directive(owner, 3, "travel", (1.3, 1.8, 1.1)))
+    advance_clock(run)
+    outdated_reply(run, goal)
+    send(directive(owner, 4, "travel", (1.3, 1.8, 1.1)))
+    advance_clock(run)
+    assert_that(
+        run[1].goals(),
+        equal_to(["", "search.xml", "search.xml"]),
+        "An obsolete orientation did not allow the newer command",
+    )
+
+
+def heading(run: Session, stamp: int, yaw: float) -> None:
+    """Deliver filtered headings across the angle discontinuity."""
+    message = Odometry()
+    message.header.frame_id = "odom"
+    message.header.stamp = captured(stamp, 0.0).header.stamp
+    message.pose.pose.orientation.z = math.sin(yaw / 2)
+    message.pose.pose.orientation.w = math.cos(yaw / 2)
+    run[2]["/odometry/filtered"](message)
+
+
+def nearby(stamp: int) -> OccupancyGrid:
+    """Supply a rolling occupancy grid around the base."""
+    grid = OccupancyGrid()
+    grid.header.frame_id = "odom"
+    grid.header.stamp = captured(stamp, 0.0).header.stamp
+    grid.info.width = grid.info.height = 40
+    grid.info.resolution = 0.05
+    grid.info.origin.position.x = grid.info.origin.position.y = -1.0
+    grid.data = [0] * 1600
+    return grid
+
+
+def travel(run: Session, owner: GoalInfo, event: str) -> None:
+    """Place external overrides on either side of planner reservation."""
+    send = run[2]["/follow/directive"]
+    if event in {"early", "ready"}:
+        interrupt(run, "recovery")
+    send(directive(owner, 1, "claim"))
+    send(directive(owner, 2, "travel", (1.3, 1.8, 0.3)))
+    complete(run, accept_goal(run))
+    before_scan(run, event)
+
+
+def before_scan(run: Session, event: str) -> None:
+    """Deliver an event while the travel acceptance is outstanding."""
+    if event in {"manual", "recovery"}:
+        interrupt(run, event)
+    elif event == "pose":
+        run[2]["/target/pose"](sighting(971))
+    elif event == "ready":
+        run[2]["/localization/recovery"](String(data="ready"))
+
+
+def reserve(run: Session, robot: Node, event: str) -> GoalInfo:
+    """Issue a scan before the earlier travel goal is accepted."""
+    begin_follow(run)
+    owner = session(robot)
+    travel(run, owner, event)
+    run[2]["/follow/directive"](directive(owner, 3, "scan"))
+    heading(run, 1000, 2.98)
+    run[2]["/local_costmap/costmap"](nearby(995))
+    return owner
+
+
+def ambiguous(
+    robot: Node, *, deferred: bool, event: str = ""
+) -> tuple[Session, GoalInfo, SpinStub, list[Spin.Goal]]:
+    """Request a scan while travel acceptance is still outstanding."""
+    turns: list[Spin.Goal] = []
+    spin = SpinStub(turns.append, queue.SimpleQueue())
+    run = dataclasses.replace(simulation, _rotations=(spin,))(
+        (robot, Deferred(queue.SimpleQueue())),
+        [],
+        stop=lambda: None,
+        deferred=deferred,
+    )
+    owner = reserve(run, robot, event)
+    advance_clock(run)
+    return run, owner, spin, turns
+
+
+def rotating(robot: Node, *, deferred: bool) -> tuple[Session, GoalInfo, Goal]:
+    """Accept the scan after canceled travel has ended."""
+    run, owner, spin, _ = ambiguous(robot, deferred=deferred)
+    complete(run, accept_goal(run))
+    goal = acknowledge(spin)
+    advance_clock(run)
+    return run, owner, goal
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_one_turn_waits_for_terminal_travel_despite_late_acceptance(
+    robot: Node, *, deferred: bool
+) -> None:
+    """A cancellation response alone cannot release the old motion."""
+    run, owner, _, turns = ambiguous(robot, deferred=deferred)
+    travel = accept_goal(run)
+    travel[1][0].set_result(SimpleNamespace(goals_canceling=[1]))
+    advance_clock(run)
+    before = len(turns)
+    complete(run, travel)
+    run[2]["/follow/directive"](directive(owner, 4, "scan"))
+    advance_clock(run)
+    assert_that(
+        (
+            before,
+            [
+                (
+                    round(t.target_yaw, 5),
+                    t.time_allowance.sec,
+                    t.time_allowance.nanosec,
+                )
+                for t in turns
+            ],
+        ),
+        equal_to((0, [(round(math.tau, 5), 15, 50_000_000)])),
+        "The single turn did not retain the budget after travel ended",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_short_remaining_deadline_disallows_rotation(
+    robot: Node, *, deferred: bool
+) -> None:
+    """Do not start a turn that cannot fit in the original window."""
+    run, _, _, turns = ambiguous(robot, deferred=deferred)
+    simulated(robot, 24)
+    heading(run, 12000, 2.98)
+    run[2]["/local_costmap/costmap"](nearby(12000))
+    complete(run, accept_goal(run))
+    assert_that(
+        (turns, run[0].status().follow()[1]),
+        equal_to(([], "passive")),
+        "A short deadline did not force passive mode",
+    )
+
+
+def sighting(stamp: int) -> PoseStamped:
+    """Supply the configured marker pose in the camera output frame."""
+    pose = captured(stamp, 0.84)
+    pose.header.frame_id = "odom"
+    return pose
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_fresh_marker_cancels_the_spin_before_a_goal_exists(
+    robot: Node, *, deferred: bool
+) -> None:
+    """Do not wait for a stand-off goal to withdraw the scan."""
+    run, owner, goal = rotating(robot, deferred=deferred)
+    run[2]["/target/pose"](sighting(920))
+    advance_clock(run)
+    refuse(goal)
+    run[2]["/follow/directive"](directive(owner, 5, "release"))
+    run[2]["/goal_update"](sighting(920))
+    waiting = run[1].goals()
+    complete(run, goal)
+    assert_that(
+        (waiting, run[1].goals()),
+        equal_to((["", "search.xml"], ["", "search.xml", ""])),
+        "Follow did not await the refused cancellation's terminal result",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_sighting_before_spin_acceptance_cancels_the_late_handle(
+    robot: Node, *, deferred: bool
+) -> None:
+    """An acceptance cannot undo the direct camera handoff."""
+    run, _, spin, _ = ambiguous(robot, deferred=deferred)
+    complete(run, accept_goal(run))
+    run[2]["/goal_update"](sighting(960))
+    advance_clock(run)
+    goal = acknowledge(spin)
+    advance_clock(run)
+    assert_that(
+        (len(goal[1]), run[1].goals()),
+        equal_to((1, ["", "search.xml"])),
+        "The delayed Spin handle did not receive exactly one cancellation",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_the_wrong_id_and_a_stale_capture_cannot_stop_a_turn(
+    robot: Node, *, deferred: bool
+) -> None:
+    """An unconfigured ID supplies status only, with no odom pose."""
+    run, _, goal = rotating(robot, deferred=deferred)
+    run[2]["/target/status"](String(data="not_detected"))
+    run[2]["/target/pose"](sighting(499))
+    run[2]["/goal_update"](sighting(499))
+    run[2]["/target/status"](String(data="detected"))
+    advance_clock(run)
+    assert_that(
+        (len(goal[1]), run[0].status().follow()[1]),
+        equal_to((0, "scanning")),
+        "A stale or unconfirmed detection did not leave the scan running",
+    )
+
+
+def revolution(run: Session, robot: Node, goal: Goal) -> None:
+    """Cross the yaw wrap once and deliver the terminal result."""
+    for index in range(1, 9):
+        simulated(robot, 13 + index)
+        heading(
+            run,
+            (index + 1) * 1000,
+            math.remainder(2.98 + index * 0.79, math.tau),
+        )
+        advance_clock(run)
+    finish_goal(goal, GoalStatus.STATUS_SUCCEEDED)
+    advance_clock(run)
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize(
+    ("stamp", "expected"),
+    [(9000, ["", "search.xml", ""]), (9001, ["", "search.xml"])],
+)
+def test_a_delayed_frame_must_be_captured_by_the_final_angle(
+    robot: Node, stamp: int, expected: list[str], *, deferred: bool
+) -> None:
+    """A frame captured one millisecond after the turn is too late."""
+    run, _, goal = rotating(robot, deferred=deferred)
+    revolution(run, robot, goal)
+    simulated(robot, 21.3)
+    run[2]["/goal_update"](sighting(stamp))
+    advance_clock(run)
+    simulated(robot, 21.6)
+    advance_clock(run)
+    assert_that(
+        run[1].goals(),
+        equal_to(expected),
+        "Follow did not respect the physical end of the scan",
+    )
+
+
+def late_activity(robot: Node, run: Session, owner: GoalInfo) -> None:
+    """Deliver late map and camera updates after the final angle."""
+    simulated(robot, 22)
+    advance_clock(run)
+    run[2]["/follow/directive"](directive(owner, 9_000_000_000, "release"))
+    run[2]["/follow/directive"](
+        directive(owner, 9_100_000_000, "travel", (0.9, 0.8, 0.5))
+    )
+    run[2]["/target/status"](String(data="detected"))
+    run[2]["/goal_update"](sighting(9980))
+    advance_clock(run)
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_passive_ignores_later_frames_until_an_explicit_restart(
+    robot: Node, *, deferred: bool
+) -> None:
+    """Late map travel, goals and detections cannot resurrect Follow."""
+    run, owner, goal = rotating(robot, deferred=deferred)
+    revolution(run, robot, goal)
+    late_activity(robot, run, owner)
+    passive = run[0].status().follow()[1], run[1].goals()
+    run[0].toggle("follow")
+    run[2]["/goal_update"](sighting(9990))
+    advance_clock(run)
+    assert_that(
+        (passive, run[1].goals()),
+        equal_to((("passive", ["", "search.xml"]), ["", "search.xml", ""])),
+        "The passive latch did not require a new operator request",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize(
+    "status", [GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_SUCCEEDED]
+)
+def test_an_aborted_or_unmeasured_turn_cannot_report_success(
+    robot: Node, status: int, *, deferred: bool
+) -> None:
+    """A terminal response alone cannot establish one revolution."""
+    run, _, goal = rotating(robot, deferred=deferred)
+    finish_goal(goal, status)
+    advance_clock(run)
+    run[2]["/goal_update"](sighting(980))
+    simulated(robot, 13.6)
+    advance_clock(run)
+    assert_that(
+        (run[0].status().follow()[1], run[1].goals()),
+        equal_to(("passive", ["", "search.xml"])),
+        "A failed turn did not withdraw Follow",
+    )
+
+
+def interrupt(run: Session, reason: str) -> None:
+    """Deliver operator input or localization loss via the shared client."""
+    if reason == "manual":
+        message = Twist()
+        message.linear.x = 0.31
+        run[2]["/cmd_vel_manual"](message)
+    elif reason == "recovery":
+        run[2]["/localization/recovery"](String(data="recovering"))
+    else:
+        (
+            partial(run[0].toggle, "follow")
+            if reason == "cancel"
+            else run[0].stop
+        )()
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("reason", ["manual", "recovery", "cancel", "stop"])
+def test_operator_or_recovery_interrupts_the_scan_immediately(
+    robot: Node, reason: str, *, deferred: bool
+) -> None:
+    """No other owner can start until the interrupt is confirmed."""
+    run, owner, goal = rotating(robot, deferred=deferred)
+    interrupt(run, reason)
+    run[2]["/follow/directive"](directive(owner, 5, "release"))
+    advance_clock(run)
+    waiting = run[0].status().released()
+    complete(run, goal)
+    assert_that(
+        (len(goal[1]), waiting, run[0].status().released()),
+        equal_to((1, False, True)),
+        "The client did not keep motion withdrawn until termination",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_spin_expiry_cannot_resume_from_a_late_result(
+    robot: Node, *, deferred: bool
+) -> None:
+    """The original deadline also binds delayed capture delivery."""
+    run, _, goal = rotating(robot, deferred=deferred)
+    simulated(robot, 28.1)
+    run[2]["/target/pose"](sighting(16010))
+    run[2]["/goal_update"](sighting(16010))
+    complete(run, goal)
+    assert_that(
+        (len(goal[1]), run[0].status().follow()[1], run[1].goals()),
+        equal_to((1, "passive", ["", "search.xml"])),
+        "Expiry did not prevent a delayed capture from restarting Follow",
+    )
+
+
+def almost(run: Session, robot: Node) -> None:
+    """Stop just before the last physical heading."""
+    for index in range(1, 8):
+        simulated(robot, 13 + index)
+        heading(run, (index + 1) * 1000, 2.98 + index * 0.89)
+        advance_clock(run)
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_odometry_can_complete_the_scan_after_the_success_response(
+    robot: Node, *, first: bool
+) -> None:
+    """The last heading can be queued behind the action's success."""
+    run, _, goal = rotating(robot, deferred=True)
+    almost(run, robot)
+    simulated(robot, 20.25)
+    finish_goal(goal, GoalStatus.STATUS_SUCCEEDED)
+    pose = partial(run[2]["/goal_update"], sighting(8230))
+    yaw = partial(heading, run, 8230, 2.98 + 6.31)
+    for callback in (pose, yaw) if first else (yaw, pose):
+        callback()
+    advance_clock(run)
+    assert_that(
+        run[1].goals(),
+        equal_to(["", "search.xml", ""]),
+        "Late odometry did not preserve the last valid capture",
+    )
+
+
+def unsafe(reason: str) -> OccupancyGrid:
+    """Break one of the conditions for a valid rolling map."""
+    grid = nearby(0 if reason == "stale" else 999)
+    if reason == "rotated":
+        grid.info.origin.orientation.z = 0.3
+    elif reason == "unknown":
+        grid.data[822] = -1
+    elif reason == "frame":
+        grid.header.frame_id = "map"
+    return grid
+
+
+@pytest.mark.parametrize("reason", ["rotated", "stale", "unknown", "frame"])
+def test_a_turn_needs_a_recent_aligned_known_costmap(
+    robot: Node, reason: str
+) -> None:
+    """The local grid must describe the entire disk in odometry coordinates."""
+    run, _, _, turns = ambiguous(robot, deferred=True)
+    run[2]["/local_costmap/costmap"](unsafe(reason))
+    complete(run, accept_goal(run))
+    assert_that(
+        (turns, run[0].status().follow()[1]),
+        equal_to(([], "passive")),
+        "Unverified clearance did not prevent Spin",
+    )
+
+
+def test_a_frozen_yaw_after_success_cannot_extend_the_last_frame_window(
+    robot: Node,
+) -> None:
+    """Do not wait for another full rotation to arrive after success."""
+    run, _, goal = rotating(robot, deferred=False)
+    finish_goal(goal, GoalStatus.STATUS_SUCCEEDED)
+    simulated(robot, 13.6)
+    heading(run, 1600, 2.98)
+    advance_clock(run)
+    assert_that(
+        run[0].status().follow()[1],
+        equal_to("passive"),
+        "Unconfirmed success did not end after one observation lifetime",
+    )
+
+
+@pytest.mark.parametrize("event", ["manual", "recovery", "sighting"])
+def test_a_scan_can_be_withdrawn_while_travel_is_still_canceling(
+    robot: Node, event: str
+) -> None:
+    """Preemption before late travel release must fence the scan request."""
+    run, _, _, turns = ambiguous(robot, deferred=True)
+    travel = accept_goal(run)
+    if event == "sighting":
+        run[2]["/target/pose"](sighting(971))
+    else:
+        interrupt(run, event)
+    complete(run, travel)
+    assert_that(
+        turns,
+        equal_to([]),
+        "The scan did not respect preemption during travel release",
+    )
+
+
+def test_a_home_request_waits_for_a_refused_spin_cancellation(
+    robot: Node,
+) -> None:
+    """Home must still wait after the planner has been released."""
+    run, owner, goal = rotating(robot, deferred=False)
+    run[0].toggle("home")
+    refuse(goal)
+    run[2]["/follow/directive"](directive(owner, 5, "release"))
+    advance_clock(run)
+    paused = run[1].goals()
+    complete(run, goal)
+    assert_that(
+        (paused, run[1].goals()),
+        equal_to((["", "search.xml"], ["", "search.xml", "home.xml"])),
+        "Home did not wait for the Spin result",
+    )
+
+
+def test_shutdown_priority_survives_a_late_spin_result(robot: Node) -> None:
+    """Spin cancellation must use its own mux lock until confirmation."""
+    signals: list[Bool] = []
+    robot.create_subscription(
+        Bool, "/navigation/spin_inhibit", signals.append, 10
+    )
+    run, _, goal = rotating(robot, deferred=False)
+    run[0].stop()
+    refuse(goal)
+    before = lock_values(robot, signals, 1)
+    complete(run, goal)
+    assert_that(
+        (before, lock_values(robot, signals, 2)),
+        equal_to(([True], [True, False])),
+        "The spin lock did not remain active until terminal acknowledgement",
+    )
+
+
+def lock_values(node: Node, signals: list[Bool], count: int) -> list[bool]:
+    """Drain lock messages within a bounded ROS transport interval."""
+    executor = SingleThreadedExecutor(context=node.context)
+    executor.add_node(node)
+    limit = time.monotonic() + 1
+    while len(signals) < count and time.monotonic() < limit:
+        executor.spin_once(timeout_sec=0.01)
+    executor.remove_node(node)
+    executor.shutdown(timeout_sec=0.1)
+    return [message.data for message in signals]
+
+
+@pytest.mark.parametrize(
+    "event", ["manual", "recovery", "pose", "early", "ready"]
+)
+@pytest.mark.parametrize("deferred", [False, True])
+def test_preemption_before_scan_prevents_a_delayed_turn(
+    robot: Node, event: str, *, deferred: bool
+) -> None:
+    """Remember ongoing recovery even before the initial reservation."""
+    run, owner, _, turns = ambiguous(robot, deferred=deferred, event=event)
+    if event not in {"early", "ready"}:
+        complete(run, accept_goal(run))
+    run[2]["/follow/directive"](directive(owner, 4, "release"))
+    advance_clock(run)
+    assert_that(
+        len(turns),
+        equal_to(int(event == "ready")),
+        "A delayed scan did not respect earlier preemption or recovery",
+    )
+
+
+@pytest.mark.parametrize("topic", ["/target/pose", "/goal_update"])
+def test_a_later_goal_cannot_erase_a_capture_at_the_final_angle(
+    robot: Node, topic: str
+) -> None:
+    """Reconcile both camera messages after receiving the final heading."""
+    run, _, goal = rotating(robot, deferred=True)
+    almost(run, robot)
+    simulated(robot, 20.25)
+    finish_goal(goal, GoalStatus.STATUS_SUCCEEDED)
+    run[2][topic](sighting(8230))
+    run[2]["/goal_update"](sighting(8231))
+    heading(run, 8230, 2.98 + 6.31)
+    advance_clock(run)
+    assert_that(
+        run[1].goals(),
+        equal_to(["", "search.xml", ""]),
+        "The later frame did not preserve the earlier valid sighting",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_raw_pose_alone_withdraws_active_map_travel(
+    robot: Node, *, deferred: bool
+) -> None:
+    """The camera can see the target before a stand-off goal is available."""
+    run, owner = predicted(robot, deferred=deferred)
+    travel = accept_goal(run)
+    run[2]["/target/pose"](sighting(949))
+    advance_clock(run)
+    early = len(travel[1])
+    run[2]["/follow/directive"](directive(owner, 5, "release"))
+    advance_clock(run)
+    assert_that(
+        (early, len(travel[1]), run[1].goals()),
+        equal_to((1, 1, ["", "search.xml"])),
+        "The camera observation did not cancel the old predicted motion",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_localization_loss_before_claim_disallows_predicted_travel(
+    robot: Node, *, deferred: bool
+) -> None:
+    """A later directive cannot override a previous recovery notice."""
+    run, _, _, _ = ambiguous(robot, deferred=deferred, event="early")
+    assert_that(
+        run[1].goals(),
+        equal_to([""]),
+        "Earlier localization loss did not prevent travel in the map",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("state", ["recovering", "failed"])
+def test_localization_loss_withdraws_active_map_travel(
+    robot: Node, state: str, *, deferred: bool
+) -> None:
+    """A recovery notice must immediately cancel current predictive travel."""
+    run, _ = predicted(robot, deferred=deferred)
+    goal = accept_goal(run)
+    run[2]["/localization/recovery"](String(data=state))
+    run[2]["/localization/recovery"](String(data="ready"))
+    complete(run, goal)
+    assert_that(
+        (len(goal[1]), run[1].goals()),
+        equal_to((1, ["", "search.xml"])),
+        "Localization loss did not cancel the old predicted destination",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_odom_search_retains_its_independent_recovery_policy(
+    robot: Node, *, deferred: bool
+) -> None:
+    """The map veto applies only to predictive reservations."""
+    run = started_session(deferred=deferred, create=lambda: robot)
+    goal = begin_search(run)
+    interrupt(run, "recovery")
+    advance_clock(run)
+    assert_that(
+        goal[1],
+        equal_to([]),
+        "The odometry search did not retain its existing recovery policy",
     )

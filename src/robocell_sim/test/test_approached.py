@@ -113,9 +113,11 @@ def wait(
         executor.spin_once(timeout_sec=0.01)
 
 
+@pytest.mark.parametrize("predictive", ["true", "false"])
 @pytest.mark.parametrize("arrival", [10_600, 12_400])
 @pytest.mark.parametrize("start", [9_937, 10_183, 10_573, 11_000])
 def test_search_expires_once_regardless_of_the_first_map(
+    predictive: str,
     arrival: int,
     start: int,
     monkeypatch: pytest.MonkeyPatch,
@@ -138,6 +140,8 @@ def test_search_expires_once_regardless_of_the_first_map(
             "slam:=true",
             "-p",
             "search_timeout:=1.0",
+            "-p",
+            f"predictive:={predictive}",
         ],
     )
     monkeypatch.setattr(

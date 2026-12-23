@@ -1,0 +1,35 @@
+<mujoco model="workshop props">
+  <include file="waffle_pi.xml"/>
+  <include file="floor.xml"/>
+
+  <default>
+    <default class="wall">
+      <geom type="box" rgba="0.75 0.75 0.72 1"/>
+    </default>
+    <default class="cabinet">
+      <geom type="box" size="0.2 0.15 0.5" rgba="0.25 0.35 0.45 1"/>
+    </default>
+    <default class="column">
+      <geom type="cylinder" size="0.15 1.0" rgba="0.6 0.6 0.6 1"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture type="2d" name="aruco_0" file="aruco_0.png"/>
+    <material name="aruco_0" texture="aruco_0" texuniform="false"/>
+    <mesh name="aruco_quad" vertex="-0.04 -0.04 0.0001 0.04 -0.04 0.0001 0.04 0.04 0.0001 -0.04 0.04 0.0001 -0.04 -0.04 -0.0001 0.04 -0.04 -0.0001 0.04 0.04 -0.0001 -0.04 0.04 -0.0001" texcoord="1 0 0 0 0 1 1 1 1 0 0 0 0 1 1 1" face="0 1 2 0 2 3 4 6 5 4 7 6 0 4 5 0 5 1 1 5 6 1 6 2 2 6 7 2 7 3 3 7 4 3 4 0"/>
+  </asset>
+
+  <worldbody>
+    <body name="follow_cube" mocap="true" pos="-0.5 -2.5 -1" quat="0.7071068 0 0 0.7071068">
+      <geom type="box" size="0.05 0.05 0.05" rgba="1 0.35 0.05 1" contype="0" conaffinity="0"/>
+      <geom name="follow_marker" type="mesh" mesh="aruco_quad" pos="0.0501 0 0" quat="0.7071068 0 0.7071068 0" material="aruco_0" contype="0" conaffinity="0"/>
+      <geom name="follow_marker_back" type="mesh" mesh="aruco_quad" pos="-0.0501 0 0" quat="0.7071068 0 -0.7071068 0" material="aruco_0" contype="0" conaffinity="0"/>
+      <geom name="follow_marker_left" type="mesh" mesh="aruco_quad" pos="0 0.0501 0" quat="0.7071068 -0.7071068 0 0" material="aruco_0" contype="0" conaffinity="0"/>
+      <geom name="follow_marker_right" type="mesh" mesh="aruco_quad" pos="0 -0.0501 0" quat="0.7071068 0.7071068 0 0" material="aruco_0" contype="0" conaffinity="0"/>
+    </body>
+    <body name="follow_obstacle" mocap="true" pos="-0.8 -0.8 -1" quat="0 0 0 1">
+      <geom name="follow_obstacle_box" type="box" size="0.1 0.05 0.15" rgba="0.2 0.55 0.8 1"/>
+    </body>
+  </worldbody>
+</mujoco>

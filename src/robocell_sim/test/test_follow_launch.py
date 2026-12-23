@@ -1,5 +1,6 @@
 """Tests for connecting target following to the workshop."""
 
+from math import hypot
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,11 @@ from hamcrest import assert_that, equal_to
 from launch import LaunchContext
 from launch.frontend.parse_substitution import parse_substitution
 from launch.utilities import perform_substitutions
+from robocell_sim.robot.implementations.following.revolution import (
+    ACCELERATION,
+    SPEED,
+)
+from robocell_sim.robot.implementations.following.sweep import RADIUS
 
 
 def test_follow_sends_both_command_sources_through_the_mux() -> None:
@@ -782,7 +788,7 @@ def test_home_can_back_up_once_after_a_recoverable_planning_failure() -> None:
                         "time_allowance": "5.0",
                     }
                 ],
-                ["wait", "backup"],
+                ["wait", "backup", "spin"],
                 ["/cmd_vel_nav"],
             )
         ),
@@ -875,4 +881,66 @@ def test_follow_registers_depth_once_during_depth_slam(cube: str) -> None:
         ),
         equal_to(1),
         "the camera did not have exactly one registration publisher",
+    )
+
+
+def test_prediction_requires_an_explicit_slam_launch() -> None:
+    """Keep normal Search and non-SLAM launches unchanged."""
+    launch = ElementTree.parse(
+        Path(__file__).parents[1] / "launch/follow.launch.xml"
+    )
+    assert_that(
+        (
+            [
+                item.get("default")
+                for item in launch.findall("./arg[@name='predictive']")
+            ],
+            [
+                item.get("value")
+                for item in launch.findall(
+                    "./node[@exec='approached.py']/param[@name='predictive']"
+                )
+            ],
+        ),
+        equal_to((["false"], ["$(and $(var slam) $(var predictive))"])),
+        "Launch did not restrict predictive recovery to opt-in SLAM",
+    )
+
+
+def test_spin_cancellation_cannot_override_shutdown_or_manual_commands() -> (
+    None
+):
+    """A refused cancellation must mask only navigation until release."""
+    root = Path(__file__).parents[1]
+    config = yaml.safe_load((root / "config/follow.yaml").read_text())
+    mux = config["twist_mux"]["ros__parameters"]
+    lock = mux["locks"]["spin"]
+    assert_that(
+        (
+            lock["topic"],
+            lock["timeout"],
+            mux["topics"]["navigation"]["priority"]
+            < lock["priority"]
+            < mux["topics"]["manual"]["priority"],
+        ),
+        equal_to(("/navigation/spin_inhibit", 0.0, True)),
+        "The independent Spin lock did not preserve manual priority",
+    )
+
+
+def test_spin_clearance_and_budget_match_the_behavior_server() -> None:
+    """Track changes to footprint dimensions, padding and rotation limits."""
+    root = Path(__file__).parents[1]
+    config = yaml.safe_load((root / "config/follow.yaml").read_text())
+    server = config["behavior_server"]["ros__parameters"]
+    grid = config["local_costmap"]["local_costmap"]["ros__parameters"]
+    padding = grid["footprint_padding"]
+    radius = max(
+        hypot(abs(x) + padding, abs(y) + padding)
+        for x, y in yaml.safe_load(grid["footprint"])
+    )
+    assert_that(
+        (server["max_rotational_vel"], server["rotational_acc_lim"], radius),
+        equal_to((SPEED, ACCELERATION, RADIUS)),
+        "The preflight check did not match the configured base and Spin limits",
     )

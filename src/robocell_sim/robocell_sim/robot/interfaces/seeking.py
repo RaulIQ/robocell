@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Literal, Protocol, Self
 
-from robocell_sim.robot.interfaces.searching import Point
+from robocell_sim.robot.interfaces.searching import Point, Track
 
 View = tuple[Point, float, str]
 Projection = tuple[Point, Point, Callable[[tuple[Point, ...]], View]]
@@ -11,6 +11,7 @@ Locate = Callable[[Point, Point], Projection]
 Action = (
     tuple[Literal["wait", "follow"]]
     | tuple[Literal["viewpoint"], View]
+    | tuple[Literal["predict"], bytes, Track]
     | tuple[Literal["expire"], bytes, int]
 )
 
@@ -22,7 +23,9 @@ class Seeking(Protocol):
         """Accept a new request or withdraw the previous one."""
         ...
 
-    def remember(self, stamp: int, point: Point) -> Self:
+    def remember(
+        self, stamp: int, point: Point, *, strict: bool = False
+    ) -> Self:
         """Record a newer sighting for this or the next request."""
         ...
 
@@ -31,7 +34,12 @@ class Seeking(Protocol):
         ...
 
     def advance(
-        self, now: int, distance: float, locate: Locate, *, mapped: bool
+        self,
+        now: int,
+        distance: float,
+        locate: Locate,
+        *,
+        mapped: bool | Literal["predictive"],
     ) -> tuple[Self, Action]:
         """Decide whether to follow, wait, publish a viewpoint or expire."""
         ...

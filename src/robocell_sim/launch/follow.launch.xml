@@ -18,8 +18,10 @@
   <arg name="seed" default="-1" description="Seed of the simulated noise generator"/>
   <arg name="duration" default="0" description="Wall duration in seconds, zero runs until interrupted"/>
   <arg name="robot_yaw" default="1.5707963267948966" description="Initial robot heading in the world frame"/>
+  <arg name="predictive" default="false" description="Predict hidden target motion on the live SLAM map"/>
   <arg name="search_timeout" default="16.0" description="Maximum target search duration in simulation seconds"/>
   <arg name="corridor" default="false" description="Extend the workshop with a U-shaped corridor"/>
+  <arg name="fixture" default="workshop" description="MuJoCo workshop layout"/>
   <arg name="corner" default="false" description="Add the fixed corridor corner fixture"/>
   <arg name="landmarks" default="false" description="Add visual and geometric localization landmarks"/>
   <arg name="marker_id" default="0" description="ArUco marker ID to follow from DICT_4X4_50"/>
@@ -47,6 +49,7 @@
     <arg name="seed" value="$(var seed)"/>
     <arg name="duration" value="$(var duration)"/>
     <arg name="robot_yaw" value="$(var robot_yaw)"/>
+    <arg name="fixture" value="$(var fixture)"/>
     <arg name="corner" value="$(var corner)"/>
     <arg name="corridor" value="$(var corridor)"/>
     <arg name="landmarks" value="$(var landmarks)"/>
@@ -128,6 +131,7 @@
     <param name="use_sim_time" value="true"/>
     <param name="slam" value="$(var slam)"/>
     <param name="distance" value="$(var following_distance)"/>
+    <param name="predictive" value="$(and $(var slam) $(var predictive))"/>
     <param name="search_timeout" value="$(var search_timeout)"/>
   </node>
   <node pkg="nav2_planner" exec="planner_server" name="planner_server" output="screen">

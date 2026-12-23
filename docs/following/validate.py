@@ -22,7 +22,10 @@ from docs.following.scenarios import (
     home_return,
     pacing,
     scenarios,
+    robot_origin,
+    rotations,
     target_origin,
+    trials,
 )
 
 
@@ -31,6 +34,7 @@ def main() -> int:
     optional = (
         expansion(), corner(), corner_timeout(), corner_cancel(), blocked_search(),
         pacing(), corridor(), corridor(occlusion=True),
+        *trials(), *rotations(),
     )
     mapped = (home_return(), collision_return(), *optional)
     available = scenarios() + mapped
@@ -86,6 +90,7 @@ def main() -> int:
         action="store_true",
         help="Fuse validated RGB-D forward velocity in depth SLAM scenarios",
     )
+    parser.add_argument("--predictive", action="store_true")
     arguments = parser.parse_args()
     selected = [
         scenario
@@ -96,8 +101,12 @@ def main() -> int:
     if not 0 <= arguments.domain <= 101 - len(selected):
         parser.error("The base ROS domain must leave room for every scenario")
     slam = arguments.slam or arguments.scenario in {scenario.name for scenario in mapped}
+    if arguments.predictive and not selected[0].fixture:
+        parser.error("Predictive comparison requires an occlusion trial")
     if selected[0].route:
         arguments.visual_fusion = True
+    if selected[0].fixture and arguments.database is not None:
+        parser.error("Occlusion trials require a fresh SLAM database")
     arguments.output.mkdir(parents=True, exist_ok=False)
     changes = subprocess.check_output(["git", "diff", "HEAD"])
     (arguments.output / "source.diff").write_bytes(changes)
@@ -111,12 +120,13 @@ def main() -> int:
         "control": "ros",
         "profile": arguments.profile,
         "interactive_rgbd": arguments.interactive_rgbd or all(map(workshop_camera, selected)),
-        "robot_spawn": [-2.1, -2.5, 0.0],
+        "robot_spawn": list(robot_origin(selected[0])),
         "target_spawn": [*target_origin(selected[0])[:2], 0.05 if selected[0].route else 0.2, 0.0],
         "show": arguments.show,
         "rviz": arguments.show and not arguments.no_rviz,
         "landmarks": arguments.landmarks,
         "recovery": arguments.recovery,
+        "predictive": arguments.predictive,
         "depth_cloud": arguments.depth_cloud,
         "visual_fusion": arguments.visual_fusion,
         "database": (
@@ -142,6 +152,7 @@ def main() -> int:
             rviz=not arguments.no_rviz,
             landmarks=arguments.landmarks,
             recovery=arguments.recovery,
+            predictive=arguments.predictive,
             database=arguments.database,
             depth_cloud=arguments.depth_cloud,
             visual_fusion=arguments.visual_fusion,

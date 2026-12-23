@@ -79,6 +79,44 @@ of clock skew. Search expires at `search_timeout` seconds after the last
 capture, independently of the goal lifetime. Search viewpoints carry
 their own publication times and cannot extend that deadline.
 
+### Motion at loss
+
+`Motion` reads the current Search history in `odom`. It keeps the last
+finite position and its RGB timestamp separate from the velocity estimate.
+A new Follow request can reuse one eligible observation, which cannot
+supply a velocity on its own.
+
+The fit uses the shortest suffix with at least three captures spanning
+250 ms and at least 10 cm of displacement. Gaps over 500 ms separate
+losses. The displacement threshold matches the existing stationary check.
+A recent turn determines the direction once the new leg supplies enough
+evidence. Shorter turns may still mix both legs.
+
+For each axis the least-squares line passes through the last observation.
+The slope is the sum of time offset times position offset divided by the
+sum of squared time offsets, with time in seconds. The two slopes give
+velocity in m/s. Its magnitude gives speed. A point more than 3 cm from
+the fitted position at its capture time invalidates the fit. Noise at
+the last capture can bias both slopes.
+
+A change in the visible marker surface can shift the observed point.
+If the fit fails, check only the largest step in the last 250 ms.
+The preceding observations must support a valid fit on their own.
+Each later position must differ from that fit by more than the 3 cm
+error limit and less than the 10 cm minimum for independent travel.
+The gap across the step and the time from the first shifted observation
+to the last must each be under 250 ms. Estimate a constant shift by
+averaging the offsets from the preceding fit at all shifted captures.
+Each offset must be within 3 cm of both the mean and its predecessor
+in the shifted group. Travel after the step must exceed 3 cm. Each
+interval must show more forward than lateral travel and agree more
+closely with the preceding velocity than with a stationary target.
+These checks retain the preceding velocity at the actual last position
+and timestamp. A stop with noise resembling continued motion may be
+indistinguishable from a genuine shift. Insufficient or inconsistent
+evidence yields zero velocity marked invalid. The recorded trail and
+deadline stay unchanged.
+
 ## Acceptance
 
 The limits are fixed in `scenarios.py` before the run:
@@ -134,6 +172,9 @@ See the [machine-readable summary](results/summary.json),
 [loss/recovery plot](results/loss_recovery.png). Raw commands, launch logs,
 CSV samples and event timestamps remain in `log/follow-174-ros` and are not
 versioned.
+
+See [hidden marker fixtures](trials.md) for controlled turns and junctions.
+See [supplemental physical Spin trials](rotations.md) for the separate fork series.
 
 ## Reacquiring the cube around a corner
 
@@ -236,6 +277,48 @@ notification and checks for a controller abort, a new navigation action before
 the deadline while the marker is still hidden, and zero physical contacts.
 For seeds 192 and 193, Nav2 accepted the replacement goal 0.22 s and 0.12 s
 after the failed viewpoint notification. Both runs reacquired marker 0.
+
+### Planning beyond the last sighting
+
+The prediction adapter asks `/home/compute_path_to_pose` for a `GridBased`
+path in `map`. Both ends use the same map transform. With `use_start=true`,
+the start is the last observed target position. Follow and Search use the
+other planner, whose rolling 8 × 8 m window in `odom` follows the robot
+and uses local sensor observations. A hidden bend can lie outside it.
+The Home planner instead tracks the full nonrolling `/home/map`.
+
+Home fills some unknown space along the robot's measured trail. A returned
+path must therefore also pass a check against the original SLAM grid.
+Each vertex and every intervening cell must lie in the selected passage
+with a known-free margin of at least 5 cm, rounded up to whole cells.
+The check includes both side cells on a diagonal step. This conservative
+rule can reject a narrow bend. Inflation and the robot footprint used by
+Home can also prevent NavFn from finding a path for a smaller target.
+The path approximates motion and does not authorize driving the robot.
+
+The caller supplies the Follow ID, capture time, planning attempt and
+map revision including the transform snapshot. A different ticket or
+an expired simulation deadline invalidates the answer. Cancel the old
+request on a change and wait for `released()` before retrying or handing
+the planner to Home. Even late acceptance triggers cancellation. Rejection
+or a terminal result releases the slot. A missing terminal acknowledgement
+keeps it reserved. The adapter sends no navigation or velocity commands.
+
+Run the installed ROS planner test from the built development environment
+in an isolated ROS domain.
+
+```bash
+source install/setup.bash
+python -m pytest -q docs/following/test_target_plan.py
+```
+
+The test places the robot at (0.625, 1.125) m and the target at
+(5.125, 1.125) m on a 10 × 5 m grid. On Jazzy the first NavFn vertex
+was (5.100, 1.100) m. The path passed the end of a 3 m wall and reached
+the waypoint on the opposite side. The adapter accepts up to 10 cm of
+endpoint discretization, checks both connecting segments and preserves
+the exact requested endpoints for distance interpolation. A goal at
+x = 11 m is outside the grid and fails before dispatch.
 
 ## Map expansion
 

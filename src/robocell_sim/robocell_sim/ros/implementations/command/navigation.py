@@ -34,7 +34,6 @@ from robocell_sim.ros.implementations.command.transport import Transport
 from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.interfaces.action import Action
 from robocell_sim.ros.interfaces.follow_request import (
-    Dispatch,
     FollowRequest,
     String,
 )
@@ -48,6 +47,7 @@ from robocell_sim.ros.interfaces.navigation import (
     Status,
 )
 from robocell_sim.ros.interfaces.replies import Replies
+from robocell_sim.ros.interfaces.rotation import Rotation
 from robocell_sim.ros.messages import Bool, Buffer, GoalStatus, PoseStamped
 
 __all__ = ["Controls", "Nav2", "Shutdown", "Trace"]
@@ -205,10 +205,24 @@ class _Route(_Journey):
     def recover(self, status: String) -> None:
         if status.data == "ready":
             self.change("ready")
-        elif status.data == "recovering":
-            self.change("recovering")
-        else:
-            self.change("failed")
+            return
+        if self._follow.status()[1] in {"scan", "scanning"}:
+            self._follow.stop()
+        self._follow.update()
+        self.change("recovering" if status.data == "recovering" else "failed")
+
+
+@final
+@dataclass(frozen=True)
+class _Localization:
+    """Keep the recovery veto active even before a planner reservation."""
+
+    _ready: Current[bool]
+    _trip: _Journey
+
+    def __call__(self, status: String) -> None:
+        self._ready.record(status.data == "ready")
+        self._trip.recover(status)
 
 
 @final
@@ -241,7 +255,7 @@ class _Commands(Navigation):
     def status(self) -> Status:
         pursuit, target = self._follow.status()
         home, event = self._trip.status()
-        return Status(pursuit, target, home, event)
+        return Status(pursuit, target, (home, event), self._follow.released())
 
 
 class _Connection(Protocol):
@@ -253,7 +267,6 @@ class _Connection(Protocol):
         trip: _Journey,
         origin: Latest[Home],
         destination: tuple[Callable[[PoseStamped], None], Buffer],
-        dispatch: Dispatch,
     ) -> None: ...
     def client(self) -> ActionClient: ...
     def navigation(
@@ -272,6 +285,7 @@ class Nav2(_Connection):
     """Build the navigation endpoints owned by a ROS node."""
 
     _node: Node
+    _rotations: tuple[Rotation, ...] = ()
 
     @override
     def inhibit(self) -> Publisher:
@@ -294,7 +308,10 @@ class Nav2(_Connection):
     ) -> Navigation:
         """Keep the Home trip local to the same event loop as the pursuit."""
         transport = Transport(action, controls)
-        pursuit = Follow(self._node, transport)(controls.stop, controls)
+        ready = Current(_initial=True)
+        pursuit = Follow(self._node, transport, self._rotations, ready.read)(
+            controls.stop, controls
+        )
         origin: Latest[Home] = Latest()
         drive = _Drive(origin, controls.stop, transport, trace)
         trip = _Route(
@@ -303,12 +320,17 @@ class Nav2(_Connection):
             Timed(self._node),
             drive,
         )
+        self._node.create_subscription(
+            String,
+            "/localization/recovery",
+            controls(_Localization(ready, trip)),
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
         if mapping:
             self.connect(
                 trip,
                 origin,
                 (partial(drive.send, trip), mapping[0]),
-                controls,
             )
         return _Commands(pursuit, trip)
 
@@ -318,7 +340,6 @@ class Nav2(_Connection):
         trip: _Journey,
         origin: Latest[Home],
         destination: tuple[Callable[[PoseStamped], None], Buffer],
-        dispatch: Dispatch,
     ) -> None:
         """Bind Home to the same event loop when a map is available."""
         goal, buffer = destination
@@ -333,11 +354,5 @@ class Nav2(_Connection):
                     homed.HOME_MAP_SKEW,
                 ),
             )
-        )
-        self._node.create_subscription(
-            String,
-            "/localization/recovery",
-            dispatch(trip.recover),
-            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
         trip.change("refresh")

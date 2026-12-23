@@ -22,7 +22,7 @@ class Pursuit(Pursuing):
     _intent: Literal["follow", "restart", "stop"]
     _stage: Stage
     _visible: bool
-    _search: Literal["off", "ready", "active"] = "off"
+    _search: Literal["off", "ready", "active", "replace"] = "off"
 
     @override
     def toggle(self) -> "Pursuit":
@@ -50,12 +50,21 @@ class Pursuit(Pursuing):
         return replace(self, _visible=visible, _search=search)
 
     @override
-    def seek(self, *, changed: bool = False) -> "Pursuit":
-        if self.status().requested() and self._search in {"ready", "active"}:
+    def seek(
+        self, *, changed: bool = False, supersede: bool = False
+    ) -> "Pursuit":
+        if self.status().requested() and (supersede or self._search != "off"):
             stage = (
                 "idle" if changed and self._stage == "blocked" else self._stage
             )
-            return replace(self, _stage=stage, _visible=True, _search="active")
+            moving = self._stage in {"seeking", "viewpoint"}
+            pending = self._search == "replace" or (supersede and changed)
+            return replace(
+                self,
+                _stage=stage,
+                _visible=True,
+                _search="replace" if moving and pending else "active",
+            )
         return self
 
     @override
@@ -75,11 +84,11 @@ class _Progress(Progress):
     _intent: Literal["follow", "restart", "stop"]
     _stage: Stage
     _visible: bool
-    _search: Literal["off", "ready", "active"] = "off"
+    _search: Literal["off", "ready", "active", "replace"] = "off"
 
     @override
     def searching(self) -> bool:
-        return self._search == "active"
+        return self._search in {"active", "replace"}
 
     @override
     def decision(self) -> Decision:
@@ -91,7 +100,9 @@ class _Progress(Progress):
         ):
             result = "start"
         elif self._stage in {"active", "viewpoint"} and (
-            not wanted or (self._stage == "viewpoint") != self.searching()
+            self._search == "replace"
+            or not wanted
+            or (self._stage == "viewpoint") != self.searching()
         ):
             result = "cancel"
         return result
@@ -105,8 +116,8 @@ class _Progress(Progress):
         return self._intent != "follow" and not self.released()
 
     @override
-    def released(self) -> bool:
-        return not self.requested() and self._stage in {
+    def released(self, *, motion: bool = False) -> bool:
+        return (motion or not self.requested()) and self._stage in {
             "idle",
             "arrived",
             "blocked",
@@ -138,7 +149,11 @@ class _Response(_Replies):
             "blocked",
         }:
             return replace(self._pursuit, _stage=stage, _intent="follow")
-        return replace(self._pursuit, _stage=stage)
+        return (
+            replace(self._pursuit, _stage=stage, _search="active")
+            if stage == "seeking"
+            else replace(self._pursuit, _stage=stage)
+        )
 
     @override
     def event(self, event: Event, *, changed: bool = False) -> Outcome:

@@ -29,6 +29,6 @@ class Space(Protocol):
         """Walk free cells by distance, optionally yielding only frontiers."""
         ...
 
-    def clear(self, start: Cell, end: Cell) -> bool:
+    def clear(self, start: Cell, end: Cell, *, known: bool = False) -> bool:
         """Check whether the camera ray avoids known obstacles."""
         ...

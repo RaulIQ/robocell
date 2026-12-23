@@ -18,7 +18,9 @@ class Scene:
     _corner: bool
     _landmarks: bool
 
-    def __call__(self, yaw: float) -> tuple[mujoco.MjModel, mujoco.MjData]:
+    def __call__(
+        self, yaw: float, fixture: str = "workshop"
+    ) -> tuple[mujoco.MjModel, mujoco.MjData]:
         """Restore the start keyframe with the requested heading."""
         layout = next(
             (
@@ -30,13 +32,14 @@ class Scene:
                 )
                 if selected
             ),
-            "workshop",
+            fixture,
         )
         model = mujoco.MjModel.from_xml_path(
             str(self._directory / f"{layout}.xml")
         )
         data = mujoco.MjData(model)
-        mujoco.mj_resetDataKeyframe(model, data, model.key("start").id)
+        start = "offset" if layout == "offset" else "start"
+        mujoco.mj_resetDataKeyframe(model, data, model.key(start).id)
         data.qpos[3:7] = (math.cos(yaw / 2), 0, 0, math.sin(yaw / 2))
         mujoco.mj_forward(model, data)
         return model, data

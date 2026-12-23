@@ -6,10 +6,12 @@ import pytest
 from geometry_msgs.msg import PoseStamped, TransformStamped, Twist  # type: ignore[import-untyped]
 from hamcrest import assert_that, close_to, equal_to
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]
+from rclpy.clock import Clock
 from robocell_sim.ros.messages import Buffer
 from std_msgs.msg import String
 
 from docs.following.execution import (
+    Audit,
     align,
     collector,
     exposed,
@@ -27,6 +29,7 @@ from docs.following.scenarios import (
     expansion,
     scenarios,
     target_origin,
+    trials,
 )
 
 
@@ -282,4 +285,100 @@ def test_standing_at_the_target_cannot_prove_a_direct_approach() -> None:
         evidence._events["direct_goal"],
         equal_to([]),
         "a stationary goal within the stand-off distance counted as an approach",
+    )
+
+
+def test_occlusion_trials_use_only_the_requested_workshop() -> None:
+    assert_that(
+        [
+            arg for arg in launch(trials()[0], 284, False, slam=True)
+            if arg.startswith(("fixture:=", "corridor:=", "search_timeout:="))
+        ],
+        equal_to(["fixture:=bends", "search_timeout:=16.0"]),
+        "the test did not preserve the production deadline in the selected workshop",
+    )
+
+
+def test_contact_trace_preserves_the_physical_obstacle_name() -> None:
+    trace = []
+    evidence = collector(trials()[0])
+    Audit(evidence, trace, lambda: 0.0, Clock()).contact(String(data="screen"))
+    assert_that(
+        (trace[0]["data"], len(evidence._events["contact"])),
+        equal_to(("screen", 1)),
+        "the physical contact did not reach both the trace and the safety check",
+    )
+
+
+def test_spawn_relative_truth_preserves_the_cube_on_the_offset_layout() -> None:
+    from docs.following.scenarios import robot_origin
+
+    scenario = next(s for s in trials() if s.name == "offset_hidden")
+    evidence = collector(scenario)
+    message = PoseStamped()
+    message.pose.position.x = 1.0
+    message.pose.position.y = 0.46
+    evidence.target(message, robot_origin(scenario))
+    assert_that(
+        evidence._state[0].target,
+        equal_to(Pose(-1.1, -2.2, 0)),
+        "the shifted odometry frame displaced the physical target",
+    )
+
+
+def test_predictive_launch_keeps_the_search_control_unchanged() -> None:
+    options = launch(trials()[0], 284, False, slam=True, predictive=True)
+    options.remove("predictive:=true")
+    assert_that(
+        options,
+        equal_to(launch(trials()[0], 284, False, slam=True)),
+        "predictive recovery changed the paired fixture",
+    )
+
+
+def test_travel_starts_the_operator_cancel_clock_only_for_a_goal() -> None:
+    evidence = collector(trials()[0])
+    audit = Audit(evidence, [], lambda: 0.0, Clock())
+    for data in ('{"action":"hold"}', '{"action":"travel","goal":[1,2,3]}'):
+        audit.prediction(String(data=data))
+    assert_that(
+        evidence._events["search"],
+        equal_to([evidence.moment()]),
+        "predictive travel did not trigger the operator cancellation timer",
+    )
+
+
+def test_execution_wakes_the_operator_monitor_only_for_a_running_turn() -> None:
+    from action_msgs.msg import GoalStatus, GoalStatusArray
+
+    trace: list[dict[str, object]] = []
+    evidence = collector(trials()[0])
+    audit = Audit(evidence, trace, lambda: 0.0, Clock())
+    for status in (1, 2, 5):
+        audit.spin(GoalStatusArray(status_list=[GoalStatus(status=status)]))
+    assert_that(
+        len(evidence._events["spin_executing"]), equal_to(1),
+        "a pending or terminal action triggered the operator monitor",
+    )
+
+
+def test_operator_uses_the_recorded_spin_and_stamps_one_stop_on_the_simulation_clock() -> None:
+    from action_msgs.msg import GoalStatus, GoalStatusArray
+
+    from docs.following.execution import Recording
+    from docs.following.scenarios import rotations
+
+    recording = Recording(collector(next(s for s in rotations() if s.name == "spin_cancel")))
+    audit = Audit(recording.evidence, recording.trace, lambda: 0.0, Clock())
+    audit.spin(GoalStatusArray(status_list=[GoalStatus(status=2)]))
+    start = recording.trace[-1]["receipt_ns"] / 1e9
+    calls: list[str] = []
+    for index, angle in enumerate((0.3, 0.32, 0.38, 0.45), 1):
+        recording.trace.append({
+            "event": "pose", "time": start + 0.1 * index, "odom_from_base": [0, 0, angle],
+        })
+        recording.interrupt(lambda: calls.append("stop"), 3480000000 + index * 100000000)
+    assert_that(
+        (calls, recording.evidence._events["cancel"]), equal_to((["stop"], [3.78])),
+        "the operator did not record exactly one command at the threshold crossing",
     )

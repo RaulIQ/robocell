@@ -88,8 +88,8 @@ def navigation(
         status=lambda: Status(
             Pursuit(_intent="stop", _stage="idle", _visible=False).status(),
             "ready",
-            Return(),
-            "ready",
+            (Return(), "ready"),
+            _released=True,
         ),
     )
 

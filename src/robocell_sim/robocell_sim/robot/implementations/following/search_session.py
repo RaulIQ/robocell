@@ -1,7 +1,7 @@
 """The lifecycle of one requested search."""
 
 from dataclasses import dataclass, replace
-from typing import Self, final, override
+from typing import Literal, Self, final, override
 
 from robocell_sim.robot.implementations.following.approached import Approached
 from robocell_sim.robot.implementations.following.settled import Settled
@@ -32,8 +32,12 @@ class Session(Seeking):
         )
 
     @override
-    def remember(self, stamp: int, point: Point) -> Self:
-        if self._cache and stamp <= self._cache[0][0]:
+    def remember(
+        self, stamp: int, point: Point, *, strict: bool = False
+    ) -> Self:
+        if (self._cache and stamp <= self._cache[0][0]) or (
+            strict and self._search.advance(stamp, mapped=False)[1] == "expire"
+        ):
             return self
         search = self._search
         request, cutoff = self._request
@@ -57,26 +61,28 @@ class Session(Seeking):
 
     @override
     def advance(
-        self, now: int, distance: float, locate: Locate, *, mapped: bool
+        self,
+        now: int,
+        distance: float,
+        locate: Locate,
+        *,
+        mapped: bool | Literal["predictive"],
     ) -> tuple[Self, Action]:
-        search, decision = self._search.advance(now, mapped=mapped)
+        search, decision = self._search.advance(now, mapped=bool(mapped))
         if decision == "expire":
             return (
                 replace(self, _search=search, _request=(b"", 0), _attempt=()),
                 ("expire", self._request[0], self._cache[0][0]),
             )
         attempt = self._attempt
-        if decision == "viewpoint" and not attempt:
-            history, _, rejected = self._search.track()
-            previous, last, choose = locate(history[0][1], history[-1][1])
-            if not Settled(distance)(previous, last):
-                attempt = ((now, choose(rejected)),)
-        return (
-            replace(self, _attempt=attempt),
-            ("viewpoint", attempt[0][1])
-            if decision == "viewpoint" and attempt
-            else ("follow" if decision == "follow" else "wait",),
-        )
+        event: Action = ("follow" if decision == "follow" else "wait",)
+        if decision == "viewpoint" and mapped == "predictive":
+            event = ("predict", self._request[0], search.track())
+        elif decision == "viewpoint":
+            attempt = attempt or _View(distance, locate)(now, self._search)
+            if attempt:
+                event = ("viewpoint", attempt[0][1])
+        return replace(self, _attempt=attempt), event
 
     @override
     def approach(
@@ -88,3 +94,23 @@ class Session(Seeking):
             return points[0], "trail"
         direct = Approached(distance, history)
         return direct(target, robot), "direct"
+
+
+@final
+@dataclass(frozen=True)
+class _View:
+    """Preserve the original one-viewpoint search policy."""
+
+    _distance: float
+    _locate: Locate
+
+    def __call__(
+        self, now: int, search: Searching
+    ) -> tuple[tuple[int, View], ...]:
+        history, _, rejected = search.track()
+        previous, last, choose = self._locate(history[0][1], history[-1][1])
+        return (
+            ()
+            if Settled(self._distance)(previous, last)
+            else ((now, choose(rejected)),)
+        )

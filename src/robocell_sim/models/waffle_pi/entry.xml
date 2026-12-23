@@ -1,0 +1,13 @@
+<mujoco model="occluded approach">
+  <include file="workshop_props.xml"/>
+  <custom>
+    <numeric name="prop_bounds" data="-3.2 3.2 -5.2 2.2"/>
+  </custom>
+  <worldbody>
+    <geom class="wall" name="west" pos="-3 -2.5 0.25" size="0.05 0.65 0.25"/>
+    <geom class="wall" name="inside" pos="-1.7 -0.85 0.25" size="1.3 1.05 0.25"/>
+  </worldbody>
+  <keyframe>
+    <key name="start" qpos="-2.1 -2.5 0.01 0.7071068 0 0 0.7071068 0 0"/>
+  </keyframe>
+</mujoco>

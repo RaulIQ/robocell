@@ -1,0 +1,9 @@
+<mujoco model="T junction with recessed screen">
+  <include file="entry.xml"/>
+  <include file="fork.xml"/>
+  <worldbody>
+    <geom class="wall" name="screen" pos="-0.68 -2.285 0.25" size="0.44 0.015 0.25"/>
+    <geom class="wall" name="left_post" pos="0.255 -1.69 0.25" size="0.065 0.055 0.25"/>
+    <geom class="wall" name="right_post" pos="0.255 -3.31 0.25" size="0.065 0.055 0.25"/>
+  </worldbody>
+</mujoco>
