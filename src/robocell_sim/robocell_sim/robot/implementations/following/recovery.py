@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from math import atan2, ceil, cos, dist, remainder, sin, tau
 from typing import Protocol, final, override
 
+from robocell_sim.robot.implementations.following.braking import Braking
 from robocell_sim.robot.implementations.following.clearance import Clearance
 from robocell_sim.robot.implementations.following.continuation import (
     Continuation,
@@ -175,6 +176,8 @@ class _Step(_Transition):
         scene, robot, _ = mapping
         renewed = self.renew(version, scene)
         reason, points, _ = scene[2]
+        if points and Braking(mapping)():
+            reason, points = "braking", ()
         if not points or not motion:
             return self.hold(renewed, reason)
         choice = _Choice(
@@ -262,7 +265,7 @@ class _Step(_Transition):
         revision, scene, ticket, (path, reason) = version
         if not ticket or not scene:
             return version
-        if reason == "new" and self._plans.released():
+        if reason in {"new", "braking"} and self._plans.released():
             ticket = (*ticket[:2], ticket[2] + 1, revision)
             self._plans.request(
                 ticket, scene[2][2], (start, end), self._episode[2]
