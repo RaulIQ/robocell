@@ -22,7 +22,9 @@ from docs.following.scenarios import (
     home_return,
     pacing,
     scenarios,
+    robot_origin,
     target_origin,
+    trials,
 )
 
 
@@ -31,6 +33,7 @@ def main() -> int:
     optional = (
         expansion(), corner(), corner_timeout(), corner_cancel(), blocked_search(),
         pacing(), corridor(), corridor(occlusion=True),
+        *trials(),
     )
     mapped = (home_return(), collision_return(), *optional)
     available = scenarios() + mapped
@@ -98,6 +101,8 @@ def main() -> int:
     slam = arguments.slam or arguments.scenario in {scenario.name for scenario in mapped}
     if selected[0].route:
         arguments.visual_fusion = True
+    if selected[0].fixture and arguments.database is not None:
+        parser.error("Occlusion trials require a fresh SLAM database")
     arguments.output.mkdir(parents=True, exist_ok=False)
     changes = subprocess.check_output(["git", "diff", "HEAD"])
     (arguments.output / "source.diff").write_bytes(changes)
@@ -111,7 +116,7 @@ def main() -> int:
         "control": "ros",
         "profile": arguments.profile,
         "interactive_rgbd": arguments.interactive_rgbd or all(map(workshop_camera, selected)),
-        "robot_spawn": [-2.1, -2.5, 0.0],
+        "robot_spawn": list(robot_origin(selected[0])),
         "target_spawn": [*target_origin(selected[0])[:2], 0.05 if selected[0].route else 0.2, 0.0],
         "show": arguments.show,
         "rviz": arguments.show and not arguments.no_rviz,

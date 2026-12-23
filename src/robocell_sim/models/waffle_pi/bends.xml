@@ -1,0 +1,4 @@
+<mujoco model="four bends">
+  <include file="approach.xml"/>
+  <include file="switchback.xml"/>
+</mujoco>

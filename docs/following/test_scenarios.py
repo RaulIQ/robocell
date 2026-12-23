@@ -1,6 +1,7 @@
 """Tests for the bounded deterministic following scenarios."""
 
 from collections import deque
+from dataclasses import replace
 
 from hamcrest import assert_that, equal_to
 
@@ -13,6 +14,7 @@ from docs.following.scenarios import (
     manual,
     scenarios,
     target_origin,
+    trials,
 )
 
 
@@ -106,3 +108,35 @@ def test_the_cube_uses_the_next_legs_speed_after_reaching_a_waypoint() -> None:
     route = deque([(0.62, 1.18, 0.11), (1.45, 1.18, 0.24)])
     assert_that(corridor_command(route, 0.62, 1.18, 0.0), equal_to((0.24, 0.0)),
                 "the cube kept the approach speed when it entered the next leg")
+
+
+def test_the_three_junction_choices_use_the_same_geometry() -> None:
+    assert_that(
+        [s.fixture for s in trials() if s.name.startswith("tee_")],
+        equal_to(["junction", "junction", "junction"]),
+        "the three choices did not share one T junction",
+    )
+
+
+def test_longer_screen_does_not_change_any_target_commands() -> None:
+    catalog = {s.name: s for s in trials()}
+    assert_that(
+        [catalog[f"screen_{arm}"] for arm in ("left", "right", "hidden")],
+        equal_to([
+            replace(catalog[f"tee_{arm}"], name=f"screen_{arm}", fixture="screened")
+            for arm in ("left", "right", "hidden")
+        ]),
+        "the extended screen did not retain the three original commands",
+    )
+
+
+def test_the_recessed_junction_replays_all_three_commands_on_one_layout() -> None:
+    catalog = {s.name: s for s in trials()}
+    assert_that(
+        [catalog[f"recessed_{arm}"] for arm in ("left", "right", "hidden")],
+        equal_to([
+            replace(catalog[f"tee_{arm}"], name=f"recessed_{arm}", fixture="recessed")
+            for arm in ("left", "right", "hidden")
+        ]),
+        "the recessed T did not retain the three original commands",
+    )

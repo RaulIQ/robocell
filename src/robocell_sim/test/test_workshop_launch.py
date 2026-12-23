@@ -109,7 +109,7 @@ def test_workshop_launch_passes_window_flags_to_the_simulator() -> None:
                     "--interactive-rgbd=$(var interactive_rgbd) "
                     "--robot-yaw=$(var robot_yaw) "
                     "--landmarks=$(var landmarks) --corner=$(var corner) "
-                    "--corridor=$(var corridor)"
+                    "--corridor=$(var corridor) --fixture=$(var fixture)"
                 )
             ]
         ),

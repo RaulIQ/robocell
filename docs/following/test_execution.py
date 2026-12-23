@@ -6,10 +6,12 @@ import pytest
 from geometry_msgs.msg import PoseStamped, TransformStamped, Twist  # type: ignore[import-untyped]
 from hamcrest import assert_that, close_to, equal_to
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]
+from rclpy.clock import Clock
 from robocell_sim.ros.messages import Buffer
 from std_msgs.msg import String
 
 from docs.following.execution import (
+    Audit,
     align,
     collector,
     exposed,
@@ -27,6 +29,7 @@ from docs.following.scenarios import (
     expansion,
     scenarios,
     target_origin,
+    trials,
 )
 
 
@@ -282,4 +285,42 @@ def test_standing_at_the_target_cannot_prove_a_direct_approach() -> None:
         evidence._events["direct_goal"],
         equal_to([]),
         "a stationary goal within the stand-off distance counted as an approach",
+    )
+
+
+def test_occlusion_trials_use_only_the_requested_workshop() -> None:
+    assert_that(
+        [
+            arg for arg in launch(trials()[0], 284, False, slam=True)
+            if arg.startswith(("fixture:=", "corridor:=", "search_timeout:="))
+        ],
+        equal_to(["fixture:=bends", "search_timeout:=16.0"]),
+        "the test did not preserve the production deadline in the selected workshop",
+    )
+
+
+def test_contact_trace_preserves_the_physical_obstacle_name() -> None:
+    trace = []
+    evidence = collector(trials()[0])
+    Audit(evidence, trace, lambda: 0.0, Clock()).contact(String(data="screen"))
+    assert_that(
+        (trace[0]["data"], len(evidence._events["contact"])),
+        equal_to(("screen", 1)),
+        "the physical contact did not reach both the trace and the safety check",
+    )
+
+
+def test_spawn_relative_truth_preserves_the_cube_on_the_offset_layout() -> None:
+    from docs.following.scenarios import robot_origin
+
+    scenario = next(s for s in trials() if s.name == "offset_hidden")
+    evidence = collector(scenario)
+    message = PoseStamped()
+    message.pose.position.x = 1.0
+    message.pose.position.y = 0.46
+    evidence.target(message, robot_origin(scenario))
+    assert_that(
+        evidence._state[0].target,
+        equal_to(Pose(-1.1, -2.2, 0)),
+        "the shifted odometry frame displaced the physical target",
     )

@@ -157,6 +157,8 @@ See the [machine-readable summary](results/summary.json),
 CSV samples and event timestamps remain in `log/follow-174-ros` and are not
 versioned.
 
+See [hidden marker fixtures](trials.md) for controlled turns and junctions.
+
 ## Reacquiring the cube around a corner
 
 With SLAM and Follow active, the robot keeps the past 1.5 seconds of target

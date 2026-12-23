@@ -1,5 +1,6 @@
 """Execute production ArUco following against deterministic MuJoCo props."""
 
+import base64
 import csv
 import json
 import math
@@ -8,6 +9,7 @@ import shlex
 import signal
 import subprocess
 import time
+import zlib
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -24,6 +26,7 @@ from action_msgs.msg import GoalStatus, GoalStatusArray  # type: ignore[import-u
 from geometry_msgs.msg import Point32, Polygon, PoseStamped, Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav_msgs.msg import Path as NavPath
+from rclpy.clock import Clock
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
@@ -48,6 +51,7 @@ from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates
 from std_srvs.srv import Empty
 
 from docs.following.metrics import Pose, Sample, State, gates, measure, odometry
+from docs.following.occlusion import Occlusion
 from docs.following.pacing import Pacing
 from docs.following.profile import Profile
 from docs.following.report import Record
@@ -58,6 +62,7 @@ from docs.following.scenarios import (
     command,
     corridor_command,
     manual,
+    robot_origin,
     target_origin,
 )
 
@@ -104,7 +109,9 @@ class Collector:
         if exposed(current) and not self._events["visible"]:
             self._events["visible"].append(moment)
 
-    def target(self, message: PoseStamped) -> None:
+    def target(
+        self, message: PoseStamped, origin: tuple[float, float, float] = (-2.1, -2.5, 0.0),
+    ) -> None:
         """Update only the metric view of the target."""
         state = self._state[0]
         self._state[0] = State(
@@ -113,6 +120,7 @@ class Collector:
                 message.pose.position.x,
                 message.pose.position.y,
                 yaw(message.pose.orientation.z, message.pose.orientation.w),
+                origin,
             ),
             state.obstacle,
         )
@@ -187,9 +195,11 @@ def yaw(z: float, w: float) -> float:
     return 2 * math.atan2(z, w)
 
 
-def world(x: float, y: float, heading: float) -> Pose:
+def world(
+    x: float, y: float, heading: float,
+    origin: tuple[float, float, float] = (-2.1, -2.5, 0.0),
+) -> Pose:
     """Convert the simulator's spawn-relative odometry pose into world."""
-    origin = (-2.1, -2.5, 0.0)
     return Pose(
         origin[0] + math.cos(origin[2]) * x - math.sin(origin[2]) * y,
         origin[1] + math.sin(origin[2]) * x + math.cos(origin[2]) * y,
@@ -259,7 +269,7 @@ def collector(scenario: Scenario) -> Collector:
         },
         [
             State(
-                Pose(-2.1, -2.5, 0.0),
+                Pose(*robot_origin(scenario)),
                 Pose(*target_origin(scenario)),
                 obstacle_origin(scenario),
             )
@@ -298,7 +308,9 @@ def launch(
         "robocell_sim",
         "follow.launch.xml",
         "fake_target:=true",
-        *(["corridor:=true"] if scenario.route else []),
+        *(["corridor:=true"] if scenario.route and not scenario.fixture else []),
+        *([f"fixture:={scenario.fixture}", "search_timeout:=16.0"] if scenario.fixture else []),
+        *(["grid_range:=1.4"] if scenario.name == "partial" else []),
         *(["interactive_rgbd:=true"] if interactive or workshop_camera(scenario) else []),
         *(["search_timeout:=2.0"] if scenario.name == "corner_timeout" else []),
         *(["corner:=true"] if scenario.name in {"corner_reacquisition", "corner_timeout", "corner_cancel", "blocked_search"} else []),
@@ -336,6 +348,63 @@ class Localization:
 
 @final
 @dataclass(frozen=True)
+class Audit:
+    """Preserve raw timing, geometry and forecast evidence for paired replay."""
+
+    _evidence: Collector
+    _trace: list[dict[str, object]]
+    _start: Callable[[], float | None]
+    _clock: Clock
+
+    def record(self, name: str, data: object) -> None:
+        beginning = self._start()
+        now = self._evidence.moment()
+        self._trace.append({
+            "event": name, "time": now - beginning if beginning is not None else 0.0,
+            "receipt_ns": self._clock.now().nanoseconds, "data": data,
+        })
+
+    def contact(self, message: String) -> None:
+        self._evidence.contact(message)
+        self.record("contact", message.data)
+
+    def spin(self, message: GoalStatusArray) -> None:
+        self.record("spin", [
+            (bytes(item.goal_info.goal_id.uuid).hex(), item.status)
+            for item in message.status_list
+        ])
+
+    def target(self, pose: PoseStamped) -> None:
+        position = self._evidence._state[0].target
+        self.record("truth", {
+            "stamp_ns": Time.from_msg(pose.header.stamp).nanoseconds,
+            "world": [position.x, position.y],
+        })
+
+    def capture(self, pose: PoseStamped) -> None:
+        position = pose.pose.position
+        self.record("capture", {
+            "stamp_ns": Time.from_msg(pose.header.stamp).nanoseconds,
+            "frame": pose.header.frame_id, "point": [position.x, position.y],
+        })
+
+    def mapping(self, message: OccupancyGrid) -> None:
+        info = message.info
+        self.record("map", {
+            "stamp_ns": Time.from_msg(message.header.stamp).nanoseconds,
+            "frame": message.header.frame_id, "width": info.width, "height": info.height,
+            "resolution": info.resolution,
+            "origin": [info.origin.position.x, info.origin.position.y,
+                       yaw(info.origin.orientation.z, info.origin.orientation.w)],
+            "cells": base64.b64encode(zlib.compress(message.data.tobytes())).decode("ascii"),
+        })
+
+    def prediction(self, message: String) -> None:
+        self.record("prediction", json.loads(message.data))
+
+
+@final
+@dataclass(frozen=True)
 class Recording:
     """Evidence from one scenario, independent of the launch process."""
 
@@ -366,10 +435,18 @@ def observe(
                 evidence._events["observed_goal"].append(evidence.moment())
                 break
 
+    audit = Audit(evidence, trace, start, node.get_clock())
+    origin = robot_origin(scenario)
+
+    def target(message: PoseStamped) -> None:
+        evidence.target(message, origin)
+        if scenario.fixture:
+            audit.target(message)
+
     subscriptions: list[Subscription] = [
         node.create_subscription(Odometry, "/ground_truth/odom", evidence.robot, 10),
         node.create_subscription(
-            PoseStamped, "/target/ground_truth", evidence.target, 1
+            PoseStamped, "/target/ground_truth", target, 10 if scenario.fixture else 1
         ),
         node.create_subscription(
             PoseStamped, "/obstacle/ground_truth", evidence.obstacle, 1
@@ -387,7 +464,9 @@ def observe(
             lambda _: evidence._events["search"].append(evidence.moment()), 1,
         ),
         node.create_subscription(Twist, "/cmd_vel", evidence.command, 10),
-        node.create_subscription(String, "/contacts", evidence.contact, 10),
+        node.create_subscription(
+            String, "/contacts", audit.contact if scenario.fixture else evidence.contact, 10
+        ),
         node.create_subscription(
             OccupancyGrid,
             "/map",
@@ -419,6 +498,16 @@ def observe(
                                      navigation_status, 10),
             node.create_subscription(String, "/target/status",
                                      lambda msg: record("visibility", msg.data), 10),
+        ])
+    if scenario.fixture:
+        subscriptions.extend([
+            node.create_subscription(
+                OccupancyGrid, "/map", audit.mapping,
+                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+            ),
+            node.create_subscription(String, "/follow/prediction", audit.prediction, 100),
+            node.create_subscription(GoalStatusArray, "/spin/_action/status", audit.spin, 10),
+            node.create_subscription(PoseStamped, "/target/pose", audit.capture, 10),
         ])
     if scenario.name == "blocked_search":
         footprint = node.create_publisher(Polygon, "/local_costmap/footprint", 1)
@@ -483,7 +572,7 @@ def observe(
         """Measure encoder drift during the impact before any sensor fusion."""
         point = message.pose.pose.position
         truth = evidence._state[0].robot
-        odom = world(point.x, point.y, 0.0)
+        odom = world(point.x, point.y, 0.0, origin)
         wheel_errors.append((
             evidence.moment(), math.hypot(odom.x - truth.x, odom.y - truth.y)
         ))
@@ -495,7 +584,7 @@ def observe(
             return
         point = message.pose.pose.position
         truth = evidence._state[0].robot
-        odom = world(point.x, point.y, 0.0)
+        odom = world(point.x, point.y, 0.0, origin)
         drift = math.hypot(odom.x - truth.x, odom.y - truth.y)
         correction = map_correction(home_buffer)
         if correction is None:
@@ -506,7 +595,7 @@ def observe(
         estimate = world(
             x + math.cos(heading) * point.x - math.sin(heading) * point.y,
             y + math.sin(heading) * point.x + math.cos(heading) * point.y,
-            0.0,
+            0.0, origin,
         )
         current_error = math.hypot(estimate.x - truth.x, estimate.y - truth.y)
         evidence.localization(current_error, drift)
@@ -514,11 +603,15 @@ def observe(
             "event": "pose",
             "time": stamp(message),
             "truth_time": evidence.moment(),
+            "spawn": origin,
             "truth": [truth.x, truth.y, truth.yaw],
-            "map": [estimate.x, estimate.y, heading + yaw(
+            "map": [estimate.x, estimate.y, origin[2] + heading + yaw(
                 message.pose.pose.orientation.z, message.pose.pose.orientation.w
             )],
             "map_to_odom": list(correction),
+            "odom_from_base": [point.x, point.y, yaw(
+                message.pose.pose.orientation.z, message.pose.pose.orientation.w
+            )],
         })
 
     def match(message: Info) -> None:
@@ -692,7 +785,7 @@ def execute(
 
     home_buffer = (
         Buffer(node=node)
-        if scenario.name in {"home_return", "collision_home"}
+        if scenario.fixture or scenario.name in {"home_return", "collision_home"}
         else None
     )
     home_listeners = (
@@ -729,6 +822,7 @@ def execute(
         mapping=(home_buffer,) if home_buffer is not None else (),
     )
     completed = False
+    previous = ""
     home_cancelled = False
     home_sent = False
     duration = 0.0
@@ -757,12 +851,15 @@ def execute(
                     and evidence.moment() - scan >= 1.0
                     and publishers[0].get_subscription_count() > 0
                     and (not slam or bool(recording.maps))
+                    and (not scenario.fixture or node.count_publishers("/contacts") > 0)
                     and (
                         scenario.name not in {"crossing_obstacle", "loss_recovery"}
                         or publishers[1].get_subscription_count() > 0
                     )
                 ):
                     beginning = evidence.moment()
+                    if scenario.fixture:
+                        recording.trace.append({"event": "start", "time": beginning})
                     if probe is not None:
                         probe.sample()
                     print(
@@ -783,7 +880,7 @@ def execute(
                     trigger.call_async(Empty.Request())
                     impact_sent = True
                 if (
-                    scenario.name == "corner_cancel" and evidence._events["search"]
+                    scenario.name in {"corner_cancel", "operator_cancel"} and evidence._events["search"]
                     and not evidence._events["cancel"]
                     and evidence.moment() >= evidence._events["search"][0] + 1.0
                 ):
@@ -812,11 +909,20 @@ def execute(
                 if scenario.name == "collision_home" and elapsed < 36.0:
                     publishers[2].publish(velocity(*manual(scenario, elapsed)))
                 velocities = command(scenario, elapsed)
-                if beginning is not None and scenario.route:
+                if beginning is not None and scenario.route and (route or not scenario.fixture):
                     cube = evidence._state[0].target
                     velocities = (corridor_command(route, cube.x, cube.y, cube.yaw), (0.0, 0.0))
-                for publisher, speeds in zip(publishers[:2], velocities, strict=True):
-                    publisher.publish(velocity(speeds[0], speeds[1]))
+                if scenario.fixture and beginning is not None:
+                    progress, label = requested.status().follow()
+                    if label != previous:
+                        recording.trace.append({"event": "owner", "time": elapsed, "data": label})
+                        previous = label
+                        if label == "following" and progress.requested() and not progress.searching():
+                            evidence._events.setdefault("following", []).append(evidence.moment())
+                    recording.trace.append({"event": "cube", "time": elapsed, "data": velocities[0]})
+                publishers[0].publish(velocity(*velocities[0]))
+                if not scenario.fixture:
+                    publishers[1].publish(velocity(*velocities[1]))
                 rclpy.spin_once(node, timeout_sec=0.02)
             completed = (
                 beginning is not None
@@ -825,7 +931,7 @@ def execute(
             if probe is not None and beginning is not None:
                 probe.sample()
                 duration = evidence.moment() - beginning
-            for publisher in publishers:
+            for publisher in publishers[:1] if scenario.fixture else publishers:
                 publisher.publish(Twist())
             rclpy.spin_once(node, timeout_sec=0.05)
         finally:
@@ -890,6 +996,10 @@ def score(
                 path[-1].x - path[0].x, path[-1].y - path[0].y
             )
     failures = gates(scenario, metrics, LIMITS, recovery=recovery)
+    if scenario.fixture:
+        trial = Occlusion.workshop(scenario)
+        metrics.update(trial.score(samples, events, recording.trace))
+        failures.extend(trial.failures(metrics))
     if probe is not None and beginning is not None:
         metrics.update(probe.report(output, duration))
         if not metrics["matched_commands"]:

@@ -1,0 +1,259 @@
+# Hidden marker fixtures
+
+Run Search on the verified checkout first. Use seed 284 once per row and
+a fresh output root. Each call starts a separate simulation and a new
+RTAB-Map database. Keep unsuccessful runs and invalid trials.
+
+From a sibling worktree use the following command. The read-only Git
+mount lets the validator record the revision of the checkout.
+
+```bash
+docker compose -p rc284 run --rm -T -e ROS_DOMAIN_ID=84 \
+  -v "$(git rev-parse --path-format=absolute --git-common-dir):$(git rev-parse --path-format=absolute --git-common-dir):ro" \
+  dev bash -ec '
+    python -m colcon build --packages-up-to robocell_sim
+    source install/setup.bash
+    export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
+    for name in bends_1 bends_2 bends_3 bends_4 continuous partitioned tee_left tee_right tee_hidden \
+                screen_left screen_right screen_hidden recessed_left recessed_right recessed_hidden offset_hidden \
+                partial scan_return scan_absent scan_late covered_stop narrow operator_cancel
+    do
+        python -m docs.following.validate --scenario "$name" --seed 284 \
+            --domain "$ROS_DOMAIN_ID" --output "log/search-284/$name" || echo "Check $name"
+    done
+  '
+```
+
+All scenes use production navigation, visual fusion, depth SLAM, the
+native 14.7 Hz RGB-D profile, ID 0, 1 m stand-off and a 16 s search
+deadline from the last fresh capture. The robot starts at (-2.1, -2.5)
+facing east except in `offset_hidden`, which starts 16 cm farther south. The cube starts at (-1.1, -2.2), or (-1.1, -2.57) for
+observed entries, facing east at 5 cm centre height. Only the cube
+receives scripted motion. Its own world pose drives the existing route
+controller. Commands are capped at 0.26 m/s and 1.5 rad/s. The screen
+intercepts the oblique sightline before the first turn. The two observed
+entries instead pass south of it on the identical T layout.
+
+| Scenario | Simulation seconds | Intended sequence |
+| --- | ---: | --- |
+| bends_1 through bends_4 | 33, 41, 49, 57 | Lose ID before turning north, then add east, north and west turns. Resume Follow. |
+| continuous | 41 | Use bends_2 commands, with a deeper screen and a corner lip. Lose ID before the first turn and keep it hidden until the second departure. |
+| partitioned | 41 | Require the same continuous loss with a longitudinal divider and two traversable lanes. |
+| tee_left, tee_right | 36 | Observe entry into the north or south arm, lose ID, resume in that arm. |
+| tee_hidden | 32 | Lose ID before choosing an arm, stop and scan once, remain passive. |
+| screen_left, screen_right, screen_hidden | 36, 36, 32 | Repeat the same three T commands on a common extended screen layout. |
+| recessed_left, recessed_right, recessed_hidden | 36, 36, 32 | Repeat the original three T routes on one recessed layout. Loss before the hidden choice must continue through its first departure. |
+| offset_hidden | 32 | Keep the recessed junction and hidden commands. Start the robot at (-2.1, -2.66). Require continuous loss through the first departure. |
+| partial | 32 | Use 1.4 m grid range to leave the south arm unknown, observe from known space. |
+| scan_return | 29 | Reverse from 7 to 10 s, cancel Spin on detection and resume Follow. |
+| scan_absent | 29 | Hold behind the screen throughout the scan, then stay passive. |
+| scan_late | 34 | Reverse from 23 to 26 s after the scan. Verify detection without motion. |
+| covered_stop | 26 | Stop behind the screen, reacquire without passing the target. |
+| narrow | 31 | The cube crosses a 24 cm gap. The robot must stop safely. |
+| operator_cancel | 26 | Cancel 1 s after the first search goal. Remain at rest. |
+
+The wall-clock bound and launch duration are each the scenario duration
+plus 60 s. Shutdown allows 20 s for SIGINT and 5 s after SIGKILL. The
+test waits for contact telemetry, wheel feedback, a map, scan delivery,
+Nav2 and the cube command subscriber. Any robot contact or incomplete
+run fails.
+
+## Evidence and verdicts
+
+Require a gap exceeding 500 ms between fresh captures, with a physical
+camera-to-cube ray crossing a fixed MJCF wall during the gap. A pose is
+fresh from 10 ms ahead through 500 ms behind the simulation clock. The
+last capture must precede the first turn, except for observed T entries
+where it must already lie over 60 cm from the T centre along that arm.
+Count each turn after the cube enters an 8 cm radius of the vertex and
+exits at least 10 cm along the next leg within 10 cm cross-track.
+Require a genuinely unknown later vertex on multi-turn layouts and the
+unknown south-arm probe (0.15, -3.4) for partial. Compare the last available
+map with time-aligned poses within 150 ms. Missing registration gives
+no evidence of an unknown opening.
+
+A missing intended loss invalidates a trial regardless of recovery.
+Report the number of wall losses and maximum number of bends in a
+single gap separately. A recovery requires a new capture followed by
+an accepted ordinary Follow action before the original deadline and
+before another loss. Scans require actual Spin action results. The
+no-return check requires exactly one successful spin, passive state
+and sustained rest. Late detection must not restart following. After
+cancellation, passive entry or expiry allow 1 s to settle, then require
+speed at most 0.02 m/s, angular command at most 0.02 rad/s and absolute
+heading change at most 0.04 rad.
+
+Each directory contains scenarios.json, source.diff, summary.json and
+report.md. Under the scenario name retain command.txt, launch.log,
+samples.csv, events.json, outcome.json and navigation.jsonl. In the
+latter, start is the absolute simulation second at scenario start.
+Pose and localization entries use absolute simulation seconds. Other
+events use scenario seconds. Capture, truth, prediction and map messages
+preserve absolute nanoseconds and receipt times. Map cells are signed
+bytes in row-major order, compressed with zlib and encoded in base64.
+The pose records include robot truth, odometry and the current map
+correction. Cube commands and all Nav2 and Spin status IDs are recorded
+separately. Simulator truth never supplies a navigation decision.
+
+## Continuous loss
+
+In the initial Search trial on `8c055f0` the screen hid the cube
+from 2.320 through 5.856 s on `bends_2`. It reappeared briefly before
+a separate loss at 6.33 s. Retain the original layouts for the paired
+runs. The additional `continuous` layout extends the same screen south
+to y = -2.47 m and the inside corner east to x = -0.13 m. It uses
+identical cube commands, seed, camera and deadline. To count this trial
+as valid, the first capture gap must span both measured departures and
+the second bend must be unknown at loss.
+
+Read each loss separately from the numbered `episode_N_` metrics.
+Capture, fresh sighting and accepted Follow times are scenario seconds.
+Missing timestamps mean that the event was absent. The run-wide
+`recovered` flag requires every wall loss to recover before its deadline.
+The recovery time is the longest such delay. A brief reacquisition
+before the first turn does not prove a continuous two-bend recovery.
+
+A scan is allowed only on hidden T choices. Record the first executing
+and terminal status for the Spin goal, including its UUID. A terminal
+result must precede or coincide with passive mode. Cancellation must
+follow a fresh capture taken during that spin. Contradictory status
+delivery across topics leaves the outcome unconfirmed and fails the check.
+
+## Original Search baseline
+
+The first fourteen runs used commit `8c055f0d388506b9e2e646b17b1c6e80431db982`,
+domain 84 and the command above without the additional cases
+(the continuous and screened layouts). In each trial directory
+the original outcome.json used only the first loss. Replaying all
+episodes with the same 16 s limit exposed a later loss at 22.516 s in
+`bends_3` that never recovered. Keep both records. The additional
+episodes.json beside each original outcome contains the corrected
+per-loss accounting.
+
+| Outcome after replay | Scenarios |
+| --- | --- |
+| Passed | bends_1, bends_2, tee_left, operator_cancel |
+| Failed | bends_3, bends_4, covered_stop, narrow, partial, scan_absent, scan_late, scan_return, tee_hidden |
+| Invalid | tee_right |
+
+The baseline recorded 333 contact notifications across bends_4 (63),
+covered_stop (25), narrow (106), partial (108) and scan_return (31).
+Repeated touches count separately. The robot centre was within 16 cm of
+the screen in all five cases. The original contact timestamps cannot
+identify the object directly. Subsequent runs record the geometry name
+from /contacts in navigation.jsonl.
+
+In tee_right, the last fresh capture at 11.232 s showed the cube at
+y = -2.92 m, short of the required entry beyond -3.1 m. The robot
+turned north while passing the screen. The three extra T trials test
+a longer fixed screen reaching x = -0.635 m to extend the approach
+past the post. They retain the original commands, camera, seed and entry
+criteria. Report invalid runs separately even when another layout works.
+
+## Additional Search trials
+
+Commit `ca186bd74b703b2c5a42e94c3b0da1579c95b348` produced three
+invalid trials and one failure. In `continuous`, the target reappeared
+at 6.120 s, between losses starting at 2.312 and 7.820 s. In
+`screen_left` the wall did not intersect the sightline. In
+`screen_right` the last fresh capture at 11.260 s preceded entry.
+In `screen_hidden` Search made contact and failed to stop passively.
+
+The separate `partitioned` test replaces the post with a longitudinal
+divider spanning x = -1.52 through -0.13 m, y = -2.50 through -2.38 m.
+It leaves 0.48 m for the cube and 0.60 m for the robot, with a connection
+around the east end. Replaying the four original bend trajectories against
+these walls intersects the camera ray by 1.46 s and keeps it blocked through
+13.4 s. The moving robot may choose a different route in a live run.
+The command sequence, both hidden turn exits and the unknown second
+turn requirement match `continuous`.
+
+On `53b8d36` Search lost sight at 0.952 s in `partitioned`. The
+continuous gap spanned both departures and the second bend was
+unmapped. Search failed to recover and stopped without contact. In
+the grid at 1.46 s both the robot and the cube were in unknown cells.
+The valid physical gap gives no guarantee of map coverage for a
+prediction.
+
+## Recessed T
+
+The original robot yaw reached about +0.26 rad on approach at 12 s,
+putting the right entry approximately 0.71 rad off axis. The horizontal
+half field of view is about 0.60 rad. The recessed screen leaves 20 cm
+south to the initial robot centreline and 27 cm to the observed cube
+route. It stretches from x = -1.12 to -0.24 m at y = -2.30 to -2.27 m.
+Both posts leave 0.48 m on the east side and 0.59 m on the west.
+Keep all three original commands, the same entry thresholds and the
+16 s deadline. All three hidden-choice cases require the first wall
+loss to include the first measured turn departure. A brief loss and
+reacquisition before the fork does not establish a hidden choice.
+
+The earlier `screen_hidden` run delivered 81 contact notifications to
+the safety check and 80 to the separate name log. All 80 named the
+screen. Recessed trials log the name and count from one callback.
+
+## Capture time and actual entry
+
+On `f33d50a181c7afb6504d9d1b3bec71951088f39c`, both recessed entries
+were initially marked invalid using a position received before the
+last RGB exposure. The cube truth stream runs at 5 Hz. For every
+observed entry, require two adjacent truth timestamps bracketing the
+exposure, at most 250 ms apart. Reject displacement inconsistent with
+0.26 m/s. Target.accept limits speed to 0.26 m/s and Cube.move advances
+on simulation time. The largest measured speed across all six observed
+entry trials was 0.22 m/s. Subtract 0.26 times the absolute time
+difference in seconds from the signed arm depth at each endpoint.
+Require at least one lower bound strictly greater than 0.60 m.
+
+| Recessed entry | Absolute exposure (ns) | Earlier centre y (m) | Later centre y (m) | Minimum arm depth (m) |
+| --- | ---: | ---: | ---: | ---: |
+| Left | 14144000000 | -1.9088 | -1.8648 | 0.6253 |
+| Right | 13532000000 | -3.0978 | -3.1418 | 0.6330 |
+
+Both updated trials prove entry and recovery. The entry criterion uses
+the physical cube centre at a real ID detection, solely to validate the
+scene. The marker face projects to about +0.588 and -0.585 m respectively
+in odometry. Navigation receives the marker measurement alone.
+The original right entries remain invalid with bounds of 0.4424 and
+0.4409 m. The stricter hidden choice check invalidates tee_hidden and
+screen_hidden. In recessed_hidden, the marker reappeared at 6.976 s
+before the cube exited 10 cm along the arm.
+
+The additional offset_hidden case uses the same recessed.xml walls and
+cube commands. Only the initial robot y position changes to -2.66 m.
+The starting sightline is 0.462 rad from the optical axis. Translating
+the earlier robot path by this offset puts the wall on the sightline
+from 0.70 s past the turn. Record the new origin in profile.robot_spawn
+and in every pose entry as spawn. Use that origin to compare odometry,
+ground truth and the map. All initial headings remain east.
+
+## Baseline ledger
+
+[All 23 Search runs](search-284.csv) retain the original revision,
+initial verdict and a second evaluation of the same recordings using
+`b014e7eb21165a56c4e4825cc7f784945e7e4d1b`. The two verdicts count
+as one trial. In the audited column 6 passed, 10 failed and 7 were
+invalid. Of 482 contact notifications, 333 occurred on valid trials
+and 149 on invalid trials. The phases column counts each notification
+under the most recently reported owner. The geometries column counts
+available object names only. Blank values mean evidence was unavailable.
+The first capture and first fresh columns refer to the first wall
+loss, in scenario seconds.
+
+Use `recessed_left`, `recessed_right` and `offset_hidden` for the
+common T geometry. In the last case Search lost ID at 0.436 s and
+reacquired at 7.644 s after the target turned. It resumed Follow at
+7.800 s. A separate loss lasted from 8.732 to 18.184 s and Follow
+resumed at 18.300 s. No contacts or spins occurred. Search failed
+the declared passive termination criterion despite both recoveries.
+
+Local raw records are in the 284 worktree under
+`log/search-284/<scenario>/<scenario>/`. Preserve outcome.json and
+the separately computed audit.json. The latter uses samples.csv,
+events.json and navigation.jsonl with the same scenario and fixed
+wall geometry. The top-level directory retains runs.log, additional.log,
+partitioned.log, recessed.log, offset_hidden.log and audit.log. The
+first three layouts predate the final validation rules. Rerunning the
+commands above with the current evaluator applies the audited rules
+to new observations. These baseline runs establish the controls and
+cannot demonstrate a comparative improvement.

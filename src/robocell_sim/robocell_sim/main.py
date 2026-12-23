@@ -81,6 +81,21 @@ class _Options:
     def __call__(self) -> Namespace:
         """Validate simulator options."""
         arguments = self._arguments
+        arguments.add_argument(
+            "--fixture",
+            choices=(
+                "workshop",
+                "bends",
+                "junction",
+                "blocked",
+                "continuous",
+                "offset",
+                "partitioned",
+                "recessed",
+                "screened",
+            ),
+            default="workshop",
+        )
         for name, description in (
             (
                 "interactive-rgbd",
@@ -321,7 +336,7 @@ def main() -> None:
         _corridor=options.corridor == "true",
         _corner=options.corner == "true",
         _landmarks=options.landmarks == "true",
-    )(options.robot_yaw)
+    )(options.robot_yaw, options.fixture)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     width, height = model.cam_resolution[model.camera("camera_rgb").id]
     color = (

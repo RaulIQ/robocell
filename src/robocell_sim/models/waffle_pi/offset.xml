@@ -1,0 +1,6 @@
+<mujoco model="recessed junction with southern start">
+  <include file="recessed.xml"/>
+  <keyframe>
+    <key name="offset" qpos="-2.1 -2.66 0.01 0.7071068 0 0 0.7071068 0 0"/>
+  </keyframe>
+</mujoco>
