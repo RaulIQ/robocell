@@ -14,12 +14,18 @@ class Overlooking(Protocol):
         """Trace one free component under the robot footprint."""
         ...
 
-    def observe(self, trail: Cells, reached: Region) -> Choice:
+    def observe(
+        self, trail: Cells, reached: Region, *, approach: bool = False
+    ) -> Choice:
         """Keep enough separation to retry rejected viewpoints."""
         ...
 
-    def ahead(self, trail: Cells, point: Cell) -> bool:
-        """Restrict the visible opening to the observed direction."""
+    def focus(self, point: Cell, trail: Cells, reached: Region) -> Cells:
+        """Face the visible part of a single forward boundary."""
+        ...
+
+    def approach(self, trail: Cells, reached: Region) -> Cells:
+        """Stay before the entered arm when the capture lacks clearance."""
         ...
 
     def views(self, trail: Cells, reached: Region) -> Cells:
