@@ -1,6 +1,7 @@
 """Recent motion of the observed marker in odometry."""
 
 from dataclasses import dataclass
+from itertools import pairwise
 from math import dist, hypot, isfinite
 from typing import final, override
 
@@ -53,9 +54,37 @@ class Motion(Estimating):
         samples = self.recent()
         if not samples:
             return 0.0, 0.0
-        stamp, (x, y) = samples[-1]
+        velocity = _Fit(samples)()
+        if not any(velocity):
+            end = self._history[-1][0]
+            _, index = max(
+                (dist(previous, current), i)
+                for i, ((_, previous), (time, current)) in enumerate(
+                    pairwise(self._history), 1
+                )
+                if end - time < _MIN_SPAN
+            )
+            previous = _Fit(Motion(self._history[:index]).recent())()
+            if _Shift(self._history[index - 1 :], previous)():
+                velocity = previous
+        return velocity
+
+
+@final
+@dataclass(frozen=True)
+class _Fit:
+    """Fit a constant velocity anchored to the last observed position."""
+
+    _samples: History
+
+    def __call__(self) -> Point:
+        """Reject a fit that contradicts an individual capture."""
+        if not self._samples:
+            return 0.0, 0.0
+        stamp, (x, y) = self._samples[-1]
         offsets = tuple(
-            ((stamp - time) / 1e9, x - px, y - py) for time, (px, py) in samples
+            ((stamp - time) / 1e9, x - px, y - py)
+            for time, (px, py) in self._samples
         )
         scale = sum(t * t for t, _, _ in offsets)
         vx = sum(t * dx for t, dx, _ in offsets) / scale
@@ -65,3 +94,37 @@ class Motion(Estimating):
             for t, dx, dy in offsets
         )
         return (vx, vy) if reliable else (0.0, 0.0)
+
+
+@final
+@dataclass(frozen=True)
+class _Shift:
+    """Check whether motion continues after one abrupt observation offset."""
+
+    _samples: History
+    _velocity: Point
+
+    def __call__(self) -> bool:
+        """Require distinct forward travel around a persistent offset."""
+        (start, (x, y)), (_, anchor) = self._samples[:2]
+        vx, vy = self._velocity
+        offsets = tuple(
+            (
+                px - x - vx * ((time - start) / 1e9),
+                py - y - vy * ((time - start) / 1e9),
+            )
+            for time, (px, py) in self._samples[1:]
+        )
+        return (
+            0 < self._samples[-1][0] - start < _MIN_SPAN
+            and dist(anchor, self._samples[-1][1]) > _MAX_ERROR
+            and all(
+                _MAX_ERROR < hypot(*point) < _MIN_TRAVEL for point in offsets
+            )
+            and all(dist(offsets[0], point) <= _MAX_ERROR for point in offsets)
+            and all(
+                (bx - ax) * vx + (by - ay) * vy
+                > abs((by - ay) * vx - (bx - ax) * vy)
+                for (_, (ax, ay)), (_, (bx, by)) in pairwise(self._samples[1:])
+            )
+        )
