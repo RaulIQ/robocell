@@ -26,6 +26,30 @@ _OPENING = 0.3
 
 @final
 @dataclass(frozen=True)
+class _Cut:
+    """An entrance must separate the sighting from the floor just behind it."""
+
+    _cells: Sequence[int]
+    _width: int
+    _spacing: float
+    _axis: Callable[[float, float], Cell]
+
+    def __call__(self, section: Region, depth: float) -> bool:
+        """Reject a short bypass around a local obstruction."""
+        barrier = frozenset(y * self._width + x for x, y in section)
+        floor = Floor(self._cells, self._width, barrier)
+        start = self._axis(0, 0)
+        if floor.unknown(start) or not floor.clear(start, start):
+            return False
+        behind = self._axis(
+            -max(depth, self._spacing * 2) - 1.5 * self._spacing, 0
+        )
+        walk = floor.reachable(start, ceil(1.5 / self._spacing))
+        return behind not in (cell for cell, _ in islice(walk, _BUDGET))
+
+
+@final
+@dataclass(frozen=True)
 class Passages(Surveying):
     """Survey known floor ahead of the observed entrance."""
 
@@ -45,8 +69,13 @@ class Passages(Surveying):
         entrance = self.entrance(start, trail)
         barrier = frozenset(y * self._width + x for x, y in entrance)
         floor = Floor(self._cells, self._width, barrier)
-        if floor.unknown(start) or not floor.clear(start, start):
-            return (), (), "unknown" if floor.unknown(start) else "blocked", 0
+        if not entrance:
+            return (
+                (),
+                (),
+                "unknown" if floor.clear(start, start) else "blocked",
+                0,
+            )
         return self.inspect(floor, start, entrance)
 
     @override
@@ -78,16 +107,24 @@ class Passages(Surveying):
         length = hypot(*direction)
         corridor = Corridor(start, direction, length * self._spacing)
         step = self._spacing * length / max(map(abs, direction))
+        cut = _Cut(self._cells, self._width, self._spacing, corridor)
         sections = (
-            frozenset(
-                cell
-                for sign in (-1, 1)
-                for cell in self.side(corridor, sign * step, depth)
+            (
+                frozenset(
+                    cell
+                    for sign in (-1, 1)
+                    for cell in self.side(corridor, sign * step, depth)
+                ),
+                depth,
             )
             for depth in (0.25, 0.6)
         )
         return min(
-            (section for section in sections if section),
+            (
+                section
+                for section, depth in sections
+                if section and cut(section, depth)
+            ),
             key=len,
             default=frozenset(),
         )
