@@ -62,6 +62,7 @@ from docs.following.scenarios import (
     command,
     corridor_command,
     manual,
+    robot_origin,
     target_origin,
 )
 
@@ -108,7 +109,9 @@ class Collector:
         if exposed(current) and not self._events["visible"]:
             self._events["visible"].append(moment)
 
-    def target(self, message: PoseStamped) -> None:
+    def target(
+        self, message: PoseStamped, origin: tuple[float, float, float] = (-2.1, -2.5, 0.0),
+    ) -> None:
         """Update only the metric view of the target."""
         state = self._state[0]
         self._state[0] = State(
@@ -117,6 +120,7 @@ class Collector:
                 message.pose.position.x,
                 message.pose.position.y,
                 yaw(message.pose.orientation.z, message.pose.orientation.w),
+                origin,
             ),
             state.obstacle,
         )
@@ -191,9 +195,11 @@ def yaw(z: float, w: float) -> float:
     return 2 * math.atan2(z, w)
 
 
-def world(x: float, y: float, heading: float) -> Pose:
+def world(
+    x: float, y: float, heading: float,
+    origin: tuple[float, float, float] = (-2.1, -2.5, 0.0),
+) -> Pose:
     """Convert the simulator's spawn-relative odometry pose into world."""
-    origin = (-2.1, -2.5, 0.0)
     return Pose(
         origin[0] + math.cos(origin[2]) * x - math.sin(origin[2]) * y,
         origin[1] + math.sin(origin[2]) * x + math.cos(origin[2]) * y,
@@ -263,7 +269,7 @@ def collector(scenario: Scenario) -> Collector:
         },
         [
             State(
-                Pose(-2.1, -2.5, 0.0),
+                Pose(*robot_origin(scenario)),
                 Pose(*target_origin(scenario)),
                 obstacle_origin(scenario),
             )
@@ -369,10 +375,10 @@ class Audit:
         ])
 
     def target(self, pose: PoseStamped) -> None:
-        position = pose.pose.position
+        position = self._evidence._state[0].target
         self.record("truth", {
             "stamp_ns": Time.from_msg(pose.header.stamp).nanoseconds,
-            "world": [position.x - 2.1, position.y - 2.5],
+            "world": [position.x, position.y],
         })
 
     def capture(self, pose: PoseStamped) -> None:
@@ -430,10 +436,17 @@ def observe(
                 break
 
     audit = Audit(evidence, trace, start, node.get_clock())
+    origin = robot_origin(scenario)
+
+    def target(message: PoseStamped) -> None:
+        evidence.target(message, origin)
+        if scenario.fixture:
+            audit.target(message)
+
     subscriptions: list[Subscription] = [
         node.create_subscription(Odometry, "/ground_truth/odom", evidence.robot, 10),
         node.create_subscription(
-            PoseStamped, "/target/ground_truth", evidence.target, 1
+            PoseStamped, "/target/ground_truth", target, 10 if scenario.fixture else 1
         ),
         node.create_subscription(
             PoseStamped, "/obstacle/ground_truth", evidence.obstacle, 1
@@ -494,7 +507,6 @@ def observe(
             ),
             node.create_subscription(String, "/follow/prediction", audit.prediction, 100),
             node.create_subscription(GoalStatusArray, "/spin/_action/status", audit.spin, 10),
-            node.create_subscription(PoseStamped, "/target/ground_truth", audit.target, 10),
             node.create_subscription(PoseStamped, "/target/pose", audit.capture, 10),
         ])
     if scenario.name == "blocked_search":
@@ -560,7 +572,7 @@ def observe(
         """Measure encoder drift during the impact before any sensor fusion."""
         point = message.pose.pose.position
         truth = evidence._state[0].robot
-        odom = world(point.x, point.y, 0.0)
+        odom = world(point.x, point.y, 0.0, origin)
         wheel_errors.append((
             evidence.moment(), math.hypot(odom.x - truth.x, odom.y - truth.y)
         ))
@@ -572,7 +584,7 @@ def observe(
             return
         point = message.pose.pose.position
         truth = evidence._state[0].robot
-        odom = world(point.x, point.y, 0.0)
+        odom = world(point.x, point.y, 0.0, origin)
         drift = math.hypot(odom.x - truth.x, odom.y - truth.y)
         correction = map_correction(home_buffer)
         if correction is None:
@@ -583,7 +595,7 @@ def observe(
         estimate = world(
             x + math.cos(heading) * point.x - math.sin(heading) * point.y,
             y + math.sin(heading) * point.x + math.cos(heading) * point.y,
-            0.0,
+            0.0, origin,
         )
         current_error = math.hypot(estimate.x - truth.x, estimate.y - truth.y)
         evidence.localization(current_error, drift)
@@ -591,8 +603,9 @@ def observe(
             "event": "pose",
             "time": stamp(message),
             "truth_time": evidence.moment(),
+            "spawn": origin,
             "truth": [truth.x, truth.y, truth.yaw],
-            "map": [estimate.x, estimate.y, heading + yaw(
+            "map": [estimate.x, estimate.y, origin[2] + heading + yaw(
                 message.pose.pose.orientation.z, message.pose.pose.orientation.w
             )],
             "map_to_odom": list(correction),

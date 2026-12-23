@@ -15,7 +15,7 @@ docker compose -p rc284 run --rm -T -e ROS_DOMAIN_ID=84 \
     source install/setup.bash
     export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
     for name in bends_1 bends_2 bends_3 bends_4 continuous partitioned tee_left tee_right tee_hidden \
-                screen_left screen_right screen_hidden recessed_left recessed_right recessed_hidden \
+                screen_left screen_right screen_hidden recessed_left recessed_right recessed_hidden offset_hidden \
                 partial scan_return scan_absent scan_late covered_stop narrow operator_cancel
     do
         python -m docs.following.validate --scenario "$name" --seed 284 \
@@ -27,7 +27,7 @@ docker compose -p rc284 run --rm -T -e ROS_DOMAIN_ID=84 \
 All scenes use production navigation, visual fusion, depth SLAM, the
 native 14.7 Hz RGB-D profile, ID 0, 1 m stand-off and a 16 s search
 deadline from the last fresh capture. The robot starts at (-2.1, -2.5)
-facing east. The cube starts at (-1.1, -2.2), or (-1.1, -2.57) for
+facing east except in `offset_hidden`, which starts 16 cm farther south. The cube starts at (-1.1, -2.2), or (-1.1, -2.57) for
 observed entries, facing east at 5 cm centre height. Only the cube
 receives scripted motion. Its own world pose drives the existing route
 controller. Commands are capped at 0.26 m/s and 1.5 rad/s. The screen
@@ -43,6 +43,7 @@ entries instead pass south of it on the identical T layout.
 | tee_hidden | 32 | Lose ID before choosing an arm, stop and scan once, remain passive. |
 | screen_left, screen_right, screen_hidden | 36, 36, 32 | Repeat the same three T commands on a common extended screen layout. |
 | recessed_left, recessed_right, recessed_hidden | 36, 36, 32 | Repeat the original three T routes on one recessed layout. Loss before the hidden choice must continue through its first departure. |
+| offset_hidden | 32 | Keep the recessed junction and hidden commands. Start the robot at (-2.1, -2.66). Require continuous loss through the first departure. |
 | partial | 32 | Use 1.4 m grid range to leave the south arm unknown, observe from known space. |
 | scan_return | 29 | Reverse from 7 to 10 s, cancel Spin on detection and resume Follow. |
 | scan_absent | 29 | Hold behind the screen throughout the scan, then stay passive. |
@@ -190,3 +191,38 @@ reacquisition before the fork does not establish a hidden choice.
 The earlier `screen_hidden` run delivered 81 contact notifications to
 the safety check and 80 to the separate name log. All 80 named the
 screen. Recessed trials log the name and count from one callback.
+
+## Capture time and actual entry
+
+On `f33d50a181c7afb6504d9d1b3bec71951088f39c`, both recessed entries
+were initially marked invalid using a position received before the
+last RGB exposure. The cube truth stream runs at 5 Hz. For every
+observed entry, require two adjacent truth timestamps bracketing the
+exposure, at most 250 ms apart. Reject displacement inconsistent with
+0.26 m/s. Target.accept limits speed to 0.26 m/s and Cube.move advances
+on simulation time. The largest measured speed across all six observed
+entry trials was 0.22 m/s. Subtract 0.26 times the absolute time
+difference in seconds from the signed arm depth at each endpoint.
+Require at least one lower bound strictly greater than 0.60 m.
+
+| Recessed entry | Absolute exposure (ns) | Earlier centre y (m) | Later centre y (m) | Minimum arm depth (m) |
+| --- | ---: | ---: | ---: | ---: |
+| Left | 14144000000 | -1.9088 | -1.8648 | 0.6253 |
+| Right | 13532000000 | -3.0978 | -3.1418 | 0.6330 |
+
+Both updated trials prove entry and recovery. The entry criterion uses
+the physical cube centre at a real ID detection, solely to validate the
+scene. The marker face projects to about +0.588 and -0.585 m respectively
+in odometry. Navigation receives the marker measurement alone.
+The original right entries remain invalid with bounds of 0.4424 and
+0.4409 m. The stricter hidden choice check invalidates tee_hidden and
+screen_hidden. In recessed_hidden, the marker reappeared at 6.976 s
+before the cube exited 10 cm along the arm.
+
+The additional offset_hidden case uses the same recessed.xml walls and
+cube commands. Only the initial robot y position changes to -2.66 m.
+The starting sightline is 0.462 rad from the optical axis. Translating
+the earlier robot path by this offset puts the wall on the sightline
+from 0.70 s past the turn. Record the new origin in profile.robot_spawn
+and in every pose entry as spawn. Use that origin to compare odometry,
+ground truth and the map. All initial headings remain east.

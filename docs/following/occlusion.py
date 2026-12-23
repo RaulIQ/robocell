@@ -69,6 +69,28 @@ class Occlusion:
                     break
         return tuple(crossings)
 
+    def entered(self, trace: list[dict[str, object]], capture: float) -> bool:
+        """Bound the signed distance into the chosen arm at RGB exposure."""
+        starts = [item["time"] for item in trace if item["event"] == "start"]
+        if len(starts) != 1:
+            return False
+        stamp = round((starts[0] + capture) * 1e9)
+        truth = [item["data"] for item in trace if item["event"] == "truth"]
+        sign = 1 if self._scenario.name.endswith("_left") else -1
+        for before, after in pairwise(truth):
+            if before["stamp_ns"] <= stamp <= after["stamp_ns"]:
+                span = after["stamp_ns"] - before["stamp_ns"]
+                return (
+                    0 < span <= 250000000
+                    and math.dist(before["world"], after["world"]) <= 0.26 * span * 1e-9
+                    and any(
+                        sign * (item["world"][1] + 2.5)
+                        > 0.60 + 0.26 * abs(item["stamp_ns"] - stamp) * 1e-9
+                        for item in (before, after)
+                    )
+                )
+        return False
+
     def captures(
         self,
         events: dict[str, list[float]],
@@ -140,8 +162,7 @@ class Occlusion:
         first = self._scenario.route[0]
         previous = [s for s in samples if s.moment <= capture]
         if name.endswith(("_left", "_right")):
-            sign = 1 if name.endswith("_left") else -1
-            if not previous or sign * (previous[-1].state.target.y + 2.5) <= 0.60:
+            if not self.entered(trace, capture):
                 return result
         elif previous and previous[-1].state.target.x >= first[0] - 0.035:
             return result
@@ -255,6 +276,7 @@ class Occlusion:
             "tee_hidden",
             "screen_hidden",
             "recessed_hidden",
+            "offset_hidden",
             "scan_return",
             "scan_absent",
             "scan_late",
@@ -269,6 +291,7 @@ class Occlusion:
             "tee_hidden": "passive",
             "screen_hidden": "passive",
             "recessed_hidden": "passive",
+            "offset_hidden": "passive",
         }.get(self._scenario.name, "recovered")
         return [] if metrics.get(expected) else [f"missing outcome: {expected}"]
 
@@ -305,8 +328,9 @@ class Coverage:
         dx, dy = point[0] - x, point[1] - y
         cosine, sine = math.cos(heading - angle), math.sin(heading - angle)
         west, south, yaw = grid["origin"]
-        east = u + 2.1 + cosine * dx - sine * dy - west
-        north = v + 2.5 + sine * dx + cosine * dy - south
+        origin = poses[-1].get("spawn", (-2.1, -2.5, 0.0))
+        east = u - origin[0] + cosine * dx - sine * dy - west
+        north = v - origin[1] + sine * dx + cosine * dy - south
         column = math.floor(
             (math.cos(yaw) * east + math.sin(yaw) * north) / grid["resolution"]
         )

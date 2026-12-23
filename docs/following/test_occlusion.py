@@ -405,3 +405,52 @@ def test_a_sighting_before_the_choice_invalidates_a_hidden_turn() -> None:
         equal_to((0, 0)),
         "the temporary occlusion did not hide the actual choice",
     )
+
+
+@pytest.mark.parametrize(
+    ("name", "near", "far", "span", "expected"),
+    [
+        ("tee_right", -3.098, -3.142, 200, True),
+        ("tee_left", -1.902, -1.858, 200, True),
+        ("tee_right", -3.098, -3.107, 200, False),
+        ("tee_left", -1.902, -1.893, 200, False),
+        ("tee_right", -3.120, -3.230, 900, False),
+        ("tee_right", -3.010, -3.142, 200, False),
+        ("tee_left", -3.098, -3.142, 200, False),
+    ],
+)
+def test_entry_must_be_provable_at_the_camera_timestamp(
+    name: str, near: float, far: float, span: int, expected: bool,
+) -> None:
+    scenario = next(s for s in trials() if s.name == name)
+    trace = [{"event": "start", "time": 1.36}] + [
+        {"event": "truth", "data": {"stamp_ns": 13366000000 + offset, "world": [0.46, y]}}
+        for offset, y in [(0, near), (span * 1000000, far)]
+    ]
+    assert_that(
+        Occlusion(scenario, ()).entered(trace, 12.172),
+        equal_to(expected),
+        "the capture did not use consistent bracketing ground truth",
+    )
+
+
+def test_offset_changes_only_the_initial_robot_position() -> None:
+    from docs.following.scenarios import robot_origin
+
+    scene = Scene(
+        Path(__file__).parents[2] / "src/robocell_sim/models/waffle_pi",
+        False, False, False,
+    )
+    catalog = {s.name: s for s in trials()}
+    hidden = catalog["offset_hidden"]
+    original = catalog["recessed_hidden"]
+    model, data = scene(0.0, hidden.fixture)
+    layout, _ = scene(0.0, original.fixture)
+    assert_that(
+        (tuple(data.qpos[:2]), model.geom_pos.tolist(), model.geom_size.tolist(), hidden.route),
+        equal_to((
+            robot_origin(hidden)[:2], layout.geom_pos.tolist(), layout.geom_size.tolist(),
+            original.route,
+        )),
+        "the southern start did not preserve the recessed T and cube route",
+    )

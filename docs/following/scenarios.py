@@ -87,6 +87,11 @@ def scenarios() -> tuple[Scenario, ...]:
     )
 
 
+def robot_origin(scenario: Scenario) -> tuple[float, float, float]:
+    """Locate odometry in the physical workshop."""
+    return (-2.1, -2.66 if scenario.fixture == "offset" else -2.5, 0.0)
+
+
 def target_origin(scenario: Scenario) -> tuple[float, float, float]:
     """Start map expansion beyond the initial range of the occupancy grid."""
     if scenario.fixture:
@@ -240,6 +245,7 @@ def trials() -> tuple[Scenario, ...]:
         *(replace(arm, name=arm.name.replace("tee_", prefix), fixture=layout)
           for prefix, layout in (("screen_", "screened"), ("recessed_", "recessed"))
           for arm in arms),
+        replace(arms[2], name="offset_hidden", fixture="offset"),
         Scenario("partial", 32.0, (), None, bends[:2], "junction"),
         Scenario("scan_return", 29.0, (Phase(7.0, 10.0, (-0.26, 0.0), (0.0, 0.0)),), None, bends[:1], "junction"),
         Scenario("scan_absent", 29.0, (), None, bends[:1], "junction"),

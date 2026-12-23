@@ -308,3 +308,19 @@ def test_contact_trace_preserves_the_physical_obstacle_name() -> None:
         equal_to(("screen", 1)),
         "the physical contact did not reach both the trace and the safety check",
     )
+
+
+def test_spawn_relative_truth_preserves_the_cube_on_the_offset_layout() -> None:
+    from docs.following.scenarios import robot_origin
+
+    scenario = next(s for s in trials() if s.name == "offset_hidden")
+    evidence = collector(scenario)
+    message = PoseStamped()
+    message.pose.position.x = 1.0
+    message.pose.position.y = 0.46
+    evidence.target(message, robot_origin(scenario))
+    assert_that(
+        evidence._state[0].target,
+        equal_to(Pose(-1.1, -2.2, 0)),
+        "the shifted odometry frame displaced the physical target",
+    )
