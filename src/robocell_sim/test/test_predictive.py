@@ -316,10 +316,13 @@ def test_failed_plans_expire_on_the_original_clock(reason: str) -> None:
     )
 
 
-def test_a_failed_plan_can_retry_after_the_home_map_catches_up() -> None:
+@pytest.mark.parametrize("reason", ["failed", "unsafe"])
+def test_a_failed_plan_can_retry_after_the_home_map_catches_up(
+    reason: str,
+) -> None:
     """Keep the original capture while the secondary costmap is refreshed."""
     requests, events, counts = list[Ends](), list[String](), list[int]()
-    results: list[Plan] = [((), "failed")]
+    results: list[Plan] = [((), reason)]
     prediction = prediction_with(_Service(requests, results), events, [])
     for stamp in (6_000_000_000, 6_999_999_999, 7_000_000_000, 7_999_999_999):
         tick(prediction, stamp, corridor(48))

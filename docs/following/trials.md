@@ -122,6 +122,16 @@ viewpoint (29, 17) lay 0.671 m from the last capture, outside the
 last capture, search near the first capture with the same footprint,
 known-ray and entrance limitations.
 
+On `7495529` the robot issued the near-side observation at 2.980 s
+and travelled 0.267 m during the loss. The first validated path
+through the bend appeared at 4.160 s, before the cube turned at
+6.844 s. Following a map revision at 5.020 s, the replacement path
+failed validation at 5.060 s and the robot held until expiry. The
+free-cell count increased from 682 to 913. There were zero contacts.
+Allow an unsafe planner result to retry after one second under the
+same conditions as a failed planner result, with fresh validation
+and the original capture deadline.
+
 ## Earlier clean-map protocol
 
 Run Search on the verified checkout first. Use seed 284 once per row and

@@ -273,7 +273,7 @@ class _Step(_Transition):
         if not ticket or not scene:
             return version
         retry = (
-            reason == "failed"
+            reason in {"failed", "unsafe"}
             and not self._travel[1]
             and self._timing[0] - self._travel[0] >= _RETRY
         )
