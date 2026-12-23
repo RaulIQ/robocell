@@ -50,7 +50,9 @@ class Pursuing(Protocol):
         """Record whether a usable target is visible."""
         ...
 
-    def seek(self, *, changed: bool = False) -> "Pursuing":
+    def seek(
+        self, *, changed: bool = False, supersede: bool = False
+    ) -> "Pursuing":
         """Accept a viewpoint after the requested target has been seen."""
         ...
 

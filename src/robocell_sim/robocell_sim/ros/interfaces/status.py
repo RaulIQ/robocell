@@ -22,8 +22,8 @@ class Status(_Status):
 
     _pursuit: Progress
     _target: str
-    _home: Returning
-    _trip: str
+    _home: tuple[Returning, str]
+    _released: bool
 
     @override
     def follow(self) -> tuple[Progress, str]:
@@ -33,9 +33,9 @@ class Status(_Status):
     @override
     def returning(self) -> tuple[Returning, str]:
         """Report Home ownership with its most recent event."""
-        return self._home, self._trip
+        return self._home
 
     @override
     def released(self) -> bool:
         """Check whether all autonomous goals have ended."""
-        return not self._home.busy() and self._pursuit.released()
+        return not self._home[0].busy() and self._released

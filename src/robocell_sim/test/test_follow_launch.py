@@ -876,3 +876,26 @@ def test_follow_registers_depth_once_during_depth_slam(cube: str) -> None:
         equal_to(1),
         "the camera did not have exactly one registration publisher",
     )
+
+
+def test_prediction_requires_an_explicit_slam_launch() -> None:
+    """Keep normal Search and non-SLAM launches unchanged."""
+    launch = ElementTree.parse(
+        Path(__file__).parents[1] / "launch/follow.launch.xml"
+    )
+    assert_that(
+        (
+            [
+                item.get("default")
+                for item in launch.findall("./arg[@name='predictive']")
+            ],
+            [
+                item.get("value")
+                for item in launch.findall(
+                    "./node[@exec='approached.py']/param[@name='predictive']"
+                )
+            ],
+        ),
+        equal_to((["false"], ["$(and $(var slam) $(var predictive))"])),
+        "Launch did not restrict predictive recovery to opt-in SLAM",
+    )

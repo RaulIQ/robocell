@@ -241,7 +241,7 @@ class _Commands(Navigation):
     def status(self) -> Status:
         pursuit, target = self._follow.status()
         home, event = self._trip.status()
-        return Status(pursuit, target, home, event)
+        return Status(pursuit, target, (home, event), self._follow.released())
 
 
 class _Connection(Protocol):

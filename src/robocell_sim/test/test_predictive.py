@@ -1,0 +1,454 @@
+"""Replanning through successive extensions of the observed map."""
+
+import json
+from dataclasses import dataclass, field
+from functools import partial
+from math import dist, pi
+from types import SimpleNamespace
+from typing import final, override
+
+import pytest
+from action_msgs.msg import GoalStatus
+from hamcrest import assert_that, equal_to, greater_than
+from nav2_msgs.action import ComputePathToPose
+from rclpy.task import Future
+from rclpy.time import Time
+from robocell_sim.robot.interfaces.searching import Track
+from robocell_sim.ros.implementations.pose.navfn import NavFn
+from robocell_sim.ros.implementations.pose.planar import Planar
+from robocell_sim.ros.implementations.pose.predictive import Predictive
+from robocell_sim.ros.interfaces.planning import (
+    Bounds,
+    Ends,
+    Plan,
+    Planning,
+    Ticket,
+)
+from robocell_sim.ros.interfaces.planning_service import Service
+from robocell_sim.ros.messages import (
+    Buffer,
+    GoalInfo,
+    OccupancyGrid,
+    String,
+    Transform,
+)
+
+from test.mapping import grid
+
+
+@final
+@dataclass(frozen=True)
+class _Service(Planning):
+    """Supply only verified paths and count planner requests."""
+
+    _requests: list[Ends]
+    _results: list[Plan]
+    _busy: list[int] = field(default_factory=list)
+    _tickets: list[Ticket] = field(default_factory=list)
+
+    @override
+    def request(
+        self, ticket: Ticket, bounds: Bounds, ends: Ends, deadline: int
+    ) -> None:
+        self._requests.append(ends)
+        self._tickets.append(ticket)
+
+    @override
+    def result(self, ticket: Ticket, now: int) -> Plan:
+        if self._results:
+            return self._results[-1]
+        start, end = self._requests[-1]
+        return (start, (end[0], start[1]), end), "planned"
+
+    @override
+    def cancel(self) -> None:
+        pass
+
+    @override
+    def released(self) -> bool:
+        return not self._busy
+
+
+def corridor(length: int) -> OccupancyGrid:
+    """Reveal another part of a dead-straight walled corridor."""
+    cells = tuple(
+        0 if x in range(2, length) and y in range(2, 13) else 100
+        for y in range(15)
+        for x in range(70)
+    )
+    message = grid(cells, 70)
+    message.info.resolution = 0.1
+    message.info.origin.position.x = 0.0
+    message.info.origin.position.y = 0.0
+    return message
+
+
+def history() -> Track:
+    """Supply three actual captures and a separate recorded trail."""
+    return (
+        (
+            (0, (1.05, 0.75)),
+            (500_000_000, (1.30, 0.75)),
+            (1_000_000_000, (1.55, 0.75)),
+        ),
+        ((0.55, 0.75), (1.05, 0.75), (1.3, 0.75)),
+        (),
+    )
+
+
+def prediction_with(
+    service: Planning,
+    events: list[String],
+    decisions: list[String],
+    distance: float = 0.53,
+) -> Predictive:
+    """Grant a client reservation for the original loss."""
+    prediction = Predictive(
+        service,
+        (Buffer(), distance, 16_000_000_000),
+        (events.append, decisions.append),
+    )
+    episode = (b"A" * 16, 1_000_000_000, 17_000_000_000)
+    prediction.update(2_000_000_000, (episode[0], history()), corridor(33), ())
+    grant = GoalInfo(stamp=Time(seconds=1).to_msg())
+    grant.goal_id.uuid = list(episode[0])
+    prediction.permit(grant)
+    return prediction
+
+
+def test_each_extension_can_extend_an_exhausted_path_without_a_capture() -> (
+    None
+):
+    """Retain speed and unrepresented travel through two map updates."""
+    requests: list[Ends] = []
+    events: list[String] = []
+    prediction = prediction_with(_Service(requests, []), events, [])
+    for index, length in enumerate((33, 33, 45, 57)):
+        for tick in range(2):
+            prediction.update(
+                5_000_000_000 + index * 1_000_000_000 + tick * 100_000_000,
+                (b"A" * 16, history()),
+                corridor(length),
+                (Planar(Transform()), base((0.7 + tick * 0.001, 0.75))),
+            )
+    assert_that(
+        [ends[0] for ends in requests],
+        equal_to([(1.55, 0.75)] * 3),
+        "The planner did not replan only for two real map extensions",
+    )
+
+
+def bend(lower: int, upper: int = 0) -> OccupancyGrid:
+    """Reveal up to two arms at the same eastbound bend."""
+    cells = [100] * (65 * 83)
+    for y in range(1, 82):
+        cells[65 * y + 48 : 65 * y + 63] = [
+            lower if y in range(1, 34) else upper
+        ] * 15
+    for y in range(34, 49):
+        cells[65 * y + 1 : 65 * y + 63] = [0] * 62
+    message = grid(tuple(cells), 65)
+    message.info.resolution = 0.05
+    message.info.origin.position.x = -0.025
+    message.info.origin.position.y = -1.325
+    return message
+
+
+def frontier(*, corner: int = -1) -> OccupancyGrid:
+    """Leave a free neighbor beneath the footprint on a mapped strip."""
+    cells = [-1] * (68 * 40)
+    for y in range(13, 24):
+        cells[68 * y + 11 : 68 * y + 62] = [0] * 51
+    cells[0] = corner
+    message = grid(tuple(cells), 68)
+    message.info.resolution = 0.05
+    message.info.origin.position.x = -0.175
+    message.info.origin.position.y = -0.775
+    return message
+
+
+def base(point: tuple[float, float]) -> Planar:
+    """Place a camera-facing base on the recorded map."""
+    frame = Transform()
+    frame.translation.x, frame.translation.y = point
+    return Planar(frame)
+
+
+def tick(
+    prediction: Predictive,
+    stamp: int,
+    message: OccupancyGrid,
+    robot: tuple[float, float] = (0.7, 0.75),
+) -> None:
+    """Advance the clock without delivering a new sighting."""
+    prediction.update(
+        stamp,
+        (b"A" * 16, history()),
+        message,
+        (Planar(Transform()), base(robot)),
+    )
+
+
+def test_a_visible_bend_moves_the_standoff_around_the_corner() -> None:
+    """Expected travel keeps advancing from the original capture."""
+    events: list[String] = []
+    prediction = prediction_with(_Service([], []), events, [])
+    tick(prediction, 7_000_000_000, corridor(32))
+    tick(prediction, 7_200_000_000, bend(100))
+    event = json.loads(events[-1].data)
+    assert_that(
+        (
+            event["capture_ns"],
+            event["revision"],
+            event["reason"],
+            event["goal"][2],
+            event["goal"][1] > history()[0][-1][1][1],
+            event["target"][1] > event["goal"][1],
+        ),
+        equal_to((1_000_000_000, 2, "passage", pi / 2, True, True)),
+        "The robot did not turn onto the newly verified path",
+    )
+
+
+def test_travel_stops_after_the_wall_appears() -> None:
+    """Withdraw the old goal as soon as the corridor is closed."""
+    commands: list[String] = []
+    prediction = prediction_with(_Service([], []), [], commands)
+    tick(prediction, 6_200_000_000, corridor(52))
+    tick(prediction, 6_201_000_000, corridor(17))
+    assert_that(
+        [json.loads(item.data)[4] for item in commands],
+        equal_to(["claim", "travel", "hold"]),
+        "A blocked route did not withdraw travel",
+    )
+
+
+def test_a_rejected_observation_moves_beyond_the_failed_neighborhood() -> None:
+    """Reject the exact attempt and retain it across another revision."""
+    commands: list[String] = []
+    prediction = prediction_with(_Service([], []), [], commands)
+    stamp = 6_000_000_000
+    tick(prediction, stamp, frontier(), (0.35, 0.4))
+    x, y, _ = json.loads(commands[-1].data)[5]
+    prediction.reject(stamp, (x, y))
+    tick(prediction, stamp + 100_000_000, frontier(corner=100), (0.35, 0.4))
+    assert_that(
+        round(dist((x, y), json.loads(commands[-1].data)[5][:2]), 3),
+        greater_than(0.2),
+        "The failed viewpoint did not remain excluded",
+    )
+
+
+def test_one_scan_waits_for_a_pending_path_to_terminate() -> None:
+    """A late planner answer cannot restore travel after ambiguity."""
+    commands, busy = list[String](), list[int]()
+    prediction = prediction_with(
+        _Service([], [((), "pending")], busy), [], commands
+    )
+    tick(prediction, 5_000_000_000, corridor(42))
+    busy.append(1)
+    tick(prediction, 5_010_000_000, bend(0))
+    busy.clear()
+    for stamp, message in (
+        (5_020_000_000, bend(0)),
+        (5_030_000_000, corridor(42)),
+    ):
+        tick(prediction, stamp, message)
+    assert_that(
+        [json.loads(item.data)[4] for item in commands],
+        equal_to(["claim", "hold", "hold", "scan", "hold"]),
+        "The planner did not release before exactly one scan",
+    )
+
+
+@pytest.mark.parametrize(
+    "reason", ["pending", "unsafe", "rejected", "unavailable"]
+)
+def test_failed_plans_expire_on_the_original_clock(reason: str) -> None:
+    """The loss timeout also applies while the map or NavFn stalls."""
+    commands: list[String] = []
+    prediction = prediction_with(_Service([], [((), reason)]), [], commands)
+    tick(prediction, 6_000_000_000, corridor(48))
+    tick(prediction, 16_999_999_999, corridor(48))
+    tick(prediction, 17_000_000_000, corridor(48))
+    assert_that(
+        [json.loads(item.data)[4] for item in commands],
+        equal_to(["claim", "hold", "hold", "release"]),
+        "A missing plan did not hold until the original deadline",
+    )
+
+
+def test_an_irrelevant_cell_does_not_cancel_verified_travel() -> None:
+    """An unrelated map correction can reuse an entirely valid path."""
+    requests: list[Ends] = []
+    commands: list[String] = []
+    prediction = prediction_with(_Service(requests, []), [], commands)
+    tick(prediction, 6_000_000_000, corridor(50))
+    message = corridor(50)
+    message.data[0] = -1
+    tick(prediction, 6_010_000_000, message)
+    assert_that(
+        (len(requests), [json.loads(item.data)[4] for item in commands]),
+        equal_to((1, ["claim", "travel", "travel"])),
+        "A distant map update did not retain the validated route",
+    )
+
+
+def test_a_replacement_cannot_poll_a_displaced_ticket() -> None:
+    """An obsolete pending result cannot target a newly revealed bend."""
+    tickets: list[Ticket] = []
+    service = _Service([], [((), "pending")], [], tickets)
+    prediction = prediction_with(service, [], [])
+    tick(prediction, 6_000_000_000, corridor(48))
+    tick(prediction, 6_100_000_000, bend(100))
+    assert_that(
+        tickets,
+        equal_to(
+            [(b"A" * 16, 1_000_000_000, 1, 1), (b"A" * 16, 1_000_000_000, 2, 2)]
+        ),
+        "Revision and plan did not advance together",
+    )
+
+
+def test_no_release_before_the_stopped_path_terminates() -> None:
+    """An accepted cancellation alone cannot hand the planner to Home."""
+    busy: list[int] = []
+    commands: list[String] = []
+    prediction = prediction_with(
+        _Service([], [((), "pending")], busy), [], commands
+    )
+    tick(prediction, 6_000_000_000, corridor(48))
+    busy.append(1)
+    prediction.stop(6_050_000_000)
+    busy.clear()
+    prediction.stop(6_100_000_000)
+    assert_that(
+        [json.loads(item.data)[4] for item in commands],
+        equal_to(["claim", "hold", "hold", "release"]),
+        "A late path did not block planner release",
+    )
+
+
+@final
+@dataclass(frozen=True)
+class _Delayed(Service):
+    """Expose the actual NavFn adapter to delayed acceptance and termination."""
+
+    _sent: list[ComputePathToPose.Goal]
+    _pending: list[Future]
+
+    @override
+    def server_is_ready(self) -> bool:
+        return True
+
+    @override
+    def send_goal_async(self, goal: ComputePathToPose.Goal) -> Future:
+        self._sent.append(goal)
+        self._pending.append(Future())
+        return self._pending[-1]
+
+
+def terminate(pending: Future, attempts: list[int]) -> None:
+    """Supply a successful obsolete answer after its cancellation."""
+    result = Future()
+    pending.set_result(
+        SimpleNamespace(
+            accepted=True,
+            get_result_async=partial(next, iter((result,))),
+            cancel_goal_async=partial(attempts.append, 1),
+        )
+    )
+    result.set_result(
+        SimpleNamespace(
+            status=GoalStatus.STATUS_SUCCEEDED,
+            result=ComputePathToPose.Result(),
+        )
+    )
+
+
+def test_a_late_planner_acceptance_cannot_resume_a_blocked_path() -> None:
+    """Reject the previous path before permitting the replacement ticket."""
+    attempts, sent, pending = (
+        list[int](),
+        list[ComputePathToPose.Goal](),
+        list[Future](),
+    )
+    events: list[String] = []
+    prediction = prediction_with(NavFn(_Delayed(sent, pending)), events, [])
+    tick(prediction, 6_000_000_000, corridor(48))
+    tick(prediction, 6_100_000_000, bend(100))
+    before = len(sent)
+    terminate(pending[0], attempts)
+    tick(prediction, 6_200_000_000, bend(100))
+    assert_that(
+        (before, attempts, len(sent), json.loads(events[-1].data)["reason"]),
+        equal_to((1, [1], 2, "pending")),
+        "A displaced result did not wait for cancellation and replanning",
+    )
+
+
+def test_a_late_grant_after_stop_cannot_rearm_the_planner() -> None:
+    """A closed episode cannot be granted by an outstanding permit."""
+    sent: list[Ends] = []
+    prediction = Predictive(
+        _Service(sent, []),
+        (Buffer(), 0.53, 16_000_000_000),
+        (lambda _: None, lambda _: None),
+    )
+    tick(prediction, 3_000_000_000, corridor(45))
+    prediction.stop(3_100_000_000)
+    grant = GoalInfo(stamp=Time(seconds=1).to_msg())
+    grant.goal_id.uuid = list(b"A" * 16)
+    prediction.permit(grant)
+    tick(prediction, 3_200_000_000, corridor(45))
+    assert_that(
+        sent,
+        equal_to([]),
+        "A delayed permit did not stay tied to its withdrawn episode",
+    )
+
+
+def test_tiny_tf_jitter_during_an_unrelated_map_change_keeps_the_goal() -> None:
+    """Only a completed and revalidated path can survive the joint change."""
+    requests, commands = list[Ends](), list[String]()
+    prediction = prediction_with(_Service(requests, []), [], commands)
+    tick(prediction, 6_000_000_000, corridor(50))
+    message, transform = corridor(50), Transform()
+    transform.translation.x = 0.001
+    message.data[0] = -1
+    prediction.update(
+        6_050_000_000,
+        (b"A" * 16, history()),
+        message,
+        (Planar(transform), base((0.701, 0.75))),
+    )
+    assert_that(
+        (len(requests), json.loads(commands[-1].data)[5]),
+        equal_to((1, json.loads(commands[-2].data)[5])),
+        "An unrelated map correction did not retain the verified goal",
+    )
+
+
+def test_a_short_reversal_cannot_override_a_centered_nearby_target() -> None:
+    """Preserve settled stand-off even with a moving final suffix."""
+    commands: list[String] = []
+    prediction = prediction_with(_Service([], []), [], commands, 1.0)
+    observations = tuple(
+        (stamp, (x, 0.75))
+        for stamp, x in zip(
+            (0, 300_000_000, 650_000_000, 1_000_000_000),
+            (1.46, 1.25, 1.40, 1.55),
+            strict=True,
+        )
+    )
+    prediction.update(
+        8_000_000_000,
+        (b"A" * 16, (observations, history()[1], ())),
+        corridor(45),
+        (Planar(Transform()), base((0.7, 0.75))),
+    )
+    assert_that(
+        json.loads(commands[-1].data)[4],
+        equal_to("hold"),
+        "A short reversal did not retain the settled stand-off",
+    )

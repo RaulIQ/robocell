@@ -10,6 +10,8 @@ from functools import partial
 from typing import Protocol, final, override
 
 import rclpy
+from nav2_msgs.action import ComputePathToPose
+from rclpy.action.client import ActionClient
 from rclpy.impl.rcutils_logger import RcutilsLogger
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -24,13 +26,15 @@ from robocell_sim.robot.implementations.detection.recent import (
 from robocell_sim.robot.implementations.following.search import Search
 from robocell_sim.robot.implementations.following.search_session import Session
 from robocell_sim.robot.interfaces.searching import Point
-from robocell_sim.robot.interfaces.seeking import Seeking
+from robocell_sim.robot.interfaces.seeking import Action, Seeking
 from robocell_sim.robot.interfaces.viewing import Viewing
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.implementations.pose.frontier import Frontiers
 from robocell_sim.ros.implementations.pose.goal import Goal
+from robocell_sim.ros.implementations.pose.navfn import NavFn
 from robocell_sim.ros.implementations.pose.offered import Offered
+from robocell_sim.ros.implementations.pose.predictive import Predictive
 from robocell_sim.ros.implementations.pose.reports import Reports
 from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
 from robocell_sim.ros.implementations.pose.viewpoint import Viewpoint
@@ -53,8 +57,13 @@ class Track(Tracking):
     """Deliver ROS events to the session on the node's single event loop."""
 
     _active: Latest[Seeking]
-    _camera: tuple[Callable[[PoseStamped], None], Callable[[int], bool]]
-    _mapping: tuple[Sequence[OccupancyGrid], Viewing, Callable[..., None]]
+    _camera: tuple[Callable[[PoseStamped], None], Callable[[int], bool], Timed]
+    _mapping: tuple[
+        Sequence[OccupancyGrid],
+        Viewing,
+        Callable[..., None],
+        tuple[Predictive, ...],
+    ]
     _reports: Reporting
 
     @override
@@ -70,23 +79,35 @@ class Track(Tracking):
             Time.from_msg(message.stamp).nanoseconds,
         )
         if session is not self._active.read()[0]:
+            for proposal in self._mapping[3]:
+                proposal.stop(self._camera[2].now())
             self._reports.select("direct")
             self._active.write(session)
 
     @override
     def remember(self, message: PoseStamped) -> None:
-        observations, eligible = self._camera
+        observations, eligible, clock = self._camera
         stamp = Time.from_msg(message.header.stamp).nanoseconds
-        if message.header.frame_id == "odom" and eligible(stamp):
-            point = message.pose.position
-            session = self._active.read()[0].remember(stamp, (point.x, point.y))
-            if session is not self._active.read()[0]:
-                observations(message)
-                self._active.write(session)
+        if message.header.frame_id != "odom" or not eligible(stamp):
+            return
+        point = message.pose.position
+        session = self._active.read()[0].remember(
+            stamp, (point.x, point.y), strict=bool(self._mapping[3])
+        )
+        if session is not self._active.read()[0]:
+            for proposal in self._mapping[3]:
+                proposal.stop(clock.now())
+            observations(message)
+            self._active.write(session)
 
     @override
     def reject(self, message: PoseStamped) -> None:
         point = message.pose.position
+        for proposal in self._mapping[3]:
+            proposal.reject(
+                Time.from_msg(message.header.stamp).nanoseconds,
+                (point.x, point.y),
+            )
         self._active.write(
             self._active.read()[0].reject(
                 Time.from_msg(message.header.stamp).nanoseconds,
@@ -97,15 +118,19 @@ class Track(Tracking):
     @override
     def seek(self, distance: float, node: Node) -> None:
         now = node.get_clock().now()
-        maps, locate, report = self._mapping
+        maps, locate, report, proposals = self._mapping
         try:
             session, event = self._active.read()[0].advance(
-                now.nanoseconds, distance, locate, mapped=bool(maps)
+                now.nanoseconds,
+                distance,
+                locate,
+                mapped="predictive" if proposals and maps else bool(maps),
             )
         except (TransformException, UnreachableError) as error:
             report(str(error), throttle_duration_sec=2.0)
             return
         self._active.write(session)
+        _Dispatch(proposals, maps)(now.nanoseconds, event)
         self._reports.notify(now, event)
 
 
@@ -114,11 +139,38 @@ class Track(Tracking):
 class _Map:
     """Deliver a map through a callback with an explicit ROS signature."""
 
+    _maps: Sequence[OccupancyGrid]
     _accept: Callable[[OccupancyGrid], None]
+    _refresh: tuple[Callable[[], None], ...]
 
     def __call__(self, message: OccupancyGrid) -> None:
         """Replace the latest map."""
+        if (
+            self._refresh
+            and self._maps
+            and Time.from_msg(message.header.stamp)
+            < Time.from_msg(self._maps[-1].header.stamp)
+        ):
+            return
         self._accept(message)
+        for refresh in self._refresh:
+            refresh()
+
+
+@final
+@dataclass(frozen=True)
+class _Dispatch:
+    """Pass only actual histories to the selected planner."""
+
+    _proposals: tuple[Predictive, ...]
+    _maps: Sequence[OccupancyGrid]
+
+    def __call__(self, now: int, event: Action) -> None:
+        for proposal in self._proposals:
+            if event[0] == "predict":
+                proposal(now, event[1], event[2], self._maps[-1])
+            else:
+                proposal.stop(now)
 
 
 class _Planning(Protocol):
@@ -130,6 +182,8 @@ class _Planning(Protocol):
         profile: QoSProfile,
         tracking: tuple[Tracking, float],
         maps: deque[OccupancyGrid],
+        *,
+        predictive: bool,
     ) -> None: ...
     def connect(
         self, buffer: Buffer, distance: float, timeout: int
@@ -182,11 +236,17 @@ class _Plan(_Planning):
         profile: QoSProfile,
         tracking: tuple[Tracking, float],
         maps: deque[OccupancyGrid],
+        *,
+        predictive: bool,
     ) -> None:
         """Connect the request, viewpoint and search timer callbacks."""
         track, distance = tracking
+        refresh = partial(track.seek, distance, self._node)
         self._node.create_subscription(
-            OccupancyGrid, "/map", _Map(maps.append), profile
+            OccupancyGrid,
+            "/map",
+            _Map(maps, maps.append, (refresh,) if predictive else ()),
+            profile,
         )
         self._node.create_subscription(
             GoalInfo, "/follow/enabled", track.enable, profile
@@ -194,7 +254,7 @@ class _Plan(_Planning):
         self._node.create_subscription(
             PoseStamped, "/follow/failed_viewpoint", track.reject, 1
         )
-        self._node.create_timer(0.2, partial(track.seek, distance, self._node))
+        self._node.create_timer(0.1 if predictive else 0.2, refresh)
 
     @override
     def connect(self, buffer: Buffer, distance: float, timeout: int) -> None:
@@ -202,27 +262,44 @@ class _Plan(_Planning):
         profile = QoSProfile(
             depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL
         )
-        observations: deque[PoseStamped] = deque(maxlen=1)
-        maps: deque[OccupancyGrid] = deque(maxlen=1)
+        observations, maps = (
+            deque[PoseStamped](maxlen=1),
+            deque[OccupancyGrid](maxlen=1),
+        )
         output = self.reports(profile)
+        slam = self._node.declare_parameter("slam", value=False).value
+        proposals = (
+            _Prediction(self._node)(buffer, distance, timeout) if slam else ()
+        )
         track = Track(
             Latest((Session(Search(timeout)),)),
-            (observations.append, Recent(Timed(self._node), GOAL_LIMIT)),
+            (
+                observations.append,
+                Recent(
+                    Timed(self._node),
+                    OBSERVATION[-1] if proposals else GOAL_LIMIT,
+                ),
+                Timed(self._node),
+            ),
             (
                 maps,
                 Viewpoint(maps, buffer, self._logger.info),
                 self._logger.info,
+                proposals,
             ),
             output,
         )
-        approach = partial(track, distance)
-        if slam := self._node.declare_parameter("slam", value=False).value:
-            self.subscribe(profile, (track, distance), maps)
+        if slam:
+            self.subscribe(
+                profile, (track, distance), maps, predictive=bool(proposals)
+            )
         self.offer(
             buffer,
             (observations, track),
             Goal(
-                Frontiers(maps, buffer, approach, output) if slam else approach
+                Frontiers(maps, buffer, partial(track, distance), output)
+                if slam
+                else partial(track, distance)
             ),
         )
 
@@ -261,6 +338,40 @@ class _Plan(_Planning):
             rclpy.spin(self._node)
         finally:
             listener.unregister()
+
+
+@final
+@dataclass(frozen=True)
+class _Prediction:
+    """Attach the planner only for explicitly selected SLAM recovery."""
+
+    _node: Node
+
+    def __call__(
+        self, buffer: Buffer, distance: float, timeout: int
+    ) -> tuple[Predictive, ...]:
+        if not self._node.declare_parameter("predictive", value=False).value:
+            return ()
+        proposal = Predictive(
+            NavFn(
+                ActionClient(
+                    self._node, ComputePathToPose, "/home/compute_path_to_pose"
+                )
+            ),
+            (buffer, distance, timeout),
+            (
+                self._node.create_publisher(
+                    String, "/follow/prediction", 10
+                ).publish,
+                self._node.create_publisher(
+                    String, "/follow/directive", 10
+                ).publish,
+            ),
+        )
+        self._node.create_subscription(
+            GoalInfo, "/follow/permit", proposal.permit, 10
+        )
+        return (proposal,)
 
 
 def main() -> None:

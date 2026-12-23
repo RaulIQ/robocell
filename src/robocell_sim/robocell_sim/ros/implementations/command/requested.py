@@ -14,7 +14,12 @@ class _Request(Following, Protocol):
     """Preserve target observations across operator and Nav2 updates."""
 
     def offer(
-        self, pose: PoseStamped, *, search: bool, visible: bool = False
+        self,
+        pose: PoseStamped,
+        *,
+        search: bool,
+        visible: bool = False,
+        supersede: bool = False,
     ) -> "Requested": ...
     def lose(self, reason: str) -> "Requested": ...
     def toggle(self) -> "Requested": ...
@@ -107,7 +112,12 @@ class Requested(_Request):
 
     @override
     def offer(
-        self, pose: PoseStamped, *, search: bool, visible: bool = False
+        self,
+        pose: PoseStamped,
+        *,
+        search: bool,
+        visible: bool = False,
+        supersede: bool = False,
     ) -> "Requested":
         """Keep ambiguous camera updates until detection confirms them."""
         if search:
@@ -117,6 +127,12 @@ class Requested(_Request):
             pursuit = self._pursuit.seek(
                 changed=not self._target
                 or self._target[0].pose.position != pose.pose.position
+                or (
+                    supersede
+                    and self._target[0].pose.orientation
+                    != pose.pose.orientation
+                ),
+                supersede=supersede,
             )
             event = "searching"
         else:
