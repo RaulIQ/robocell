@@ -131,6 +131,9 @@ class _Survey(Protocol):
     """Find a common observation while keeping separate openings unresolved."""
 
     def focus(self, point: Cell) -> Cells: ...
+    def approach(
+        self, axis: _Visible, robot: Cell, reached: Region
+    ) -> Cells: ...
     def __call__(
         self, axis: _Visible, robot: Cell, reached: Region
     ) -> Cells: ...
@@ -170,6 +173,22 @@ class _Shared(_Survey):
                 ),
                 1,
             )
+        )
+
+    @override
+    def approach(self, axis: _Visible, robot: Cell, reached: Region) -> Cells:
+        """Face the missing capture through a single near opening."""
+        last = self._capture
+        floor = self._floor
+        if not last or len(self._groups) != 1:
+            return ()
+        edges = self._groups[0]
+        return tuple(
+            p
+            for p in axis.reserve(robot, reached, edges)
+            if axis.along(p) < 0
+            and floor.clear(p, last)
+            and _DepthView(floor, self._spacing, p, last)(self._groups)
         )
 
     @override
@@ -213,10 +232,14 @@ class _Viewpoints:
     ) -> tuple[_Openings, _Shared, Cells]:
         floor = self._floor
         groups = opening.boundary(reached)
-        if groups and floor.unknown(last):
-            near = opening.boundary(reached, before=self._robot)
+        near = (
+            opening.boundary(reached, before=self._robot)
+            if groups and floor.unknown(last)
+            else ()
+        )
+        if near:
             view = _Shared(floor, self._spacing, near + groups, last)
-            if near and (points := view(opening, self._robot, reached)):
+            if points := view(opening, self._robot, reached):
                 return near + groups, view, points
         if not groups and not nearby:
             groups = opening.boundary(reached, before=self._robot)
@@ -224,7 +247,11 @@ class _Viewpoints:
         return (
             groups,
             view,
-            view(opening, self._robot, reached) if len(groups) > 1 else (),
+            view(opening, self._robot, reached)
+            if len(groups) > 1
+            else _Shared(floor, self._spacing, near, last).approach(
+                opening, self._robot, reached
+            ),
         )
 
 
@@ -461,7 +488,8 @@ class Lookout(Overlooking):
         )
         clear = tuple(filter(_Sight(floor, self._spacing, last), direct))
         return "observation", (
-            clear
+            points
+            + clear
             + (
                 opening.reserve(self._robot, reached, edges)
                 if not clear or floor.unknown(last)

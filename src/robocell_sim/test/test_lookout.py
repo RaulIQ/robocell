@@ -196,6 +196,26 @@ def test_separated_openings_can_be_observed_from_the_shared_side() -> None:
     )
 
 
+def test_a_near_frontier_can_reveal_the_capture_before_the_forward_one() -> (
+    None
+):
+    """The robot has already passed the last common viewpoint."""
+    cells = [-1] * (68 * 40)
+    for y in range(13, 24):
+        cells[68 * y + 11 : 68 * y + 62] = [0] * 51
+    cells[68 * 24 + 11 : 68 * 24 + 26] = [100] * 15
+    cells[68 * 24 + 30 : 68 * 24 + 33] = [100] * 3
+    floor = Floor(cells, 68)
+    lookout = Lookout(floor, 0.05, (22, 18))
+    trail = ((24, 30), (34, 30))
+    reason, points, area = lookout.observe(trail, lookout.reached())
+    assert_that(
+        (reason, points[:1], lookout.focus(points[0], trail, area)),
+        equal_to(("observation", ((25, 19),), ((34, 30),))),
+        "The robot did not face the hidden capture through the near opening",
+    )
+
+
 def test_a_wall_prevents_a_common_view_of_separate_openings() -> None:
     """A detour links the regions while the wall obstructs the camera."""
     cells = partition(0)
