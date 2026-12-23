@@ -15,7 +15,7 @@ from robocell_sim.robot.implementations.following.motion import Motion
 from robocell_sim.robot.implementations.following.settled import Settled
 from robocell_sim.robot.implementations.following.waypoint import Waypoint
 from robocell_sim.robot.interfaces.estimating import Estimate
-from robocell_sim.robot.interfaces.forecasting import Goal
+from robocell_sim.robot.interfaces.forecasting import Goal, Prediction
 from robocell_sim.robot.interfaces.predicting import Episode
 from robocell_sim.robot.interfaces.recovering import (
     Decision,
@@ -317,6 +317,7 @@ class _Selection(Protocol):
         self, motion: Estimate, trail: Trail, distance: float
     ) -> Continuation: ...
     def intent(self) -> tuple[str, Point]: ...
+    def previous(self, forecast: Prediction) -> Goal: ...
     def select(
         self, model: Continuation, version: Version, point: Point, now: int
     ) -> Decision: ...
@@ -353,10 +354,22 @@ class _Choice(_Selection):
         )
 
     @override
+    def previous(self, forecast: Prediction) -> Goal:
+        """Keep a goal only behind the new stand-off on the same leg."""
+        prior = self._travel[1]
+        if not prior or not forecast or not forecast[1]:
+            return prior
+        (x, y), yaw = forecast[1]
+        dx, dy = prior[0][0] - x, prior[0][1] - y
+        ahead = dx * cos(yaw) + dy * sin(yaw)
+        offset = dy * cos(yaw) - dx * sin(yaw)
+        return prior if ahead <= 0 and abs(offset) < _CHANGE else ()
+
+    @override
     def select(
         self, model: Continuation, version: Version, point: Point, now: int
     ) -> Decision:
-        mode, origin = self.intent()
+        mode = self._scene[2][0]
         path, reason = version[3]
         reach = _Reach(self._scene, self._robot)
         forecast = (
@@ -367,9 +380,9 @@ class _Choice(_Selection):
         goal = forecast[1] if forecast else ()
         if mode == "observation":
             goal = reach.observe(model, point, self._first)
-        elif mode == "frontier" and forecast and forecast[2] > 0:
-            goal = model.inspect(point, origin, visible=False)
-        chosen = model.choose(self._travel[1], goal, reach)
+        elif forecast:
+            reason = "rejected" if goal else "standoff"
+        chosen = model.choose(self.previous(forecast), goal, reach)
         return (
             mode if chosen else reason,
             "travel" if chosen else "hold",
@@ -403,7 +416,7 @@ class _Reach(_Reachable):
         floor = Floor(cells, width)
         position = cell(point)
         if floor.clear(position, cell(last)):
-            return model.inspect(point, last, visible=True)
+            return model.inspect(point, last)
         trail = cell(forward(first)), cell(last)
         focus = Lookout(floor, spacing, cell(self._robot)).focus(
             position, trail, area

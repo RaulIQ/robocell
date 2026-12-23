@@ -489,3 +489,92 @@ def test_pending_planning_waits_for_clearance_and_cancellation() -> None:
         equal_to((1, 2, ["braking", "braking"])),
         "An obsolete ticket did not wait for stable clearance and release",
     )
+
+
+def test_an_exhausted_frontier_preserves_the_robot_standoff() -> None:
+    """The last 15 cm of this path turn south before the target stops."""
+    events: list[String] = []
+    prediction = prediction_with(_Service([], []), events, [])
+    tick(prediction, 6_000_000_000, bend(-1))
+    event = json.loads(events[-1].data)
+    assert_that(
+        (
+            event["reason"],
+            event["outstanding"] > 0,
+            [round(value, 3) for value in event["target"]],
+            [round(value, 3) for value in event["goal"]],
+        ),
+        equal_to(("frontier", True, [2.75, 0.6], [2.37, 0.75, 0.0])),
+        "The robot did not retain the 53 cm stand-off around the bend",
+    )
+
+
+def test_a_short_trail_cannot_send_the_robot_to_the_estimated_target() -> None:
+    """Retain the outstanding prediction without a valid stand-off."""
+    events: list[String] = []
+    prediction = prediction_with(_Service([], []), events, [], 3.0)
+    tick(prediction, 6_000_000_000, bend(-1))
+    event = json.loads(events[-1].data)
+    assert_that(
+        (
+            event["action"],
+            event["reason"],
+            event["goal"],
+            event["outstanding"] > 0,
+        ),
+        equal_to(("hold", "standoff", [], True)),
+        "A missing stand-off did not hold the robot behind the frontier",
+    )
+
+
+def test_a_rejected_standoff_stays_retired_after_replanning() -> None:
+    """An exhausted target path cannot replace a rejected robot pose."""
+    events: list[String] = []
+    prediction = prediction_with(_Service([], []), events, [])
+    stamp = 6_000_000_000
+    tick(prediction, stamp, bend(-1))
+    x, y, _ = json.loads(events[-1].data)["goal"]
+    prediction.reject(stamp, (x, y))
+    tick(prediction, stamp + 100_000_000, bend(-1))
+    event = json.loads(events[-1].data)
+    assert_that(
+        (event["action"], event["reason"], event["goal"], event["deadline_ns"]),
+        equal_to(("hold", "rejected", [], 17_000_000_000)),
+        "The rejected stand-off did not stay excluded until a new view",
+    )
+
+
+def test_a_shorter_frontier_restores_the_full_standoff() -> None:
+    """A retained goal cannot cut ten centimetres from the new stand-off."""
+    events: list[String] = []
+    prediction = prediction_with(_Service([], []), events, [])
+    for index, shift in enumerate((0.1, 0.0, 0.05, 0.0, 0.05)):
+        message = bend(-1)
+        message.info.origin.position.x += shift
+        tick(prediction, 6_000_000_000 + 100_000_000 * index, message)
+    assert_that(
+        [round(json.loads(event.data)["goal"][0], 3) for event in events[-5:]],
+        equal_to([2.47, 2.37, 2.37, 2.37, 2.37]),
+        "The shorter frontier did not restore the full stand-off",
+    )
+
+
+def test_an_exhausted_path_stays_stable_during_small_tf_changes() -> None:
+    """An equivalent map correction retains both the forecast and the goal."""
+    requests, events = list[Ends](), list[String]()
+    prediction = prediction_with(_Service(requests, []), events, [])
+    tick(prediction, 6_000_000_000, bend(-1))
+    message, transform = bend(-1), Transform()
+    message.data[0] = -1
+    transform.translation.x = 0.001
+    prediction.update(
+        6_100_000_000,
+        (b"A" * 16, history()),
+        message,
+        (Planar(transform), base((0.701, 0.75))),
+    )
+    assert_that(
+        (len(requests), json.loads(events[-1].data)["goal"]),
+        equal_to((1, json.loads(events[-2].data)["goal"])),
+        "An exhausted path did not retain the unchanged stand-off",
+    )
