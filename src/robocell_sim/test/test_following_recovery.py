@@ -166,3 +166,33 @@ def test_turning_toward_a_wall_requires_a_fresh_braking_check() -> None:
         equal_to(("hold", "travel")),
         "A changed heading did not refresh the braking check on the same map",
     )
+
+
+def shift(screen: tuple[int, int], point: Point, corner: int) -> Snapshot:
+    """Apply a small base correction and change a distant wall."""
+    scene, _, _ = snapshot(corner, screen)
+    return scene, point, lambda p: (p[0] - point[0], p[1] - point[1])
+
+
+@pytest.mark.parametrize(
+    ("screen", "outside", "inside", "clear"),
+    [
+        ((38, 18), (1.635, 0.9), (1.636, 0.9), (1.62, 0.9)),
+        ((36, 21), (1.65, 0.863), (1.65, 0.864), (1.65, 0.85)),
+        ((33, 21), (1.6505, 0.9), (1.6495, 0.9), (1.67, 0.9)),
+    ],
+)
+def test_small_pose_changes_cannot_oscillate_across_a_braking_boundary(
+    screen: tuple[int, int], outside: Point, inside: Point, clear: Point
+) -> None:
+    """Only material clearance permits travel again on a changing map."""
+    loss, _ = inspect(0)
+    actions = []
+    for corner, point in enumerate((outside, inside, outside, clear)):
+        loss, decision = update(loss, shift(screen, point, corner))
+        actions.append(decision[1])
+    assert_that(
+        actions,
+        equal_to(["travel", "hold", "hold", "travel"]),
+        "Position jitter did not leave the braking stop latched",
+    )

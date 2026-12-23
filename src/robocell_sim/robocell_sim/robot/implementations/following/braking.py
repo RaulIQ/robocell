@@ -28,12 +28,13 @@ class Braking(_Braking):
     """Keep enough space ahead for a full-speed cancellation on every tick."""
 
     _mapping: Snapshot
+    _release: float
 
     @override
     def __call__(self) -> bool:
         scene, robot, _ = self._mapping
         (cells, width, spacing, _), (_, _, cell, _), _ = scene
-        margin = _PADDING + spacing / sqrt(2)
+        margin = _PADDING + self._release + spacing / sqrt(2)
         radius = ceil(
             hypot(_FRONT + _BRAKING + margin, _SIDE + margin) / spacing
         )
@@ -58,6 +59,6 @@ class Braking(_Braking):
             (x + (point[0] + 0.5) * spacing, y + (point[1] + 0.5) * spacing)
         )
         return (
-            0 <= ahead <= _FRONT + _BRAKING + margin
+            -self._release <= ahead <= _FRONT + _BRAKING + margin
             and abs(side) <= _SIDE + margin
         )

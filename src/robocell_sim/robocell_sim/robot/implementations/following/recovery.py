@@ -176,7 +176,8 @@ class _Step(_Transition):
         scene, robot, _ = mapping
         renewed = self.renew(version, scene)
         reason, points, _ = scene[2]
-        if points and Braking(mapping)():
+        release = _CHANGE if version[3][1] == "braking" else 0.0
+        if points and Braking(mapping, release)():
             reason, points = "braking", ()
         if not points or not motion:
             return self.hold(renewed, reason)
