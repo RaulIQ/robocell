@@ -132,6 +132,14 @@ Allow an unsafe planner result to retry after one second under the
 same conditions as a failed planner result, with fresh validation
 and the original capture deadline.
 
+On `0a04745`, the live-map counterpart lost ID 0 at 2.364 s. The
+first plan failed validation; the subsequent planner requests failed.
+There were 16 attempts and zero validated paths before the original
+18.364 s deadline. The robot stopped without contact or recovery.
+The next live-map improvement needs to obtain another reachable
+observation of the frontier when the current grid cannot support a
+valid forecast.
+
 ## Earlier clean-map protocol
 
 Run Search on the verified checkout first. Use seed 284 once per row and
