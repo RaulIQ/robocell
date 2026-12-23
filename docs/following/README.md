@@ -79,6 +79,28 @@ of clock skew. Search expires at `search_timeout` seconds after the last
 capture, independently of the goal lifetime. Search viewpoints carry
 their own publication times and cannot extend that deadline.
 
+### Motion at loss
+
+`Motion` reads the current Search history in `odom`. It keeps the last
+finite position and its RGB timestamp separate from the velocity estimate.
+A new Follow request can reuse one eligible observation, which cannot
+supply a velocity on its own.
+
+The fit uses the shortest suffix with at least three captures spanning
+250 ms and at least 10 cm of displacement. Gaps over 500 ms separate
+losses. The displacement threshold matches the existing stationary check.
+A recent turn determines the direction once the new leg supplies enough
+evidence. Shorter turns may still mix both legs.
+
+For each axis the least-squares line passes through the last observation.
+The slope is the sum of time offset times position offset divided by the
+sum of squared time offsets, with time in seconds. The two slopes give
+velocity in m/s. Its magnitude gives speed. A point more than 3 cm from
+the fitted position at its capture time invalidates the fit. Noise at
+the last capture can bias both slopes. Insufficient or inconsistent
+evidence yields zero velocity marked invalid. The recorded trail and
+deadline stay unchanged.
+
 ## Acceptance
 
 The limits are fixed in `scenarios.py` before the run:
