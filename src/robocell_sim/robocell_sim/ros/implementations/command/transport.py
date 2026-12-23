@@ -21,9 +21,15 @@ Role = Literal["acceptance", "result", "cancellation"]
 Response = Callable[[Future], None]
 
 
+class _Submission(Action, Protocol):
+    """Observe responses for either action on the shared motion slot."""
+
+    def submit(self, future: Future, mode: str, replies: Replies) -> None: ...
+
+
 @final
 @dataclass(frozen=True)
-class Transport(Action):
+class Transport(_Submission):
     """Keep cancellation bound to the currently accepted Nav2 handle."""
 
     _endpoint: Endpoint
@@ -36,6 +42,15 @@ class Transport(Action):
 
     @override
     def send(self, pose: PoseStamped, mode: Mode, replies: Replies) -> None:
+        self.submit(
+            self._endpoint.send_goal_async(Goal(pose)(mode)),
+            "home" if mode == "home" else "follow",
+            replies,
+        )
+
+    @override
+    def submit(self, future: Future, mode: str, replies: Replies) -> None:
+        """Bind a submitted action to the same cancellation lifecycle."""
         pending = _Pending(
             self._dispatch,
             self._cancel,
@@ -47,12 +62,8 @@ class Transport(Action):
         )
         pending.expect(
             "acceptance",
-            self._endpoint.send_goal_async(Goal(pose)(mode)),
-            _Request(
-                "home" if mode == "home" else "follow",
-                replies,
-                pending,
-            ).accept,
+            future,
+            _Request(mode, replies, pending).accept,
         )
 
     @override
@@ -128,7 +139,7 @@ class _Lifecycle(Protocol):
 class _Request(_Lifecycle):
     """Retain ownership until rejection or a confirmed terminal result."""
 
-    _mode: Mode
+    _mode: str
     _replies: Replies
     _pending: _Responses
 

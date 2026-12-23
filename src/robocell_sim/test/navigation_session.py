@@ -26,6 +26,13 @@ from robocell_sim.ros.interfaces.navigation import Endpoint, Navigation
 from robocell_sim.ros.messages import Buffer, Clock, GoalInfo, PoseStamped
 
 from test.mapping import mapped
+from test.spin_stub import SpinStub
+
+
+class _Acceptance(Protocol):
+    """Complete an outstanding goal request."""
+
+    def reply(self, reply: object) -> None: ...
 
 
 class _Controlled(Endpoint, Protocol):
@@ -181,7 +188,7 @@ class _Replay(Protocol):
     def advance(self, run: Session) -> None: ...
     def begin(self, run: Session, tick: int = 0) -> None: ...
     def accept(self, run: Session) -> Goal: ...
-    def acknowledge(self, endpoint: Nav2Stub, *results: Future) -> Goal: ...
+    def acknowledge(self, endpoint: _Acceptance, *results: Future) -> Goal: ...
     def finish(
         self,
         goal: Goal,
@@ -220,7 +227,7 @@ class _Timeline(_Replay):
         return goal
 
     @override
-    def acknowledge(self, endpoint: Nav2Stub, *results: Future) -> Goal:
+    def acknowledge(self, endpoint: _Acceptance, *results: Future) -> Goal:
         """Accept the pending goal and record cancellation requests."""
         goal: Goal = Future(), []
         endpoint.reply(
@@ -248,7 +255,7 @@ class _Setup(Protocol):
     """Connect a navigation session to its clock, event queue and map."""
 
     def callbacks(self, node: Node) -> Callbacks: ...
-    def simulated(self, node: Node, seconds: int) -> None: ...
+    def simulated(self, node: Node, seconds: float) -> None: ...
     def mapped(self, node: Node) -> Buffer: ...
     def connected(
         self,
@@ -267,6 +274,7 @@ class _Simulation(_Setup):
 
     _start: int
     _clock: str
+    _rotations: tuple[SpinStub, ...] = ()
 
     @override
     def callbacks(self, node: Node) -> Callbacks:
@@ -274,7 +282,7 @@ class _Simulation(_Setup):
         return {item.topic_name: item.callback for item in node.subscriptions}
 
     @override
-    def simulated(self, node: Node, seconds: int) -> None:
+    def simulated(self, node: Node, seconds: float) -> None:
         """Deliver a clock tick to the simulation time source."""
         self.callbacks(node)[self._clock](
             Clock(clock=Time(seconds=seconds).to_msg()),
@@ -303,7 +311,7 @@ class _Simulation(_Setup):
         buffer = self.mapped(node)
         goals: list[str] = []
         endpoint = Nav2Stub(goals.append, goals.copy, positions.append)
-        commands = Nav2(node).navigation(
+        commands = Nav2(node, self._rotations).navigation(
             endpoint,
             controls,
             mapping=(buffer,),

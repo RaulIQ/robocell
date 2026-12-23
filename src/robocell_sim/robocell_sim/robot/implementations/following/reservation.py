@@ -82,10 +82,17 @@ class Reservation(Reserving):
         return replace(self, _observed=max(stamp, self._observed))
 
     @override
-    def status(self, now: int) -> tuple[Episode | tuple[()], str]:
+    def status(
+        self, now: int, *, localized: bool = True
+    ) -> tuple[Episode | tuple[()], str]:
         expired = (
             self._episode
             and now >= self._episode[2]
             and self._action != "reacquired"
         )
-        return self._episode, "expired" if expired else self._action
+        action = (
+            "suspended"
+            if not localized and self._action == "travel"
+            else self._action
+        )
+        return self._episode, "expired" if expired else action
