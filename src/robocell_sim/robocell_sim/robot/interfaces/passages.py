@@ -12,6 +12,7 @@ Evidence = Literal[
     "passage", "frontier", "closed", "blocked", "unknown", "limit"
 ]
 Survey = tuple[Candidates, Candidates, Evidence, int]
+Walk = tuple[Region, Mapping[Cell, int], int]
 
 
 class Surveying(Protocol):
@@ -21,8 +22,8 @@ class Surveying(Protocol):
         """Return passages, frontiers, evidence and visited cell count."""
         ...
 
-    def inspect(self, floor: Space, start: Cell, entrance: Region) -> Survey:
-        """Inspect the free space remaining beyond the entrance."""
+    def walk(self, start: Cell, trail: tuple[Cell, ...]) -> Walk:
+        """Return the entrance, free depths and visits including rejections."""
         ...
 
     def edges(

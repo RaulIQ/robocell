@@ -241,7 +241,17 @@ def test_the_entrance_cannot_close_a_junction_at_the_last_sighting(
 
 
 @pytest.mark.parametrize(
-    "positions", [((60, 41),), ((60, 41), (60, 40)), ((60, 41), (62, 48))]
+    "positions",
+    [
+        ((60, 41),),
+        ((60, 41), (60, 40)),
+        ((60, 41), (62, 48)),
+        ((60, 41), (58, 40)),
+        ((50, 44),),
+        ((51, 44),),
+        ((52, 44),),
+        ((66, 39),),
+    ],
 )
 def test_an_isolated_obstacle_cannot_end_the_entrance_section(
     positions: tuple[tuple[int, int], ...],
@@ -256,11 +266,22 @@ def test_an_isolated_obstacle_cannot_end_the_entrance_section(
     for x, y in positions:
         cells[79 * y + x] = 100
     cells[79 * 61 + 60] = -1
-    _, edges, reason, _ = Passages(cells, 79, 0.05).survey(
+    _, edges, reason, visited = Passages(cells, 79, 0.05).survey(
         (62, 53), ((60, 47),)
     )
     assert_that(
-        (len(edges), reason),
-        equal_to((0, "unknown")),
+        (len(edges), reason, visited > 0),
+        equal_to((0, "unknown", True)),
         "The opening behind the entrance did not stay excluded",
+    )
+
+
+def test_both_entrance_attempts_share_the_visit_budget() -> None:
+    """The second walk alone needs 11529 visits on a five-centimetre grid."""
+    cells = [0] * (190 * 122)
+    cells[190 * 63 + 28] = 100
+    assert_that(
+        Passages(cells, 190, 0.05).survey((40, 61), ((31, 61),)),
+        equal_to(((), (), "limit", 12000)),
+        "The second attempt did not retain the cost of the first walk",
     )

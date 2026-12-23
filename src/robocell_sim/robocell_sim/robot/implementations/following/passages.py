@@ -15,6 +15,7 @@ from robocell_sim.robot.interfaces.passages import (
     Region,
     Survey,
     Surveying,
+    Walk,
 )
 from robocell_sim.robot.interfaces.space import Cell, Space
 
@@ -34,18 +35,49 @@ class _Cut:
     _spacing: float
     _axis: Callable[[float, float], Cell]
 
-    def __call__(self, section: Region, depth: float) -> bool:
-        """Reject a short bypass around a local obstruction."""
+    def __call__(self, section: Region, depth: float, budget: int) -> Walk:
+        """Stop on reaching the strip behind a candidate entrance."""
         barrier = frozenset(y * self._width + x for x, y in section)
         floor = Floor(self._cells, self._width, barrier)
-        start = self._axis(0, 0)
-        if floor.unknown(start) or not floor.clear(start, start):
-            return False
-        behind = self._axis(
-            -max(depth, self._spacing * 2) - 1.5 * self._spacing, 0
+        reach = min(_BUDGET, ceil(_OPENING / (2 * self._spacing)))
+        behind = frozenset(
+            self._axis(
+                -max(depth, self._spacing * 2) - 1.5 * self._spacing,
+                i * self._spacing,
+            )
+            for i in range(-reach, reach + 1)
         )
-        walk = floor.reachable(start, ceil(1.5 / self._spacing))
-        return behind not in (cell for cell, _ in islice(walk, _BUDGET))
+        walk = floor.reachable(self._axis(0, 0), ceil(_HORIZON / self._spacing))
+        depths = {}
+        for point, steps in islice(walk, budget):
+            depths[point] = steps
+            if point in behind:
+                return frozenset(), {}, len(depths)
+        return section, depths, len(depths)
+
+
+@final
+@dataclass(frozen=True)
+class _Attempts:
+    """Prefer the narrowest entrance which cannot be bypassed."""
+
+    _cut: _Cut
+
+    def __call__(self, sections: Mapping[float, Region]) -> Walk:
+        """Count visits across attempts and retain the accepted walk."""
+        visited = 0
+        for _, depth in sorted(
+            (len(cells), d) for d, cells in sections.items() if cells
+        ):
+            entrance, depths, count = self._cut(
+                sections[depth], depth, _BUDGET - visited
+            )
+            visited += count
+            if visited == _BUDGET:
+                break
+            if entrance:
+                return entrance, depths, visited
+        return frozenset(), {}, visited
 
 
 @final
@@ -59,6 +91,24 @@ class Passages(Surveying):
 
     @override
     def survey(self, start: Cell, trail: tuple[Cell, ...]) -> Survey:
+        entrance, depths, visited = self.walk(start, trail)
+        floor = Floor(self._cells, self._width)
+        reason: Evidence = "unknown" if floor.clear(start, start) else "blocked"
+        if not entrance:
+            return (), (), "limit" if visited == _BUDGET else reason, visited
+        edges, unknown = self.edges(floor, depths)
+        arms = Wave(depths, self._spacing, entrance).arms()
+        reason = "unknown" if unknown else "closed"
+        if edges or arms:
+            reason = "frontier" if edges else "passage"
+        return arms, edges, reason, visited
+
+    @override
+    def entrance(self, start: Cell, trail: tuple[Cell, ...]) -> Region:
+        return self.walk(start, trail)[0]
+
+    @override
+    def walk(self, start: Cell, trail: tuple[Cell, ...]) -> Walk:
         if (
             self._width <= 0
             or len(self._cells) % self._width
@@ -66,33 +116,7 @@ class Passages(Surveying):
         ):
             error = "Passages require a rectangular grid and positive spacing"
             raise ValueError(error)
-        entrance = self.entrance(start, trail)
-        barrier = frozenset(y * self._width + x for x, y in entrance)
-        floor = Floor(self._cells, self._width, barrier)
-        if not entrance:
-            return (
-                (),
-                (),
-                "unknown" if floor.clear(start, start) else "blocked",
-                0,
-            )
-        return self.inspect(floor, start, entrance)
-
-    @override
-    def inspect(self, floor: Space, start: Cell, entrance: Region) -> Survey:
-        walk = floor.reachable(start, ceil(_HORIZON / self._spacing))
-        depths = dict(islice(walk, _BUDGET))
-        if len(depths) == _BUDGET:
-            return (), (), "limit", len(depths)
-        edges, unknown = self.edges(floor, depths)
-        arms = Wave(depths, self._spacing, entrance).arms()
-        reason: Evidence = "unknown" if unknown else "closed"
-        if edges or arms:
-            reason = "frontier" if edges else "passage"
-        return arms, edges, reason, len(depths)
-
-    @override
-    def entrance(self, start: Cell, trail: tuple[Cell, ...]) -> Region:
+        floor = Floor(self._cells, self._width)
         previous = next(
             (
                 cell
@@ -101,32 +125,27 @@ class Passages(Surveying):
             ),
             start,
         )
-        if previous == start:
-            return frozenset()
+        if (
+            previous == start
+            or floor.unknown(start)
+            or not floor.clear(start, start)
+        ):
+            return frozenset(), {}, 0
         direction = start[0] - previous[0], start[1] - previous[1]
         length = hypot(*direction)
         corridor = Corridor(start, direction, length * self._spacing)
         step = self._spacing * length / max(map(abs, direction))
-        cut = _Cut(self._cells, self._width, self._spacing, corridor)
-        sections = (
-            (
-                frozenset(
+        return _Attempts(
+            _Cut(self._cells, self._width, self._spacing, corridor)
+        )(
+            {
+                depth: frozenset(
                     cell
                     for sign in (-1, 1)
                     for cell in self.side(corridor, sign * step, depth)
-                ),
-                depth,
-            )
-            for depth in (0.25, 0.6)
-        )
-        return min(
-            (
-                section
-                for section, depth in sections
-                if section and cut(section, depth)
-            ),
-            key=len,
-            default=frozenset(),
+                )
+                for depth in (0.25, 0.6)
+            }
         )
 
     @override
