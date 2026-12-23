@@ -262,7 +262,7 @@ def test_one_scan_waits_for_a_pending_path_to_terminate() -> None:
 
 
 @pytest.mark.parametrize(
-    "reason", ["pending", "unsafe", "rejected", "unavailable"]
+    "reason", ["pending", "unsafe", "rejected", "unavailable", "failed"]
 )
 def test_failed_plans_expire_on_the_original_clock(reason: str) -> None:
     """The loss timeout also applies while the map or NavFn stalls."""
@@ -275,6 +275,29 @@ def test_failed_plans_expire_on_the_original_clock(reason: str) -> None:
         [json.loads(item.data)[4] for item in commands],
         equal_to(["claim", "hold", "hold", "release"]),
         "A missing plan did not hold until the original deadline",
+    )
+
+
+def test_a_failed_plan_can_retry_after_the_home_map_catches_up() -> None:
+    """Keep the original capture while the secondary costmap is refreshed."""
+    requests, events, counts = list[Ends](), list[String](), list[int]()
+    results: list[Plan] = [((), "failed")]
+    prediction = prediction_with(_Service(requests, results), events, [])
+    for stamp in (6_000_000_000, 6_999_999_999, 7_000_000_000, 7_999_999_999):
+        tick(prediction, stamp, corridor(48))
+        counts.append(len(requests))
+    results.clear()
+    tick(prediction, 8_000_000_000, corridor(48))
+    report = json.loads(events[-1].data)
+    assert_that(
+        (
+            counts,
+            len(requests),
+            report["deadline_ns"],
+            bool(report["path"]),
+        ),
+        equal_to(([1, 1, 2, 2], 3, 17_000_000_000, True)),
+        "The failed plan did not retry after the map refresh",
     )
 
 

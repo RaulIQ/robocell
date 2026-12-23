@@ -29,6 +29,7 @@ from robocell_sim.robot.interfaces.recovering import (
 from robocell_sim.robot.interfaces.searching import History, Point, Track, Trail
 
 _CHANGE = 0.01
+_RETRY = 1_000_000_000
 
 
 class _Recovery(Protocol):
@@ -249,11 +250,16 @@ class _Step(_Transition):
         candidates = points if mode == "passage" else model.candidates(points)
         if not candidates:
             return self.hold(version, "rejected")
+        previous = version[2]
         if mode not in {"observation", "shared"}:
             version = self.request(version, origin, candidates[0])
         decision = choice.select(model, version, candidates[0], self._timing[0])
         goal = decision[2]
-        stamp = self._travel[0] if self._travel[1] == goal else self._timing[0]
+        stamp = (
+            self._travel[0]
+            if self._travel[1] == goal and (goal or previous == version[2])
+            else self._timing[0]
+        )
         return (
             self._episode,
             "active",
@@ -266,7 +272,12 @@ class _Step(_Transition):
         revision, scene, ticket, (path, reason) = version
         if not ticket or not scene:
             return version
-        if reason in {"new", "braking"} and self._plans.released():
+        retry = (
+            reason == "failed"
+            and not self._travel[1]
+            and self._timing[0] - self._travel[0] >= _RETRY
+        )
+        if (reason in {"new", "braking"} or retry) and self._plans.released():
             ticket = (*ticket[:2], ticket[2] + 1, revision)
             self._plans.request(
                 ticket, scene[2][2], (start, end), self._episode[2]

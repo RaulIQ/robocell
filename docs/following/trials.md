@@ -293,6 +293,27 @@ path. It must not reuse a previous goal or heading that has not passed
 this check. Confirmed multiple target passages still require a scan.
 A loss with insufficient motion evidence still holds position.
 
+On `7302a57`, Predictive passed the intermediate layout, recovering
+ID 0 at 13.016 s and resuming Follow at 13.300 s after both departures.
+Search expired. No contacts occurred in either mode.
+
+| Bend | Cube passed (s) | First known map cell (s) | Validated path before return |
+| --- | ---: | ---: | --- |
+| First | 6.974 | 8.820 | No |
+| Second | 11.986 | 14.520 | No |
+
+In the original layout, Predictive resumed Follow at 14.080 s after
+the fresh capture at 13.948 s. Its second loss after 14.832 s produced
+two NavFn requests. The planner rejected both paths from approximately
+(3.02, 1.11) to (3.50, 2.30) in the map frame. The raw grid had no
+occupied cells within three grid-cell steps of the latter start at
+15.600 s; it did at 15.320 s. The Home map and static costmap updates each
+have a 0.5 s period, so the planning view can lag this change.
+The Home costmap was not recorded and its exact occupancy at the
+requests remains unknown. A failed plan can now retry once per second
+while holding, within the original capture deadline. It must still
+pass the existing path validation before authorizing any travel.
+
 ## Recessed T
 
 The original robot yaw reached about +0.26 rad on approach at 12 s,
