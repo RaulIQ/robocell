@@ -17,8 +17,8 @@ def test_home_disables_follow_and_offers_cancellation() -> None:
         Status(
             Pursuit(_intent="stop", _stage="idle", _visible=False).status(),
             "ready",
-            Return().event("request"),
-            "waiting",
+            (Return().event("request"), "waiting"),
+            _released=True,
         ),
         available=True,
     )

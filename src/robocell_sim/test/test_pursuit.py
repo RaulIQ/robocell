@@ -260,3 +260,28 @@ def test_a_rejection_cannot_invalidate_a_newer_sighting_or_session() -> None:
         equal_to((False, "start", False, False, False, "start")),
         "a late rejection did not leave the newer request intact",
     )
+
+
+@pytest.mark.parametrize("pending", [True, False])
+def test_a_replacement_waits_for_the_previous_viewpoint_to_end(
+    *, pending: bool
+) -> None:
+    """A moved Search goal cannot overlap an outstanding action."""
+    pursuit = Pursuit(_intent="follow", _stage="idle", _visible=False)
+    sent = pursuit.sight(visible=True).seek().response().event("sent")[0]
+    active = sent if pending else sent.response().event("accepted")[0]
+    moved = active.seek(changed=True, supersede=True)
+    ready = moved.response().event("accepted")[0] if pending else moved
+    leaving = ready.response().event("cancel")[0]
+    assert_that(
+        (
+            ready.status().decision(),
+            leaving.status().decision(),
+            leaving.response()
+            .event("canceled", changed=True)[0]
+            .status()
+            .decision(),
+        ),
+        equal_to(("cancel", "wait", "start")),
+        "Search did not wait for the displaced action",
+    )

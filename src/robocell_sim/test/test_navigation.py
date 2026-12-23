@@ -1,5 +1,6 @@
 """The control panel and experiments share one navigation lifecycle."""
 
+import json
 import queue
 import time
 from collections.abc import Callable, Sequence
@@ -43,6 +44,7 @@ from test.navigation_session import (
     finish_goal,
     mapped_buffer,
     session,
+    simulated,
     simulation,
     stamped_pose,
 )
@@ -1705,4 +1707,251 @@ def test_a_terminal_result_at_late_acceptance_releases_motion(
         (run[0].status().released(), not attempts, len(run[1].goals())),
         equal_to((True, mode == "follow" or deferred, 1)),
         "late acceptance did not respect a known terminal result during Stop",
+    )
+
+
+def directive(
+    owner: GoalInfo, number: int, action: str, position: tuple[float, ...] = ()
+) -> String:
+    """Issue a versioned decision on a simulated loss."""
+    return String(
+        data=json.dumps(
+            [
+                bytes(owner.goal_id.uuid).hex(),
+                12_050_000_000,
+                28_050_000_000,
+                12_900_000_000 + number,
+                action,
+                position,
+            ]
+        )
+    )
+
+
+def prediction(
+    robot: Node, *, deferred: bool
+) -> tuple[Session, GoalInfo, Goal]:
+    """Grant the planner while a Follow action awaits cancellation."""
+    run = started_session(deferred=deferred, create=lambda: robot)
+    begin_follow(run)
+    owner = session(robot)
+    run[2]["/follow/directive"](directive(owner, 1, "claim"))
+    advance_clock(run)
+    return run, owner, accept_goal(run)
+
+
+def predicted(robot: Node, *, deferred: bool) -> tuple[Session, GoalInfo]:
+    """Issue a prediction after the last Follow goal ends."""
+    run, owner, pursuit = prediction(robot, deferred=deferred)
+    run[2]["/follow/directive"](directive(owner, 2, "travel", (1.3, 1.8, 0.3)))
+    complete(run, pursuit)
+    return run, owner
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_prediction_release_is_required_before_home(
+    robot: Node, *, deferred: bool
+) -> None:
+    """Even a planner awaiting acceptance owns its reservation."""
+    run, owner, pursuit = prediction(robot, deferred=deferred)
+    commands, endpoint, callbacks, _, _ = run
+    commands.toggle("home")
+    complete(run, pursuit)
+    waiting = endpoint.goals()
+    callbacks["/follow/directive"](directive(owner, 2, "release"))
+    advance_clock(run)
+    assert_that(
+        (waiting, endpoint.goals()),
+        equal_to(([""], ["", "home.xml"])),
+        "Home did not wait for both the planner and the last goal",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_withdrawn_prediction_cannot_restart_from_an_old_directive(
+    robot: Node,
+    *,
+    deferred: bool,
+) -> None:
+    """A later hold supersedes travel even while its acceptance is pending."""
+    run, owner = predicted(robot, deferred=deferred)
+    send = run[2]["/follow/directive"]
+    send(directive(owner, 4, "hold"))
+    send(directive(owner, 3, "travel", (1.6, 0.3, 0.2)))
+    advance_clock(run)
+    goal = accept_goal(run)
+    complete(run, goal)
+    assert_that(
+        (len(goal[1]), run[1].goals()),
+        equal_to((1, ["", "search.xml"])),
+        "The hold did not cancel the pending action permanently",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_same_tick_hold_preempts_the_previous_command(
+    robot: Node, *, deferred: bool
+) -> None:
+    """A map can close the route during the same simulation tick."""
+    run, owner = predicted(robot, deferred=deferred)
+    goal = accept_goal(run)
+    run[2]["/follow/directive"](directive(owner, 2, "hold"))
+    advance_clock(run)
+    assert_that(
+        len(goal[1]),
+        equal_to(1),
+        "The client did not cancel the old pose during a map update",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_fresh_camera_goal_supersedes_a_prediction(
+    robot: Node, *, deferred: bool
+) -> None:
+    """A capture can precede publication of the latest prediction."""
+    run, owner = predicted(robot, deferred=deferred)
+    goal = accept_goal(run)
+    run[2]["/goal_update"](captured(840, 0.75))
+    run[2]["/follow/directive"](directive(owner, 4, "travel", (1.6, 0.3, 0.2)))
+    complete(run, goal)
+    assert_that(
+        (len(goal[1]), run[1].goals()),
+        equal_to((1, ["", "search.xml", ""])),
+        "The capture did not prevent an obsolete plan from resuming",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_a_stale_camera_goal_cannot_supersede_a_prediction(
+    robot: Node, *, deferred: bool
+) -> None:
+    """A delayed duplicate and an unversioned status cannot refresh a loss."""
+    run, _ = predicted(robot, deferred=deferred)
+    goal = accept_goal(run)
+    run[2]["/target/status"](String(data="detected"))
+    run[2]["/goal_update"](captured(499, 0.75))
+    advance_clock(run)
+    assert_that(
+        len(goal[1]),
+        equal_to(0),
+        "The client did not reject an unconfirmed detection",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_stop_before_grant_fences_a_delayed_claim(
+    robot: Node, *, deferred: bool
+) -> None:
+    """A delayed request cannot reserve the idle client after STOP."""
+    run = started_session(deferred=deferred, create=lambda: robot)
+    begin_follow(run)
+    owner = session(robot)
+    goal = accept_goal(run)
+    run[0].stop()
+    run[2]["/follow/directive"](directive(owner, 1, "claim"))
+    complete(run, goal)
+    assert_that(
+        run[0].status().released(),
+        equal_to(obj=True),
+        "A late reservation did not respect STOP",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_untrusted_pose_fields_cannot_move_the_robot(
+    robot: Node, *, deferred: bool
+) -> None:
+    """Refuse stale, non-finite, incomplete and malformed commands."""
+    run, owner, pursuit = prediction(robot, deferred=deferred)
+    send = run[2]["/follow/directive"]
+    for pose in ((float("nan"), 1.0, 0.3), (1.0, 2.0), (1.0, 2.0, 0.3, 0.7)):
+        send(directive(owner, 2, "travel", pose))
+    send(String(data="bad"))
+    send(directive(owner, -1_200_000_000, "travel", (1.3, 1.8, 0.3)))
+    complete(run, pursuit)
+    assert_that(
+        run[1].goals(),
+        equal_to([""]),
+        "A corrupt directive did not keep motion withdrawn",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_duplicate_releases_cannot_stop_a_new_sighting(
+    robot: Node, *, deferred: bool
+) -> None:
+    """Preserve Follow after retiring an obsolete planning reservation."""
+    run, owner = predicted(robot, deferred=deferred)
+    search = accept_goal(run)
+    run[2]["/goal_update"](captured(840, 0.75))
+    complete(run, search)
+    pursuit = accept_goal(run)
+    for _ in range(2):
+        run[2]["/follow/directive"](directive(owner, 5, "release"))
+        advance_clock(run)
+    assert_that(
+        len(pursuit[1]),
+        equal_to(0),
+        "The second release did not preserve the new pursuit",
+    )
+
+
+def late_update(run: Session, owner: GoalInfo, *, first: bool) -> None:
+    """Deliver expiry and a late camera update in either order."""
+    late = partial(run[2]["/goal_update"], captured(16850, 0.7))
+    release = partial(
+        run[2]["/follow/directive"], directive(owner, 16_100_000_000, "release")
+    )
+    for deliver in (release, late) if first else (late, release):
+        deliver()
+
+
+def outdated_reply(run: Session, goal: tuple[Goal, ...]) -> None:
+    """Complete an old action with either a rejection or an arrival."""
+    if goal:
+        finish_goal(goal[0], GoalStatus.STATUS_SUCCEEDED)
+    else:
+        reject(run)
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("first", [False, True])
+def test_a_capture_after_expiry_cannot_resume_the_old_request(
+    robot: Node, *, deferred: bool, first: bool
+) -> None:
+    """Enforce the capture deadline even if expiry is still in transit."""
+    run, owner = predicted(robot, deferred=deferred)
+    goal = accept_goal(run)
+    simulated(robot, 29)
+    late_update(run, owner, first=first)
+    complete(run, goal)
+    run[2]["/follow/expired"](
+        GoalInfo(goal_id=owner.goal_id, stamp=captured(50, 0.2).header.stamp)
+    )
+    advance_clock(run)
+    assert_that(
+        (run[0].status().released(), run[1].goals()),
+        equal_to((True, ["", "search.xml"])),
+        "A late sighting did not respect the original episode deadline",
+    )
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("accepted", [False, True])
+def test_an_old_yaw_reply_cannot_block_a_new_view(
+    robot: Node, *, deferred: bool, accepted: bool
+) -> None:
+    """The latest orientation remains eligible after an obsolete reply."""
+    run, owner = predicted(robot, deferred=deferred)
+    goal = (accept_goal(run),) if accepted else ()
+    send = run[2]["/follow/directive"]
+    send(directive(owner, 3, "travel", (1.3, 1.8, 1.1)))
+    advance_clock(run)
+    outdated_reply(run, goal)
+    send(directive(owner, 4, "travel", (1.3, 1.8, 1.1)))
+    advance_clock(run)
+    assert_that(
+        run[1].goals(),
+        equal_to(["", "search.xml", "search.xml"]),
+        "An obsolete orientation did not allow the newer command",
     )

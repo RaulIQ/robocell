@@ -161,3 +161,38 @@ def test_a_request_can_rearm_after_a_superseded_expiry() -> None:
         equal_to(("follow",)),
         "An expiry did not allow rearming from a newer observation",
     )
+
+
+def test_forecasting_preserves_the_original_sightings_until_expiry() -> None:
+    """Request a fresh decision every tick without refreshing the capture."""
+    session = Session(Search(1_730_000_000)).enable(b"new", 17)
+    seen = session.remember(51, (0.25, 0.1)).remember(441, (0.31, 0.1))
+    first, event = seen.advance(
+        512_000_000, 1.17, Corridor(()), mapped="predictive"
+    )
+    second, again = first.advance(
+        1_722_111_003, 1.17, Corridor(()), mapped="predictive"
+    )
+    history = ((51, (0.25, 0.1)), (441, (0.31, 0.1)))
+    desired = ("predict", b"new", (history, ((0.25, 0.1),), ()))
+    assert_that(
+        (
+            event,
+            again,
+            second.advance(1_730_000_441, 1.17, Corridor(()), mapped=False)[1],
+        ),
+        equal_to((desired, desired, ("expire", b"new", 441))),
+        "Planning did not preserve the acquisition deadline and history",
+    )
+
+
+def test_capture_on_deadline_cannot_replace_the_expiring_stamp() -> None:
+    """Handle a camera callback delivered just before the timer."""
+    session = Session(Search(1_730_000_000)).enable(b"new", 17)
+    lost = session.remember(51, (0.25, 0.1))
+    seen = lost.remember(1_730_000_051, (0.35, 0.2), strict=True)
+    assert_that(
+        seen.advance(1_730_000_051, 1.17, Corridor(()), mapped="predictive")[1],
+        equal_to(("expire", b"new", 51)),
+        "The late capture did not retain the old expiry stamp",
+    )

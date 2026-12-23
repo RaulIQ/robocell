@@ -24,6 +24,6 @@ class Progress(Protocol):
         """Hold motion at zero until Nav2 releases a withdrawn request."""
         ...
 
-    def released(self) -> bool:
-        """Tell whether Home can take over navigation."""
+    def released(self, *, motion: bool = False) -> bool:
+        """Check either just Nav2 ownership or the entire operator request."""
         ...
