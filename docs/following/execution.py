@@ -416,6 +416,13 @@ class Recording:
     trace: list[dict[str, object]] = field(default_factory=list)
     localization: Localization = field(default_factory=Localization)
 
+    def interrupt(self, stop: Callable[[], None], stamp: int) -> None:
+        """Stop the operator trial once, on measured rotation."""
+        events = self.evidence._events
+        if not events["cancel"] and events.get("spin_executing") and Rotation(self.trace).interrupt():
+            stop()
+            events["cancel"].append(stamp / 1e9)
+
 
 def observe(
     node: Node, scenario: Scenario, recording: Recording,
@@ -813,7 +820,7 @@ def execute(
     def stop() -> None:
         publishers[2].publish(Twist())
 
-    subscriptions, trace = observe(
+    subscriptions, home = observe(
         node, scenario, recording, home_buffer, lambda: beginning, visual_fusion=visual_fusion
     )
     subscriptions.extend([
@@ -821,7 +828,7 @@ def execute(
         node.create_subscription(JointState, "/joint_states", ready, 10),
     ])
     requested = navigation.navigation(
-        action, Controls(stop, lambda callback: callback), trace=trace,
+        action, Controls(stop, lambda callback: callback), trace=home,
         mapping=(home_buffer,) if home_buffer is not None else (),
     )
     completed = False
@@ -887,23 +894,14 @@ def execute(
                     trigger.call_async(Empty.Request())
                     impact_sent = True
                 if (
-                    not evidence._events["cancel"]
-                    and (
-                        (
-                            scenario.name in {"corner_cancel", "operator_cancel"}
-                            and evidence._events["search"]
-                            and evidence.moment() >= evidence._events["search"][0] + 1.0
-                        )
-                        or (
-                            scenario.name == "spin_cancel"
-                            and beginning is not None
-                            and evidence._events.get("spin_executing")
-                            and Rotation(trace).interrupt()
-                        )
-                    )
+                    scenario.name in {"corner_cancel", "operator_cancel"} and evidence._events["search"]
+                    and not evidence._events["cancel"]
+                    and evidence.moment() >= evidence._events["search"][0] + 1.0
                 ):
                     requested.stop()
                     evidence._events["cancel"].append(evidence.moment())
+                if scenario.name == "spin_cancel" and beginning is not None:
+                    recording.interrupt(requested.stop, node.get_clock().now().nanoseconds)
                 if elapsed >= scenario.duration:
                     break
                 if (

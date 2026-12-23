@@ -213,7 +213,7 @@ class Occlusion:
 
         def received(entry: dict[str, object]) -> float:
             if self._scenario.fixture == "forked":
-                return entry["receipt_ns"] * 1e-9 - origin
+                return (entry["receipt_ns"] - round(origin * 1e9)) / 1e9
             return entry["time"]
 
         spins = [

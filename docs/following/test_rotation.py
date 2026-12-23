@@ -174,3 +174,26 @@ def test_missing_origin_cannot_confirm_a_rotation() -> None:
         result["rotation"], equal_to(0),
         "the absent timestamp did not prevent measurement of a physical turn",
     )
+
+
+@pytest.mark.parametrize(("delay", "expected"), [(0, 1), (1, 0)])
+def test_operator_and_action_share_one_exact_cancellation_stamp(delay: int, expected: int) -> None:
+    trace = records("cancel")
+    trace[-2]["data"]["stamp_ns"] = 3780000000
+    trace[-1]["data"]["stamp_ns"] = 4080000000
+    result = Rotation(trace).evaluate(
+        "spin_cancel", {"scans": 1, "capture_s": 1, "deadline_s": 17, "canceled": 1},
+        arc(6.31), {"cancel": [3 + (780000000 + delay) * 1e-9 - 1]}, (2.1, 3.08, 5),
+    )
+    assert_that(
+        result["rotation"], equal_to(expected),
+        "the cancellation comparison did not preserve nanosecond order",
+    )
+
+
+def test_physical_samples_on_the_exact_boundaries_count_toward_rotation() -> None:
+    measured = Rotation([]).measure(arc(6.29), 2.0000000000000004, 9.399999999999999)
+    assert_that(
+        measured["full_turn"], equal_to(1),
+        "roundoff discarded physical samples on the action boundaries",
+    )

@@ -338,3 +338,25 @@ def test_execution_wakes_the_operator_monitor_only_for_a_running_turn() -> None:
         len(evidence._events["spin_executing"]), equal_to(1),
         "a pending or terminal action triggered the operator monitor",
     )
+
+
+def test_operator_uses_the_recorded_spin_and_stamps_one_stop_on_the_simulation_clock() -> None:
+    from action_msgs.msg import GoalStatus, GoalStatusArray
+
+    from docs.following.execution import Recording
+    from docs.following.scenarios import rotations
+
+    recording = Recording(collector(next(s for s in rotations() if s.name == "spin_cancel")))
+    audit = Audit(recording.evidence, recording.trace, lambda: 0.0, Clock())
+    audit.spin(GoalStatusArray(status_list=[GoalStatus(status=2)]))
+    start = recording.trace[-1]["receipt_ns"] / 1e9
+    calls: list[str] = []
+    for index, angle in enumerate((0.3, 0.32, 0.38, 0.45), 1):
+        recording.trace.append({
+            "event": "pose", "time": start + 0.1 * index, "odom_from_base": [0, 0, angle],
+        })
+        recording.interrupt(lambda: calls.append("stop"), 3480000000 + index * 100000000)
+    assert_that(
+        (calls, recording.evidence._events["cancel"]), equal_to((["stop"], [3.78])),
+        "the operator did not record exactly one command at the threshold crossing",
+    )
