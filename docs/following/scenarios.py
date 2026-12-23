@@ -256,6 +256,12 @@ def trials() -> tuple[Scenario, ...]:
     )
 
 
+def single_bend() -> Scenario:
+    """Keep the original first turn in an enclosed single passage."""
+    original = next(s for s in trials() if s.name == "bends_1")
+    return replace(original, name="single_bend", fixture="single_bend")
+
+
 def short_partition() -> Scenario:
     """Reduce the distance to the opening while retaining the two-bend route."""
     original = next(s for s in trials() if s.name == "partitioned")

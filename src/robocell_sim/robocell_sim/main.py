@@ -97,6 +97,7 @@ class _Options:
                 "recessed",
                 "screened",
                 "short_partition",
+                "single_bend",
             ),
             default="workshop",
         )

@@ -30,11 +30,19 @@ and geometry.
 docker compose run --rm -T -e ROS_DOMAIN_ID=89 dev bash -ec '
   source install/setup.bash
   export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
-  python -m docs.following.validate --scenario bends_1 --predictive \
+  python -m docs.following.validate --scenario single_bend --predictive \
     --full-map --seed 284 --domain "$ROS_DOMAIN_ID" \
-    --output log/289/full-map-bends-1
+    --output log/289/full-map-single-bend
 '
 ```
+
+The first complete-map run of `bends_1` on `8ee4c17` found ambiguous
+continuations at 2.960 s and generated no validated forecast. The
+marker first returned at 6.964 s with no resumed Follow. There were
+zero contacts. Use `single_bend` for the controlled first stage.
+It retains the original target route and approach screen in a closed
+L-shaped corridor with 0.85 m and 1.0 m passage widths. The complete
+map regression requires one continuation through the northbound turn.
 
 ## Earlier clean-map protocol
 
