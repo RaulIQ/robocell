@@ -19,7 +19,9 @@ class Reserving(Protocol):
         """Fence commands preceding a fresh observation."""
         ...
 
-    def status(self, now: int) -> tuple[Episode | tuple[()], str]:
+    def status(
+        self, now: int, *, localized: bool = True
+    ) -> tuple[Episode | tuple[()], str]:
         """Report reservation and capture deadline together."""
         ...
 

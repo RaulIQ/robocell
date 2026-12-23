@@ -1,6 +1,7 @@
 """Validate versioned planner commands before granting Nav2 ownership."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import cos, isfinite, sin
 from typing import Protocol, final, override
@@ -101,7 +102,7 @@ class _Leasing(Protocol):
 class Lease(_Leasing):
     """Publish permission only after reserving the shared motion slot."""
 
-    _clock: Clock
+    _context: tuple[Clock, Callable[[], bool]]
     _deadline: Current[Expiry]
     _outputs: tuple[Topic, Topic]
     _state: Current[Reservation]
@@ -111,7 +112,9 @@ class Lease(_Leasing):
         if directive := _Message(message.data)():
             current = self._state.read()
             selected = current.accept(
-                directive, self._deadline.read().signal()[0], self._clock.now()
+                directive,
+                self._deadline.read().signal()[0],
+                self._context[0].now(),
             )
             if selected is not current:
                 self._state.record(selected)
@@ -125,7 +128,10 @@ class Lease(_Leasing):
 
     @override
     def status(self) -> tuple[Episode | tuple[()], str]:
-        episode, action = self._state.read().status(self._clock.now())
+        clock, ready = self._context
+        episode, action = self._state.read().status(
+            clock.now(), localized=ready()
+        )
         if episode and episode[0] != self._deadline.read().signal()[0]:
             return episode, "withdrawn"
         return episode, action
@@ -141,7 +147,7 @@ class Lease(_Leasing):
                             "request": request.hex(),
                             "capture_ns": capture,
                             "deadline_ns": deadline,
-                            "stamp_ns": self._clock.now(),
+                            "stamp_ns": self._context[0].now(),
                             "frame": "map",
                             "reason": reason,
                         }
@@ -154,7 +160,9 @@ class Lease(_Leasing):
         episode = self.status()[0]
         if episode and self.status()[1] == "scan":
             self._state.record(
-                Reservation(episode, self._clock.now(), "waiting", episode[1])
+                Reservation(
+                    episode, self._context[0].now(), "waiting", episode[1]
+                )
             )
             return (episode,)
         return ()

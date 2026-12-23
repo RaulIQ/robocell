@@ -38,7 +38,7 @@ class _Control(Protocol):
 class Scan(_Control):
     """Keep the original deadline and one exclusive Nav2 action slot."""
 
-    _context: tuple[Clock, Lease]
+    _context: tuple[Clock, Lease, Callable[[], bool]]
     _hardware: tuple[Rotation, Transport, Topic, Callable[[], None]]
     _bearing: Bearing
     _state: Current[_State] = field(
@@ -48,13 +48,14 @@ class Scan(_Control):
     @override
     def __call__(self, episode: Episode) -> None:
         """Submit a single positive turn only if its ramp and cruise fit."""
-        clock, lease = self._context
+        clock, lease, ready = self._context
         endpoint, transport, lock, _ = self._hardware
         now = clock.now()
         self._bearing.begin()
         if not (
             self._bearing.progress().possible(now, episode[2])
             and self._bearing.clear(now)
+            and ready()
             and endpoint.server_is_ready()
         ):
             self._state.record((episode, "", "passive"))
@@ -102,17 +103,14 @@ class Scan(_Control):
     @override
     def visible(self, stamp: int) -> bool:
         """Admit only a fresh configured sighting acquired during the turn."""
-        owner, stage, outcome = self._state.read()
-        arc = self._bearing.progress()
-        clock, lease = self._context
+        owner, _, outcome = self._state.read()
+        clock, lease, _ = self._context
         if owner and outcome == "scanning":
-            return (bool(stage) or arc.complete()) and arc.visible(
-                stamp, clock.now(), owner
-            )
+            return self._bearing.progress().visible(stamp, clock.now(), owner)
         pending, action = lease.status()
         return bool(
             pending
-            and action == "scan"
+            and action in {"claim", "hold", "travel", "scan", "suspended"}
             and pending[1] < stamp < pending[2]
             and Recent(clock)(stamp)
         )
@@ -121,7 +119,7 @@ class Scan(_Control):
     def update(self) -> str:
         """Retire the episode only after action release and frame delivery."""
         owner, stage, outcome = self._state.read()
-        clock, lease = self._context
+        clock, lease, _ = self._context
         if (
             owner
             and outcome == "scanning"

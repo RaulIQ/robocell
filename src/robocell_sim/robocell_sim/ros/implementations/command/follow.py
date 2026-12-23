@@ -76,11 +76,14 @@ class _Signals(_Search):
     _clock: Clock
     _deadline: Current[Expiry]
     _enabled: Topic
-    _connection: tuple[tuple[Topic, Topic], Current[Reservation]]
+    _connection: tuple[
+        tuple[Topic, Topic], Current[Reservation], Callable[[], bool]
+    ]
 
     @override
     def __call__(self) -> Lease:
-        return Lease(self._clock, self._deadline, *self._connection)
+        topics, state, ready = self._connection
+        return Lease((self._clock, ready), self._deadline, topics, state)
 
     @override
     def recent(self, stamp: int, limit: int = GOAL_LIMIT) -> bool:
@@ -227,7 +230,7 @@ class _Fresh:
             if target
             and (
                 not self._signals.recent(stamp)
-                or self._signals().status()[1] == "expired"
+                or self._signals().status()[1] in {"expired", "suspended"}
             )
             else state
         )
@@ -333,10 +336,13 @@ class _Manual:
 
     _scan: Scan
     _client: FollowRequest
+    _lease: Lease
 
     def __call__(self, message: Twist) -> None:
-        if self._client.status()[1] in {"scan", "scanning"} and (
-            message.linear.x or message.angular.z
+        if (
+            self._client.status()[0].requested()
+            and (self._lease.status()[0] or self._scan.status()[0])
+            and (message.linear.x or message.angular.z)
         ):
             self._scan.stop("manual")
             self._client.stop()
@@ -449,43 +455,58 @@ class _Sight(_Observations):
             self._drive.apply(self._drive.status().lose(message.data))
 
 
+_Frames = tuple[tuple[PoseStamped, bool], ...]
+_CAPACITY = 32
+
+
 class _Captures(Protocol):
     """Match delayed camera delivery to measured headings."""
 
     def heading(self, message: Odometry) -> None: ...
+    def replay(self, frames: _Frames) -> None: ...
     def detect(self, message: PoseStamped, *, goal: bool) -> None: ...
 
 
 @final
 @dataclass(frozen=True)
 class _Camera(_Captures):
-    """Retain one last frame if Spin succeeds ahead of odometry."""
+    """Reconcile the last camera frames with delayed terminal odometry."""
 
     _scan: Scan
     _inputs: tuple[Bearing, Lease]
     _target: _Observations
-    _pending: Latest[tuple[PoseStamped, bool]] = field(default_factory=Latest)
+    _pending: Current[_Frames] = field(
+        default_factory=lambda: Current[_Frames](())
+    )
 
     @override
     def heading(self, message: Odometry) -> None:
         self._inputs[0].sample(message)
-        if self._scan.status()[1] == "settling":
-            return
-        for frame, goal in self._pending.read():
-            self._pending.clear()
-            if self._scan.status()[1] == "scanning":
-                self.detect(frame, goal=goal)
+        outcome = self._scan.status()[1]
+        if outcome != "settling" and self._pending.read():
+            frames = self._pending.read()
+            self._pending.record(())
+            if outcome == "scanning":
+                self.replay(frames)
+
+    @override
+    def replay(self, frames: _Frames) -> None:
+        for message, goal in frames:
+            self.detect(message, goal=goal)
 
     @override
     def detect(self, message: PoseStamped, *, goal: bool) -> None:
         stamp = Time.from_msg(message.header.stamp).nanoseconds
         if message.header.frame_id == "odom" and self._scan.visible(stamp):
+            if self._scan.status()[1] == "settling":
+                self._pending.record(
+                    (*self._pending.read(), (message, goal))[:_CAPACITY]
+                )
+                return
             self._inputs[1].observe(stamp)
             self._scan.stop("reacquired")
-        elif self._scan.status()[1] == "settling" and (
-            goal or not self._pending.read()
-        ):
-            self._pending.write((message, goal))
+            if not goal:
+                self._target.detect()
         if goal:
             self._target.offer(message, search=False)
 
@@ -525,16 +546,17 @@ class Follow:
     _node: Node
     _navigation: Transport
     _rotations: tuple[Rotation, ...] = ()
+    _ready: Callable[[], bool] = lambda: True
 
     def __call__(
         self, halt: Callable[[], None], dispatch: Dispatch
     ) -> FollowRequest:
         """Connect the planner to its ROS observations and outputs."""
-        signals = _Endpoints(self._node)()
+        signals = _Endpoints(self._node, self._ready)()
         grid: Latest[OccupancyGrid] = Latest()
         bearing = Bearing(grid)
         scan = Scan(
-            (Timed(self._node), signals()),
+            (Timed(self._node), signals(), self._ready),
             (
                 self._rotations[0]
                 if self._rotations
@@ -607,7 +629,7 @@ class _Topics:
         self._node.create_subscription(
             Twist,
             "/cmd_vel_manual",
-            self._dispatch(_Manual(scan, client)),
+            self._dispatch(_Manual(scan, client, self._signals())),
             1,
         )
         self._node.create_subscription(
@@ -665,6 +687,7 @@ class _Endpoints:
     """Connect all reports to a single client reservation."""
 
     _node: Node
+    _ready: Callable[[], bool]
 
     def __call__(self) -> _Signals:
         return _Signals(
@@ -685,5 +708,6 @@ class _Endpoints:
                     ),
                 ),
                 Current(Reservation()),
+                self._ready,
             ),
         )

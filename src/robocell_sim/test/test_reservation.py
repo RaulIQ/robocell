@@ -41,3 +41,14 @@ def test_a_release_before_a_claim_fences_its_reservation() -> None:
         equal_to(((), "")),
         "A delayed claim did not stay revoked",
     )
+
+
+def test_map_travel_requires_localization_even_at_a_paused_tick() -> None:
+    """The reservation remains held while motion is withdrawn."""
+    episode = b"R" * 16, 97, 8_100_000_000
+    now = 1_330_000_000
+    assert_that(
+        Reservation(episode, now, "travel", 97).status(now, localized=False),
+        equal_to((episode, "suspended")),
+        "Losing localization did not suspend map travel",
+    )
