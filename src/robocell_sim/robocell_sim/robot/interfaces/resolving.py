@@ -11,7 +11,7 @@ from robocell_sim.robot.interfaces.passages import (
 from robocell_sim.robot.interfaces.space import Cell
 
 Cells = tuple[Cell, ...]
-Reason = Evidence | Literal["ambiguous", "observation"]
+Reason = Evidence | Literal["ambiguous", "observation", "shared"]
 Choice = tuple[Reason, Cells, Region]
 
 

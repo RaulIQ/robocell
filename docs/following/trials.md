@@ -268,6 +268,31 @@ the original divider. It retains the supplemental hidden-bend gate.
 Run the same paired command with `--scenario middle_partition` and
 `log/middle-partition/$mode` as the output directory.
 
+On `3e0b78c`, both modes in the intermediate and original layouts
+experienced valid continuous losses through two bends and expired
+without recovery or contact. Predictive first mapped the first bend in
+the intermediate layout at 9.340 s. The cube passed it at 6.942 s.
+The second bend was never registered as known during the run, and the
+last sighting still lacked the required free margin. No validated
+target path or forecast was issued.
+
+The original layout stalled at 2.820 s when the map revealed a
+three-cell opening between the robot and the longer forward boundary.
+Both segments supported observation positions, so the existing
+ambiguity rule withheld travel. The initial result that resumed Follow
+at 13.700 s has not been reproduced consistently.
+
+When separate unknown boundaries have a common observation position,
+the robot may now approach it while keeping its entire required free
+square before the earliest opening. The depth camera must have a clear
+ray to at least one cell of every boundary in the same orientation.
+Use its simulated 76 mm forward and 15 mm lateral displacement and
+40 degree vertical field of view with a 16:9 image. The `shared`
+decision publishes an observation goal without requesting a target
+path. It must not reuse a previous goal or heading that has not passed
+this check. Confirmed multiple target passages still require a scan.
+A loss with insufficient motion evidence still holds position.
+
 ## Recessed T
 
 The original robot yaw reached about +0.26 rad on approach at 12 s,

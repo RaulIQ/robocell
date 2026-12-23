@@ -249,7 +249,7 @@ class _Step(_Transition):
         candidates = points if mode == "passage" else model.candidates(points)
         if not candidates:
             return self.hold(version, "rejected")
-        if mode != "observation":
+        if mode not in {"observation", "shared"}:
             version = self.request(version, origin, candidates[0])
         decision = choice.select(model, version, candidates[0], self._timing[0])
         goal = decision[2]
@@ -378,11 +378,13 @@ class _Choice(_Selection):
             else ()
         )
         goal = forecast[1] if forecast else ()
-        if mode == "observation":
+        if mode in {"observation", "shared"}:
             goal = reach.observe(model, point, self._first)
         elif forecast:
             reason = "rejected" if goal else "standoff"
-        chosen = model.choose(self.previous(forecast), goal, reach)
+        chosen = model.choose(
+            () if mode == "shared" else self.previous(forecast), goal, reach
+        )
         return (
             mode if chosen else reason,
             "travel" if chosen else "hold",
@@ -415,12 +417,12 @@ class _Reach(_Reachable):
         )
         floor = Floor(cells, width)
         position = cell(point)
-        if floor.clear(position, cell(last)):
-            return model.inspect(point, last)
         trail = cell(forward(first)), cell(last)
         focus = Lookout(floor, spacing, cell(self._robot)).focus(
-            position, trail, area
+            position, trail, area, shared=self._scene[2][0] == "shared"
         )
+        if focus == (cell(last),):
+            return model.inspect(point, last)
         return (
             (point, atan2(focus[0][1] - position[1], focus[0][0] - position[0]))
             if focus
@@ -433,6 +435,6 @@ class _Reach(_Reachable):
             self._scene
         )
         floor = Floor(cells, width)
-        if mode != "observation":
+        if mode not in {"observation", "shared"}:
             area = Lookout(floor, spacing, cell(self._robot)).reached()
         return Waypoint(area, spacing).fits(cell(point), ceil(0.19 / spacing))

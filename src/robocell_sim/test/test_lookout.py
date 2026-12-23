@@ -176,11 +176,45 @@ def test_a_known_cell_between_boundary_segments_keeps_the_opening() -> None:
     )
 
 
-def test_separated_openings_cannot_choose_an_arm() -> None:
-    """A second independent opening must leave the choice unresolved."""
+def test_separated_openings_can_be_observed_from_the_shared_side() -> None:
+    """Keep the branch unresolved and look at both openings from safe floor."""
+    cells = partition(0)
+    start, opening = 33, 43
+    cells[75 * 24 + opening : 75 * 24 + opening + 3] = [-1] * 3
+    lookout = Lookout(Floor(cells, 75), 0.05, (start, 19))
+    trail = ((29, 30), (34, 30))
+    reason, points, area = lookout.observe(trail, lookout.reached())
+    assert_that(
+        (
+            reason,
+            bool(points),
+            all(start <= p[0] < opening and p in area for p in points),
+            tuple(lookout.focus(p, trail, area, shared=True) for p in points),
+        ),
+        equal_to(("shared", True, True, (((54, 26),), ((54, 26),)))),
+        "The common view did not stay before both openings",
+    )
+
+
+def test_a_wall_prevents_a_common_view_of_separate_openings() -> None:
+    """A detour links the regions while the wall obstructs the camera."""
     cells = partition(0)
     cells[75 * 24 + 43 : 75 * 24 + 46] = [-1] * 3
+    for y in range(16, 24):
+        cells[75 * y + 47] = 100
     lookout = Lookout(Floor(cells, 75), 0.05, (33, 19))
+    assert_that(
+        lookout.observe(((29, 30), (34, 30)), lookout.reached())[1],
+        equal_to(()),
+        "A known wall did not prevent the shared observation",
+    )
+
+
+def test_separated_openings_cannot_pull_the_robot_back_into_a_choice() -> None:
+    """Once a boundary is behind the robot, no shared approach remains."""
+    cells = partition(0)
+    cells[75 * 24 + 43 : 75 * 24 + 46] = [-1] * 3
+    lookout = Lookout(Floor(cells, 75), 0.05, (46, 19))
     assert_that(
         lookout.observe(((29, 30), (34, 30)), lookout.reached())[1],
         equal_to(()),

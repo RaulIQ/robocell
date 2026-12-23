@@ -3,21 +3,35 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import partial
-from itertools import islice, product
-from math import ceil, dist, sqrt
+from itertools import chain, islice, product
+from math import (
+    atan,
+    atan2,
+    ceil,
+    cos,
+    dist,
+    radians,
+    remainder,
+    sin,
+    sqrt,
+    tan,
+    tau,
+)
 from statistics import mean
 from typing import Protocol, final, override
 
 from robocell_sim.robot.implementations.following.waypoint import Waypoint
 from robocell_sim.robot.interfaces.overlooking import Overlooking
 from robocell_sim.robot.interfaces.passages import Region
-from robocell_sim.robot.interfaces.resolving import Cells, Choice
+from robocell_sim.robot.interfaces.resolving import Cells, Choice, Reason
 from robocell_sim.robot.interfaces.space import Cell, Space
 
 _INSCRIBED = 0.134
 _SEPARATION = 0.2
 _HORIZON = 1.5
 _SPAN = 0.1
+_DEPTH_ANGLE = atan(16 * tan(radians(20)) / 9)
+_Openings = tuple[Cells, ...]
 
 
 @final
@@ -55,7 +69,7 @@ class _Visible(Protocol):
 
     def along(self, point: Cell) -> int: ...
     def ahead(self, point: Cell, *, toward: bool = False) -> bool: ...
-    def boundary(self, reached: Region) -> Cells: ...
+    def boundary(self, reached: Region) -> _Openings: ...
     def focus(self, point: Cell, edges: Cells) -> Cells: ...
     def reserve(self, robot: Cell, reached: Region, edges: Cells) -> Cells: ...
 
@@ -75,6 +89,90 @@ class _Sight:
         return all(
             floor.clear((point[0] + x, point[1] + y), self._last)
             for x, y in product((-radius, radius), repeat=2)
+        )
+
+
+@final
+@dataclass(frozen=True)
+class _DepthView:
+    """Check all openings against the displaced depth camera's field of view."""
+
+    _floor: Space
+    _spacing: float
+    _point: Cell
+    _heading: Cell
+
+    def __call__(self, groups: _Openings) -> bool:
+        x, y = self._point
+        yaw = atan2(self._heading[1] - y, self._heading[0] - x)
+        east = x + (0.076 * cos(yaw) + 0.015 * sin(yaw)) / self._spacing
+        north = y + (0.076 * sin(yaw) - 0.015 * cos(yaw)) / self._spacing
+        floor = self._floor
+        return all(
+            any(
+                floor.clear((round(east), round(north)), (u, v), known=True)
+                and abs(remainder(atan2(v - north, u - east) - yaw, tau))
+                <= _DEPTH_ANGLE
+                for u, v in group
+            )
+            for group in groups
+        )
+
+
+class _Survey(Protocol):
+    """Find a common observation while keeping separate openings unresolved."""
+
+    def focus(self, point: Cell) -> Cells: ...
+    def __call__(
+        self, axis: _Visible, robot: Cell, reached: Region
+    ) -> Cells: ...
+
+
+@final
+@dataclass(frozen=True)
+class _Shared(_Survey):
+    """Stay before every opening and face a view of all of them."""
+
+    _floor: Space
+    _spacing: float
+    _groups: _Openings
+
+    @override
+    def focus(self, point: Cell) -> Cells:
+        edges = tuple(chain.from_iterable(self._groups))
+        centre = mean(x for x, _ in edges), mean(y for _, y in edges)
+        return tuple(
+            islice(
+                (
+                    edge
+                    for edge in sorted(edges, key=partial(dist, centre))
+                    if _DepthView(self._floor, self._spacing, point, edge)(
+                        self._groups
+                    )
+                ),
+                1,
+            )
+        )
+
+    @override
+    def __call__(self, axis: _Visible, robot: Cell, reached: Region) -> Cells:
+        limit, first = min(
+            (min(map(axis.along, group)), group) for group in self._groups
+        )
+        radius = ceil(0.19 / self._spacing)
+        floor = self._floor
+        return tuple(
+            p
+            for p in Waypoint(reached, self._spacing).options(
+                first, frontier=True
+            )
+            if axis.along(robot) <= axis.along(p)
+            and all(
+                axis.along((p[0] + x, p[1] + y)) < limit
+                for x, y in product((-radius, radius), repeat=2)
+            )
+            and floor.clear(robot, p, known=True)
+            and self.focus(p)
         )
 
 
@@ -114,7 +212,7 @@ class _Opening(_Visible):
         )
 
     @override
-    def boundary(self, reached: Region) -> Cells:
+    def boundary(self, reached: Region) -> _Openings:
         floor = self._floor
         boundary = frozenset(filter(self.ahead, reached))
         facing = frozenset(p for p in boundary if self.ahead(p, toward=True))
@@ -134,11 +232,14 @@ class _Opening(_Visible):
                 point for group in openings for point in group
             )
             openings = list(_Boundary(connected, connected, reached))
-        if len(openings) != 1:
-            return ()
-        edges = openings[0]
         return (
-            edges if any(floor.clear(p, self._trail[-1]) for p in edges) else ()
+            tuple(openings)
+            if any(
+                floor.clear(p, self._trail[-1])
+                for group in openings
+                for p in group
+            )
+            else ()
         )
 
     @override
@@ -218,12 +319,31 @@ class Lookout(Overlooking):
         return area if area.issuperset(seeds) else frozenset()
 
     @override
-    def focus(self, point: Cell, trail: Cells, reached: Region) -> Cells:
+    def focus(
+        self,
+        point: Cell,
+        trail: Cells,
+        reached: Region,
+        *,
+        shared: bool = False,
+    ) -> Cells:
         opening = _Opening(self._floor, self._spacing, trail)
-        return opening.focus(point, opening.boundary(reached))
+        groups = opening.boundary(reached)
+        if shared:
+            return (
+                _Shared(self._floor, self._spacing, groups).focus(point)
+                if len(groups) > 1
+                else ()
+            )
+        floor = self._floor
+        return (
+            (trail[-1],)
+            if floor.clear(point, trail[-1])
+            else opening.focus(point, groups[0] if len(groups) == 1 else ())
+        )
 
     @override
-    def views(self, trail: Cells, reached: Region) -> Cells:
+    def views(self, trail: Cells, reached: Region) -> tuple[Reason, Cells]:
         floor = self._floor
         last = trail[-1]
         nearby = tuple(
@@ -235,7 +355,12 @@ class Lookout(Overlooking):
         )
         direct = tuple(p for p in nearby if floor.clear(p, last))
         opening = _Opening(floor, self._spacing, trail)
-        edges = opening.boundary(reached)
+        groups = opening.boundary(reached)
+        if len(groups) > 1:
+            return "shared", _Shared(floor, self._spacing, groups)(
+                opening, self._robot, reached
+            )
+        edges = groups[0] if groups else ()
         indirect = tuple(
             p
             for p in nearby
@@ -244,14 +369,13 @@ class Lookout(Overlooking):
             and opening.focus(p, edges)
         )
         clear = tuple(filter(_Sight(floor, self._spacing, last), direct))
-        reserve = (
-            opening.reserve(self._robot, reached, edges)
-            if not clear or floor.unknown(last)
-            else ()
-        )
-        return (
+        return "observation", (
             clear
-            + reserve
+            + (
+                opening.reserve(self._robot, reached, edges)
+                if not clear or floor.unknown(last)
+                else ()
+            )
             + tuple(p for p in direct if p not in clear)
             + indirect
         )
@@ -285,15 +409,20 @@ class Lookout(Overlooking):
         self, trail: Cells, reached: Region, *, approach: bool = False
     ) -> Choice:
         choices: list[Cell] = []
-        options = self.approach if approach else self.views
-        for point in options(trail, reached):
+        reason: Reason
+        reason, options = (
+            ("observation", self.approach(trail, reached))
+            if approach
+            else self.views(trail, reached)
+        )
+        for point in options:
             if all(
                 round(dist(point, p) * self._spacing, 6) > _SEPARATION
                 for p in choices
             ):
                 choices.append(point)
         return (
-            ("observation", tuple(choices), reached)
+            (reason, tuple(choices), reached)
             if choices
             else ("unknown", (), frozenset())
         )
