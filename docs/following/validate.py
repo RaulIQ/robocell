@@ -120,8 +120,8 @@ def main() -> int:
         if not arguments.predictive or not selected[0].fixture:
             parser.error("A full map requires a Predictive occlusion scenario")
         arguments.visual_fusion = False
-    elif selected[0].name in CAPTURE_OUTAGES:
-        parser.error("The controlled loss requires --full-map")
+    elif selected[0].name in CAPTURE_OUTAGES and not arguments.predictive:
+        parser.error("The controlled loss requires Predictive")
     if selected[0].fixture and arguments.database is not None:
         parser.error("Occlusion trials require a fresh SLAM database")
     arguments.output.mkdir(parents=True, exist_ok=False)

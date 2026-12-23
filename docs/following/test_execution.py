@@ -350,13 +350,14 @@ def test_predictive_can_launch_with_an_externally_supplied_map() -> None:
     )
 
 
-def test_controlled_loss_redirects_actual_marker_observations() -> None:
+@pytest.mark.parametrize("full_map", [False, True])
+def test_controlled_loss_redirects_actual_marker_observations(full_map: bool) -> None:
     from docs.following.scenarios import single_bend_outage
 
     assert_that(
         "target_observation:=/validation/target" in launch(
             single_bend_outage(), 284, False, slam=True, predictive=True,
-            full_map=True,
+            full_map=full_map,
         ),
         equal_to(True),
         "The controlled loss did not use the detector output",
