@@ -39,3 +39,16 @@ class ComputePathToPose:
     class Result:
         path: _Path
         error_code: int
+
+
+class _Duration:
+    sec: int
+    nanosec: int
+
+class Spin:
+    class Goal:
+        target_yaw: float
+        time_allowance: _Duration
+        def __init__(
+            self, *, target_yaw: float = ..., time_allowance: _Duration = ...
+        ) -> None: ...
