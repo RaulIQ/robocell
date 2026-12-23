@@ -24,8 +24,8 @@ class Overlooking(Protocol):
         """Face the visible part of a single forward boundary."""
         ...
 
-    def approach(self, trail: Cells, reached: Region) -> Cells:
-        """Stay before the entered arm when the capture lacks clearance."""
+    def reserve(self, trail: Cells, reached: Region) -> Cells:
+        """Find clear approaches after all frontier goals were rejected."""
         ...
 
     def views(self, trail: Cells, reached: Region) -> Cells:
