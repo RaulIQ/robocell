@@ -97,7 +97,19 @@ The slope is the sum of time offset times position offset divided by the
 sum of squared time offsets, with time in seconds. The two slopes give
 velocity in m/s. Its magnitude gives speed. A point more than 3 cm from
 the fitted position at its capture time invalidates the fit. Noise at
-the last capture can bias both slopes. Insufficient or inconsistent
+the last capture can bias both slopes.
+
+A change in the visible marker surface can shift the observed point.
+If the fit fails, check only the largest step in the last 250 ms.
+The preceding observations must support a valid fit on their own.
+Each later position must differ from that fit by more than the 3 cm
+error limit and less than the 10 cm minimum for independent travel.
+The offset must stay within 3 cm of its first value. Travel after
+the step must exceed 3 cm, with more forward than lateral displacement
+on each interval. The whole change must take less than 250 ms.
+These checks retain the preceding velocity at the actual last position
+and timestamp. A stop with noise resembling continued motion may be
+indistinguishable from a genuine shift. Insufficient or inconsistent
 evidence yields zero velocity marked invalid. The recorded trail and
 deadline stay unchanged.
 

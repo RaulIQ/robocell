@@ -188,3 +188,78 @@ def test_absent_observations_cannot_produce_a_prediction() -> None:
         equal_to(()),
         "The estimate did not clear on stop",
     )
+
+
+def test_a_shift_followed_by_consistent_travel_preserves_velocity() -> None:
+    """A brief displacement of the observed point keeps the new anchor."""
+    history = (
+        *((i * 95_000_000, (i * 0.0285, 0.37)) for i in range(9)),
+        (860_000_000, (0.201, 0.43)),
+        (952_000_000, (0.243, 0.444)),
+    )
+    velocity = contains_exactly(close_to(0.3, 1e-9), 0.0)
+    assert_that(
+        Motion(history)(),
+        contains_exactly(*history[-1], velocity, equal_to(obj=True)),
+        "The shift did not preserve the confirmed velocity and last capture",
+    )
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        (),
+        ((952_000_000, (0.201, 0.43)),),
+        ((952_000_000, (0.203, 0.432)),),
+        ((952_000_000, (0.201, 0.462)),),
+        ((952_000_000, (0.158, 0.43)),),
+        ((952_000_000, (0.2856, 0.37)),),
+        ((952_000_000, (0.243, 0.444)), (992_000_000, (0.277, 0.391))),
+        ((952_000_000, (0.243, 0.444)), (992_000_000, (0.243, 0.444))),
+    ],
+)
+def test_a_shift_requires_continued_travel_along_the_previous_leg(
+    tail: History,
+) -> None:
+    """Stops, turns, reversals and multiple jumps contradict the old fit."""
+    history = (
+        *((i * 95_000_000, (i * 0.0285, 0.37)) for i in range(9)),
+        (860_000_000, (0.201, 0.43)),
+        *tail,
+    )
+    assert_that(
+        Motion(history)(),
+        equal_to((*history[-1], (0.0, 0.0), False)),
+        "A contradictory capture did not retire the previous velocity",
+    )
+
+
+def test_a_shift_cannot_start_motion_from_stationary_jitter() -> None:
+    """The same last two sightings require independent earlier motion."""
+    history = (
+        *((i * 95_000_000, (0.228, 0.37 + i % 2 * 0.003)) for i in range(9)),
+        (860_000_000, (0.201, 0.43)),
+        (952_000_000, (0.243, 0.444)),
+    )
+    assert_that(
+        Motion(history)(),
+        equal_to((*history[-1], (0.0, 0.0), False)),
+        "The stationary target did not remain stopped across a point shift",
+    )
+
+
+def test_a_clean_new_leg_takes_priority_over_previous_motion() -> None:
+    """A sufficient turn provides a new direction without the old velocity."""
+    history = (
+        *((i * 95_000_000, (i * 0.0285, 0.37)) for i in range(9)),
+        (860_000_000, (0.201, 0.43)),
+        (952_000_000, (0.201, 0.47)),
+    )
+    velocity: Matcher[Sequence[float]] = contains_exactly(
+        close_to(0.0, 0.05), close_to(0.4, 0.05)
+    )
+    assert_that(
+        Motion(history)(),
+        contains_exactly(*history[-1], velocity, equal_to(obj=True)),
+        "An observed turn did not supersede the previous direction",
+    )
