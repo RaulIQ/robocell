@@ -237,7 +237,8 @@ def trials() -> tuple[Scenario, ...]:
         Scenario("continuous", 41.0, (), None, bends[:3], "continuous"),
         Scenario("partitioned", 41.0, (), None, bends[:3], "partitioned"),
         *arms,
-        *(replace(arm, name=arm.name.replace("tee_", "screen_"), fixture="screened")
+        *(replace(arm, name=arm.name.replace("tee_", prefix), fixture=layout)
+          for prefix, layout in (("screen_", "screened"), ("recessed_", "recessed"))
           for arm in arms),
         Scenario("partial", 32.0, (), None, bends[:2], "junction"),
         Scenario("scan_return", 29.0, (Phase(7.0, 10.0, (-0.26, 0.0), (0.0, 0.0)),), None, bends[:1], "junction"),

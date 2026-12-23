@@ -1,11 +1,8 @@
 <mujoco model="T junction">
   <include file="approach.xml"/>
+  <include file="fork.xml"/>
   <worldbody>
-    <geom class="wall" name="right" pos="-1.7 -4.1 0.25" size="1.3 1.0 0.25"/>
     <geom class="wall" name="left_post" pos="0.31 -1.52 0.25" size="0.06 0.05 0.25"/>
     <geom class="wall" name="right_post" pos="0.31 -3.48 0.25" size="0.06 0.05 0.25"/>
-    <geom class="wall" name="east" pos="0.85 -2.5 0.25" size="0.05 2.65 0.25"/>
-    <geom class="wall" name="north" pos="0.2 0.15 0.25" size="0.6 0.05 0.25"/>
-    <geom class="wall" name="south" pos="0.2 -5.05 0.25" size="0.6 0.05 0.25"/>
   </worldbody>
 </mujoco>

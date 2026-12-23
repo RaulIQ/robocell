@@ -359,6 +359,7 @@ class Audit:
         })
 
     def contact(self, message: String) -> None:
+        self._evidence.contact(message)
         self.record("contact", message.data)
 
     def spin(self, message: GoalStatusArray) -> None:
@@ -428,6 +429,7 @@ def observe(
                 evidence._events["observed_goal"].append(evidence.moment())
                 break
 
+    audit = Audit(evidence, trace, start, node.get_clock())
     subscriptions: list[Subscription] = [
         node.create_subscription(Odometry, "/ground_truth/odom", evidence.robot, 10),
         node.create_subscription(
@@ -449,7 +451,9 @@ def observe(
             lambda _: evidence._events["search"].append(evidence.moment()), 1,
         ),
         node.create_subscription(Twist, "/cmd_vel", evidence.command, 10),
-        node.create_subscription(String, "/contacts", evidence.contact, 10),
+        node.create_subscription(
+            String, "/contacts", audit.contact if scenario.fixture else evidence.contact, 10
+        ),
         node.create_subscription(
             OccupancyGrid,
             "/map",
@@ -483,14 +487,12 @@ def observe(
                                      lambda msg: record("visibility", msg.data), 10),
         ])
     if scenario.fixture:
-        audit = Audit(evidence, trace, start, node.get_clock())
         subscriptions.extend([
             node.create_subscription(
                 OccupancyGrid, "/map", audit.mapping,
                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
             ),
             node.create_subscription(String, "/follow/prediction", audit.prediction, 100),
-            node.create_subscription(String, "/contacts", audit.contact, 10),
             node.create_subscription(GoalStatusArray, "/spin/_action/status", audit.spin, 10),
             node.create_subscription(PoseStamped, "/target/ground_truth", audit.target, 10),
             node.create_subscription(PoseStamped, "/target/pose", audit.capture, 10),

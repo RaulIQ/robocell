@@ -136,14 +136,16 @@ class Occlusion:
             result[f"episode_{i + 1}_bends"] for i in range(len(gaps))
         )
         capture, fresh = gaps[0]
-        name = self._scenario.name.replace("screen_", "tee_")
+        name = self._scenario.name
         first = self._scenario.route[0]
         previous = [s for s in samples if s.moment <= capture]
-        if name in {"tee_left", "tee_right"}:
-            sign = 1 if name == "tee_left" else -1
+        if name.endswith(("_left", "_right")):
+            sign = 1 if name.endswith("_left") else -1
             if not previous or sign * (previous[-1].state.target.y + 2.5) <= 0.60:
                 return result
         elif previous and previous[-1].state.target.x >= first[0] - 0.035:
+            return result
+        if name.endswith("_hidden") and result["episode_1_bends"] != 1:
             return result
         coverage = Coverage(trace)
         if name == "partial":
@@ -182,7 +184,7 @@ class Occlusion:
         trace: list[dict[str, object]],
     ) -> None:
         """Check release, passive termination and any later attempt to move."""
-        name = self._scenario.name.replace("screen_", "tee_")
+        name = self._scenario.name
         capture, deadline = result["capture_s"], result["deadline_s"]
         fresh = result.get("fresh_s", math.inf)
         spins = [
@@ -252,6 +254,7 @@ class Occlusion:
         if metrics["scans"] and self._scenario.name not in {
             "tee_hidden",
             "screen_hidden",
+            "recessed_hidden",
             "scan_return",
             "scan_absent",
             "scan_late",
@@ -265,6 +268,7 @@ class Occlusion:
             "scan_late": "passive",
             "tee_hidden": "passive",
             "screen_hidden": "passive",
+            "recessed_hidden": "passive",
         }.get(self._scenario.name, "recovered")
         return [] if metrics.get(expected) else [f"missing outcome: {expected}"]
 

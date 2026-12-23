@@ -15,7 +15,8 @@ docker compose -p rc284 run --rm -T -e ROS_DOMAIN_ID=84 \
     source install/setup.bash
     export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
     for name in bends_1 bends_2 bends_3 bends_4 continuous partitioned tee_left tee_right tee_hidden \
-                screen_left screen_right screen_hidden partial scan_return scan_absent scan_late covered_stop narrow operator_cancel
+                screen_left screen_right screen_hidden recessed_left recessed_right recessed_hidden \
+                partial scan_return scan_absent scan_late covered_stop narrow operator_cancel
     do
         python -m docs.following.validate --scenario "$name" --seed 284 \
             --domain "$ROS_DOMAIN_ID" --output "log/search-284/$name" || echo "Check $name"
@@ -41,6 +42,7 @@ entries instead pass south of it on the identical T layout.
 | tee_left, tee_right | 36 | Observe entry into the north or south arm, lose ID, resume in that arm. |
 | tee_hidden | 32 | Lose ID before choosing an arm, stop and scan once, remain passive. |
 | screen_left, screen_right, screen_hidden | 36, 36, 32 | Repeat the same three T commands on a common extended screen layout. |
+| recessed_left, recessed_right, recessed_hidden | 36, 36, 32 | Repeat the original three T routes on one recessed layout. Loss before the hidden choice must continue through its first departure. |
 | partial | 32 | Use 1.4 m grid range to leave the south arm unknown, observe from known space. |
 | scan_return | 29 | Reverse from 7 to 10 s, cancel Spin on detection and resume Follow. |
 | scan_absent | 29 | Hold behind the screen throughout the scan, then stay passive. |
@@ -164,3 +166,27 @@ these walls intersects the camera ray by 1.46 s and keeps it blocked through
 13.4 s. The moving robot may choose a different route in a live run.
 The command sequence, both hidden turn exits and the unknown second
 turn requirement match `continuous`.
+
+On `53b8d36` Search lost sight at 0.952 s in `partitioned`. The
+continuous gap spanned both departures and the second bend was
+unmapped. Search failed to recover and stopped without contact. In
+the grid at 1.46 s both the robot and the cube were in unknown cells.
+The valid physical gap gives no guarantee of map coverage for a
+prediction.
+
+## Recessed T
+
+The original robot yaw reached about +0.26 rad on approach at 12 s,
+putting the right entry approximately 0.71 rad off axis. The horizontal
+half field of view is about 0.60 rad. The recessed screen leaves 20 cm
+south to the initial robot centreline and 27 cm to the observed cube
+route. It stretches from x = -1.12 to -0.24 m at y = -2.30 to -2.27 m.
+Both posts leave 0.48 m on the east side and 0.59 m on the west.
+Keep all three original commands, the same entry thresholds and the
+16 s deadline. All three hidden-choice cases require the first wall
+loss to include the first measured turn departure. A brief loss and
+reacquisition before the fork does not establish a hidden choice.
+
+The earlier `screen_hidden` run delivered 81 contact notifications to
+the safety check and 80 to the separate name log. All 80 named the
+screen. Recessed trials log the name and count from one callback.

@@ -301,5 +301,10 @@ def test_occlusion_trials_use_only_the_requested_workshop() -> None:
 
 def test_contact_trace_preserves_the_physical_obstacle_name() -> None:
     trace = []
-    Audit(collector(trials()[0]), trace, lambda: 0.0, Clock()).contact(String(data="screen"))
-    assert_that(trace[0]["data"], equal_to("screen"), "the physical contact lost its name")
+    evidence = collector(trials()[0])
+    Audit(evidence, trace, lambda: 0.0, Clock()).contact(String(data="screen"))
+    assert_that(
+        (trace[0]["data"], len(evidence._events["contact"])),
+        equal_to(("screen", 1)),
+        "the physical contact did not reach both the trace and the safety check",
+    )

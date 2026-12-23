@@ -90,6 +90,7 @@ class _Options:
                 "blocked",
                 "continuous",
                 "partitioned",
+                "recessed",
                 "screened",
             ),
             default="workshop",

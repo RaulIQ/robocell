@@ -128,3 +128,15 @@ def test_longer_screen_does_not_change_any_target_commands() -> None:
         ]),
         "the extended screen did not retain the three original commands",
     )
+
+
+def test_the_recessed_junction_replays_all_three_commands_on_one_layout() -> None:
+    catalog = {s.name: s for s in trials()}
+    assert_that(
+        [catalog[f"recessed_{arm}"] for arm in ("left", "right", "hidden")],
+        equal_to([
+            replace(catalog[f"tee_{arm}"], name=f"recessed_{arm}", fixture="recessed")
+            for arm in ("left", "right", "hidden")
+        ]),
+        "the recessed T did not retain the three original commands",
+    )

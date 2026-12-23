@@ -14,7 +14,7 @@ from docs.following.scenarios import trials
 
 
 @pytest.mark.parametrize(
-    "layout", ["bends", "junction", "blocked", "continuous", "screened"]
+    "layout", ["bends", "junction", "blocked", "continuous", "screened", "recessed"]
 )
 def test_walls_stop_the_robot_and_hide_the_marker(layout: str) -> None:
     model, _ = Scene(
@@ -387,4 +387,21 @@ def test_partition_leaves_an_initial_sighting_and_two_navigable_lanes() -> None:
         ),
         equal_to((True, True, False, True)),
         "the two lanes did not preserve the initial sighting and later occlusion",
+    )
+
+
+def test_a_sighting_before_the_choice_invalidates_a_hidden_turn() -> None:
+    scenario = next(s for s in trials() if s.name == "tee_hidden")
+    robot = Pose(-2.1, -2.5, 0)
+    samples = [
+        Sample(t, State(robot, Pose(x, y, 0), robot), 0.0, (0.0, 0.0))
+        for t, x, y in [(0.1, -1.0, -2.2), (1, -0.5, -2.2), (2, 0.1, -2.2), (3, 0.1, -1.9)]
+    ]
+    result = Occlusion(scenario, ((-0.9, -0.75, -2.4, -2.2),)).score(
+        samples, {"detection": [0.2, 1.1, 1.5, 2.0, 2.5, 3.0], "following": [1.2]}, [],
+    )
+    assert_that(
+        (result["valid"], result["recovered"]),
+        equal_to((0, 0)),
+        "the temporary occlusion did not hide the actual choice",
     )
