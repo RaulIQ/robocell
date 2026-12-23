@@ -243,6 +243,7 @@ def test_disabling_the_relay_preserves_depth_registration(
 
 
 def test_complete_map_starts_prediction_without_a_mapper(graph: Graph) -> None:
+    """Keep the live detector and planner with only a fixed map transform."""
     visit(
         "follow",
         {

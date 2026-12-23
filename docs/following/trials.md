@@ -9,8 +9,9 @@
 2. Start with a hidden turn and then exercise consecutive turns.
    Record the validated target path before reacquisition, predicted
    position error, the robot's motion during loss, recovery time and
-   contacts. Require safe travel and resumed Follow within the existing
-   16 s deadline. Review the results with the project owner.
+   contacts. The agreed acceptance criteria for this stage are safe
+   predicted travel and resumed Follow within the existing 16 s
+   deadline. Record trajectory accuracy for further work.
 3. Resume work on progressive map construction after the complete-map
    following behaviour is accepted. Repeat the accepted experiments
    with partial maps and live SLAM, adding frontier observations and
@@ -90,6 +91,23 @@ The next controlled case, `double_bend_outage`, uses the original
 two-turn cube route in an enclosed three-leg corridor and withholds
 observations from 2.4 s through 14.4 s. The complete-map regression
 requires a single forward continuation.
+
+On `3b620bd`, the controlled two-turn trial passed the recovery and
+contact gates. The complete grid remained fixed while 118 captures
+were withheld. The robot travelled 1.516 m from the loss at 2.396 s
+to the fresh return at 14.432 s. Follow resumed at 14.520 s, within
+the 18.396 s deadline, with zero contacts and expiries. Prediction
+covered 113 of 115 intervals, but its median error increased to
+0.619 m. NavFn produced a diagonal route through the known corridor
+that did not pass the protocol's geometric test for either bend.
+
+The project owner accepted safe predicted travel and reacquisition
+as the current criterion for the complete-map stage. Both controlled
+corridors passed it. The recorded error through consecutive turns
+and the failed physical-screen experiments remain relevant for
+later improvements. The next stage is to repeat these controlled
+corridors with incomplete maps and verify that frontier observations
+permit prediction and recovery as the map expands.
 
 ## Earlier clean-map protocol
 
