@@ -130,6 +130,43 @@ def test_a_closed_wall_cannot_authorize_travel_on_the_old_heading() -> None:
     )
 
 
+def shared_view() -> Snapshot:
+    """Reveal two separate openings from the known side of the wall."""
+    scene, robot, base = snapshot(50)
+    cells = list(scene[0][0])
+    cells[65 * 24 + 43 : 65 * 24 + 46] = [-1] * 3
+    lookout = Lookout(Floor(cells, 65), 0.05, (33, 18))
+    reason, points, area = lookout.observe(
+        ((29, 30), (34, 30)), lookout.reached()
+    )
+    return (
+        (
+            (cells, *scene[0][1:]),
+            scene[1],
+            (reason, tuple((x * 0.05, y * 0.05) for x, y in points), area),
+        ),
+        robot,
+        base,
+    )
+
+
+def test_shared_observation_replaces_an_old_heading_without_a_target_path() -> (
+    None
+):
+    """Keep both openings in view when a nearby old goal is reachable."""
+    mapping = shared_view()
+    point = mapping[0][2][1][0]
+    yaw = atan2(4, 16)
+    loss, _ = inspect(0)
+    state: Loss = loss[0], loss[1], loss[2], (0, (point, yaw + 0.12), ())
+    _, decision = update(state, mapping)
+    assert_that(
+        decision,
+        equal_to(("shared", "travel", (point, yaw), ())),
+        "The shared observation did not keep its own heading and empty path",
+    )
+
+
 @pytest.mark.parametrize(
     ("screen", "action"),
     [
@@ -195,4 +232,89 @@ def test_small_pose_changes_cannot_oscillate_across_a_braking_boundary(
         actions,
         equal_to(["travel", "hold", "hold", "travel"]),
         "Position jitter did not leave the braking stop latched",
+    )
+
+
+def gap(label: int) -> Snapshot:
+    """Face away from an unfinished strip of known floor."""
+    scene, robot, _ = snapshot(64)
+    tip, border = 53, 12
+    cells = tuple(
+        label if i % 65 >= tip or i // 65 == border else value
+        for i, value in enumerate(scene[0][0])
+    )
+    return (
+        (
+            (cells, *scene[0][1:]),
+            (lambda p: (p[1], 0.90), *scene[1][1:3], (2.35, 0.90)),
+            ("unknown", (), frozenset()),
+        ),
+        robot,
+        lambda p: (p[1] - 0.90, 1.65 - p[0]),
+    )
+
+
+@pytest.mark.parametrize(("label", "action"), [(-1, "travel"), (100, "hold")])
+def test_only_an_open_gap_warrants_a_turn(label: int, action: str) -> None:
+    """Rotate on clear floor without entering an unverified cell."""
+    state, _ = inspect(50)
+    mapping = gap(label)
+    _, decision = update(state, mapping)
+    limit = 0.35
+    goal = decision[2]
+    assert_that(
+        (
+            decision[1],
+            bool(goal and goal[0] == mapping[1] and abs(goal[1]) < limit),
+            decision[3],
+        ),
+        equal_to((action, label == -1, ())),
+        "An unfinished corridor did not receive a safe stationary view",
+    )
+
+
+def test_a_turn_cannot_outlive_the_capture_budget() -> None:
+    """Leave no time to rotate toward the opening."""
+    (_, status, version, travel), _ = inspect(50)
+    episode = (b"F" * 16, 1_100_000_000, 10_400_000_001)
+    _, decision = update((episode, status, version, travel), gap(-1))
+    assert_that(
+        decision[1], equal_to("hold"), "An impossible turn did not stop"
+    )
+
+
+def test_a_completed_turn_cannot_repeat_at_the_same_position() -> None:
+    """Retire the known side of this opening after one attempt."""
+    state, _ = inspect(50)
+    mapping = gap(-1)
+    active, _ = update(state, mapping)
+    retired = Recovery(active).reject(10_500_000_000, mapping[1])
+    _, decision = update(retired, mapping)
+    assert_that(
+        decision[1], equal_to("hold"), "The completed view did not stay retired"
+    )
+
+
+def test_an_exhausted_path_can_request_a_view_before_expiry() -> None:
+    """Look past the end of a route whose stand-off is no longer reachable."""
+    (episode, status, _, _), _ = inspect(50)
+    (terrain, projection, _), robot, frame = gap(-1)
+    path = ((1.7, 0.9), (2.45, 0.9))
+    area = Lookout(
+        Floor(terrain[0], terrain[1]), terrain[2], (33, 18)
+    ).reached()
+    scene = (
+        terrain,
+        (*projection[:3], path[0]),
+        ("passage", (path[-1],), area),
+    )
+    version = (1, scene, (episode[0], episode[1], 1, 1), (path, "planned"))
+    travel = (0, (), ((1.92, 0.90),))
+    state, decision = update(
+        (episode, status, version, travel), (scene, robot, frame)
+    )
+    assert_that(
+        (decision[:2], state[0], bool(decision[3] and decision[3][2] > 0)),
+        equal_to((("survey", "travel"), episode, True)),
+        "An exhausted path did not seek a view on its own clock",
     )

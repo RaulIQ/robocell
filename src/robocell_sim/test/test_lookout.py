@@ -26,6 +26,48 @@ def partition(offset: int) -> list[int]:
     return cells
 
 
+def test_the_first_view_advances_toward_the_only_visible_opening() -> None:
+    """A wall hides the capture from the nearest patch of free floor."""
+    lookout = Lookout(Floor(partition(0), 75), 0.05, (17, 19))
+    _, points, _ = lookout.observe(((29, 30), (34, 30)), lookout.reached())
+    assert_that(
+        points[:1],
+        equal_to(((49, 19),)),
+        "The robot did not advance to the known side of the opening",
+    )
+
+
+def test_a_grazing_ray_cannot_delay_a_reachable_opening() -> None:
+    """A missing cell in the partition admits a ray from only one position."""
+    cells = partition(0)
+    cells[75 * 24 + 34] = -1
+    floor = Floor(cells, 75)
+    lookout = Lookout(floor, 0.05, (17, 19))
+    _, points, _ = lookout.observe(((29, 30), (34, 30)), lookout.reached())
+    assert_that(
+        (points[:1], (34, 19) in points),
+        equal_to((((49, 19),), True)),
+        "The single ray did not stay behind the wider view in priority",
+    )
+
+
+@pytest.mark.parametrize("row", [30, 31])
+def test_more_floor_reveals_a_view_back_around_the_partition(row: int) -> None:
+    """The new frontier admits a direct ray where the old one could not."""
+    cells = partition(0)
+    for y, x in enumerate((50, 50, 50, 52, 54, 55, 57, 58), 24):
+        cells[75 * y + x : 75 * y + 64] = [0] * (64 - x)
+    floor = Floor(cells, 75)
+    lookout = Lookout(floor, 0.05, (52, 19))
+    trail = ((29, 30), (34, row))
+    _, points, _ = lookout.observe(trail, lookout.reached())
+    assert_that(
+        [floor.clear(p, trail[-1]) for p in points[:1]],
+        equal_to([True]),
+        "The new map did not reveal the capture from the known side",
+    )
+
+
 @pytest.mark.parametrize("offset", [-1, 0, 1])
 @pytest.mark.parametrize("robot", [(33, 18), (34, 19)])
 def test_the_wall_leaves_an_observation_before_the_opening(
@@ -86,11 +128,113 @@ def test_a_wall_cannot_authorize_travel_to_a_disconnected_view() -> None:
     )
 
 
-def test_separated_openings_cannot_choose_an_arm() -> None:
-    """A second independent opening must leave the choice unresolved."""
+@pytest.mark.parametrize("column", [60, 61])
+def test_one_missing_cell_cannot_split_a_diagonal_frontier(column: int) -> None:
+    """Two stretches of the same opening border one unseen cell."""
+    cells = partition(0)
+    for y, x in enumerate((50, 50, 52, 53, 55, 56, 58, 59, column, 62, 61), 24):
+        cells[75 * y + x : 75 * y + 64] = [0] * (64 - x)
+    cells[75 * 35 + 62] = 0
+    floor = Floor(cells, 75)
+    lookout = Lookout(floor, 0.05, (48, 19))
+    trail = ((29, 30), (34, 30))
+    assert_that(
+        bool(lookout.observe(trail, lookout.reached())[1]),
+        equal_to(obj=True),
+        "A single gap did not preserve the view of the opening",
+    )
+
+
+def test_a_partly_mapped_sighting_cannot_hide_a_reachable_frontier() -> None:
+    """A narrow mapped slit connects the sighting without a robot-sized view."""
+    cells = partition(0)
+    for y in range(24, 31):
+        cells[75 * y + 26 : 75 * y + 29] = [100, 0, 100]
+    for y in range(30, 34):
+        cells[75 * y + 27 : 75 * y + 46] = [0] * 19
+    floor = Floor(cells, 75)
+    lookout = Lookout(floor, 0.05, (34, 18))
+    _, points, area = lookout.observe(((29, 30), (34, 30)), lookout.reached())
+    assert_that(
+        ((34, 30) in area, points[:1]),
+        equal_to((True, ((49, 19),))),
+        "The thin mapped strip did not preserve the view of the opening",
+    )
+
+
+def test_a_known_cell_between_boundary_segments_keeps_the_opening() -> None:
+    """A single obstacle leaves known floor connecting the boundary."""
+    cells = partition(0)
+    for y in range(24, 30):
+        cells[75 * y + 41 : 75 * y + 64] = [-1] * 23
+    cells[75 * 24 + 60] = 100
+    lookout = Lookout(Floor(cells, 75), 0.05, (17, 19))
+    assert_that(
+        bool(lookout.observe(((29, 30), (34, 30)), lookout.reached())[1]),
+        equal_to(obj=True),
+        "The free cell did not connect the two stretches of the boundary",
+    )
+
+
+def test_separated_openings_can_be_observed_from_the_shared_side() -> None:
+    """Keep the branch unresolved and look at both openings from safe floor."""
+    cells = partition(0)
+    start, opening = 33, 43
+    cells[75 * 24 + opening : 75 * 24 + opening + 3] = [-1] * 3
+    lookout = Lookout(Floor(cells, 75), 0.05, (start, 19))
+    trail = ((29, 30), (34, 30))
+    reason, points, area = lookout.observe(trail, lookout.reached())
+    assert_that(
+        (
+            reason,
+            bool(points),
+            all(start <= p[0] < opening and p in area for p in points),
+            tuple(lookout.focus(p, trail, area, shared=True) for p in points),
+        ),
+        equal_to(("shared", True, True, (((54, 26),), ((54, 26),)))),
+        "The common view did not stay before both openings",
+    )
+
+
+def test_a_near_frontier_can_reveal_the_capture_before_the_forward_one() -> (
+    None
+):
+    """The robot has already passed the last common viewpoint."""
+    cells = [-1] * (68 * 40)
+    for y in range(13, 24):
+        cells[68 * y + 11 : 68 * y + 62] = [0] * 51
+    cells[68 * 24 + 11 : 68 * 24 + 26] = [100] * 15
+    cells[68 * 24 + 30 : 68 * 24 + 33] = [100] * 3
+    floor = Floor(cells, 68)
+    lookout = Lookout(floor, 0.05, (22, 18))
+    trail = ((24, 30), (34, 30))
+    reason, points, area = lookout.observe(trail, lookout.reached())
+    assert_that(
+        (reason, points[:1], lookout.focus(points[0], trail, area)),
+        equal_to(("observation", ((25, 19),), ((34, 30),))),
+        "The robot did not face the hidden capture through the near opening",
+    )
+
+
+def test_a_wall_prevents_a_common_view_of_separate_openings() -> None:
+    """A detour links the regions while the wall obstructs the camera."""
     cells = partition(0)
     cells[75 * 24 + 43 : 75 * 24 + 46] = [-1] * 3
+    for y in range(16, 24):
+        cells[75 * y + 47] = 100
     lookout = Lookout(Floor(cells, 75), 0.05, (33, 19))
+    assert_that(
+        lookout.observe(((29, 30), (34, 30)), lookout.reached())[1],
+        equal_to(()),
+        "A known wall did not prevent the shared observation",
+    )
+
+
+def test_separated_openings_cannot_pull_the_robot_back_into_a_choice() -> None:
+    """Once a boundary is behind the robot, no shared approach remains."""
+    cells = partition(0)
+    cells[75 * 24 + 43 : 75 * 24 + 46] = [-1] * 3
+    lookout = Lookout(Floor(cells, 75), 0.05, (46, 19))
     assert_that(
         lookout.observe(((29, 30), (34, 30)), lookout.reached())[1],
         equal_to(()),
@@ -122,6 +266,67 @@ def test_a_robot_at_the_opening_cannot_reverse_after_a_rejection() -> None:
         (reason, points),
         equal_to(("observation", ((49, 19),))),
         "An earlier view did not stay behind the current observation",
+    )
+
+
+def test_a_robot_past_the_first_edge_can_observe_the_next_section() -> None:
+    """The diagonal frontier extends past its first known cell."""
+    floor = Floor(partition(0), 75)
+    robot = (52, 19)
+    lookout = Lookout(floor, 0.05, robot)
+    trail = ((29, 30), (34, 30))
+    _, points, reached = lookout.observe(trail, lookout.reached())
+    assert_that(
+        [
+            (
+                robot[0] <= p[0],
+                bool(lookout.focus(p, trail, reached)),
+                p in reached,
+            )
+            for p in points[:1]
+        ],
+        equal_to([(True, True, True)]),
+        "The first edge did not leave a reachable view of the next section",
+    )
+
+
+@pytest.mark.parametrize("occupancy", [-1, 100])
+@pytest.mark.parametrize("row", [17, 41])
+def test_a_distant_capture_requires_a_reachable_view_on_its_near_side(
+    occupancy: int,
+    row: int,
+) -> None:
+    """The last capture lies beyond the radius of every safe viewpoint."""
+    cells = [-1] * (75 * 65)
+    for y in range(10, 25):
+        cells[75 * y + 10 : 75 * y + 40] = [0] * 30
+    for y in range(25, 60):
+        cells[75 * y + 38 : 75 * y + 40] = [0] * 2
+    cells[45::75] = [occupancy] * 65
+    floor = Floor(cells, 75)
+    robot = (15, 17)
+    lookout = Lookout(floor, 0.05, robot)
+    reason, points, area = lookout.observe(
+        ((55, row), (60, row)), lookout.reached()
+    )
+    assert_that(
+        (
+            reason,
+            tuple(
+                (
+                    robot[0] < p[0],
+                    floor.clear(robot, p, known=True),
+                    p in area,
+                )
+                for p in points[:1]
+            ),
+        ),
+        equal_to(
+            ("observation", ((True, True, True),))
+            if occupancy == -1
+            else ("unknown", ())
+        ),
+        "The distant capture did not respect the reachable near frontier",
     )
 
 
@@ -216,6 +421,25 @@ def test_a_robot_past_the_approach_cannot_return_to_the_entrance() -> None:
         lookout.observe(((65, 19), (73, 19)), lookout.reached(), approach=True),
         equal_to(("unknown", (), frozenset())),
         "The earlier approach did not stay behind the robot",
+    )
+
+
+def test_a_known_approach_cannot_be_hidden_by_the_capture_radius() -> None:
+    """A clear near-side view can lie just outside the last capture's radius."""
+    cells = [100] * (68 * 40)
+    for y in range(13, 22):
+        cells[68 * y + 10 : 68 * y + 60] = [0] * 50
+    for y in range(22, 27):
+        cells[68 * y + 30 : 68 * y + 60] = [0] * 30
+    floor = Floor(cells, 68)
+    lookout = Lookout(floor, 0.05, (13, 17))
+    reason, points, _ = lookout.observe(
+        ((33, 23), (41, 23)), lookout.reached(), approach=True
+    )
+    assert_that(
+        (reason, points[:1]),
+        equal_to(("observation", ((29, 17),))),
+        "The capture radius did not retain the known view before the entrance",
     )
 
 

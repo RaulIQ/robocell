@@ -72,7 +72,7 @@ class Motion(Estimating):
                 for i, ((_, previous), (time, current)) in enumerate(
                     pairwise(self._history), 1
                 )
-                if end - time < _MIN_SPAN
+                if end - time <= OBSERVATION[-1]
             )
             previous = _Fit(Motion(self._history[:index]).recent())()
             if _Shift(self._history[index - 1 :], previous)():
@@ -136,7 +136,7 @@ class _Shift:
         )
         return (
             0 < stamp - start < _MIN_SPAN
-            and 0 < self._samples[-1][0] - stamp < _MIN_SPAN
+            and 0 < self._samples[-1][0] - stamp <= OBSERVATION[-1]
             and dist(anchor, self._samples[-1][1]) > _MAX_ERROR
             and all(dist(shift, point) <= _MAX_ERROR for point in offsets)
             and all(

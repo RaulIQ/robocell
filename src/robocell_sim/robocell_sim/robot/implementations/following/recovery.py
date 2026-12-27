@@ -10,6 +10,7 @@ from robocell_sim.robot.implementations.following.continuation import (
     Continuation,
 )
 from robocell_sim.robot.implementations.following.floor import Floor
+from robocell_sim.robot.implementations.following.inspection import Inspection
 from robocell_sim.robot.implementations.following.lookout import Lookout
 from robocell_sim.robot.implementations.following.motion import Motion
 from robocell_sim.robot.implementations.following.settled import Settled
@@ -20,13 +21,19 @@ from robocell_sim.robot.interfaces.predicting import Episode
 from robocell_sim.robot.interfaces.recovering import (
     Decision,
     Loss,
+    Plan,
     Plans,
     Scene,
     Snapshot,
     Travel,
     Version,
 )
-from robocell_sim.robot.interfaces.searching import History, Point, Track, Trail
+from robocell_sim.robot.interfaces.searching import (
+    History,
+    Point,
+    Track,
+    Trail,
+)
 
 _CHANGE = 0.01
 
@@ -158,7 +165,7 @@ class _Transition(Protocol):
 @final
 @dataclass(frozen=True)
 class _Step(_Transition):
-    """Keep one NavFn slot and a single scan request for the entire loss."""
+    """Keep one planning slot and a single scan request for the entire loss."""
 
     _plans: Plans
     _episode: Episode
@@ -177,21 +184,24 @@ class _Step(_Transition):
         renewed = self.renew(version, scene)
         reason, points, _ = scene[2]
         release = _CHANGE if version[3][1] == "braking" else 0.0
-        if points and Braking(mapping, release)():
+        if (points or reason == "unknown") and Braking(mapping, release)():
             reason, points = "braking", ()
+        survey = _Survey(mapping, self._travel, self._timing, track)
         if not points or not motion:
-            return self.hold(renewed, reason)
+            return survey(self.hold(renewed, reason))
         choice = _Choice(
             renewed[1] or scene,
             robot,
             self._travel,
             Motion(track[0]).continuous()[0][1],
         )
-        return self.advance(
-            renewed,
-            choice,
-            choice.model(motion, track[1], self._timing[1]),
-            points,
+        return survey(
+            self.advance(
+                renewed,
+                choice,
+                choice.model(motion, track[1], self._timing[1]),
+                points,
+            )
         )
 
     @override
@@ -224,17 +234,23 @@ class _Step(_Transition):
             and previous[2] == scene[2]
         ):
             return version
-        keep = aligned and plan[1] == "planned" and _Retained(plan[0])(scene)
-        if keep and previous:
+        if aligned and previous and _Retained(plan)(previous, scene):
             scene = scene[0], previous[1], scene[2]
+        elif previous and (path := _Continuation(plan)(previous, scene)):
+            plan = path, "planned"
         else:
             self._plans.cancel()
-        number = ticket[2] if ticket else 0
+            plan = (), "new"
         return (
             revision + 1,
             scene,
-            (self._episode[0], self._episode[1], number, revision + 1),
-            plan if keep else ((), "new"),
+            (
+                self._episode[0],
+                self._episode[1],
+                ticket[2] if ticket else 0,
+                revision + 1,
+            ),
+            plan,
         )
 
     @override
@@ -249,11 +265,16 @@ class _Step(_Transition):
         candidates = points if mode == "passage" else model.candidates(points)
         if not candidates:
             return self.hold(version, "rejected")
-        if mode != "observation":
+        previous = version[2]
+        if mode not in {"observation", "shared"}:
             version = self.request(version, origin, candidates[0])
-        decision = choice.select(model, version, candidates[0], self._timing[0])
+        decision = choice.select(model, version, candidates[0], self._timing)
         goal = decision[2]
-        stamp = self._travel[0] if self._travel[1] == goal else self._timing[0]
+        stamp = (
+            self._travel[0]
+            if self._travel[1] == goal and (goal or previous == version[2])
+            else self._timing[0]
+        )
         return (
             self._episode,
             "active",
@@ -285,14 +306,62 @@ class _Aligned:
     _previous: Scene
 
     def __call__(self, current: Scene) -> bool:
-        before, (prior, angle, _, start), route = self._previous
-        grid, (frame, yaw, _, last), choice = current
+        before, (prior, angle, source, start), route = self._previous
+        grid, (frame, yaw, cell, last), choice = current
         return (
             before[1:] == grid[1:]
             and route[:2] == choice[:2]
             and dist(frame((0.0, 0.0)), prior((0.0, 0.0))) < _CHANGE
             and abs(remainder(yaw - angle, tau)) < _CHANGE
             and dist(start, last) < _CHANGE
+            and (not choice[1] or source(start) == cell(last))
+        )
+
+
+@final
+@dataclass(frozen=True)
+class _Continuation:
+    """Preserve a verified outgoing leg when its waypoint retreats."""
+
+    _plan: Plan
+
+    def __call__(self, previous: Scene, current: Scene) -> Trail:
+        path, reason = self._plan
+        mode, points, _ = current[2]
+        if (
+            reason != "planned"
+            or not path
+            or not points
+            or (mode, previous[2][0]) != ("passage", "passage")
+            or previous[0][2] != current[0][2]
+        ):
+            return ()
+        _, _, cell, last = current[1]
+        anchored = (last, *path[1:])
+        return (
+            anchored
+            if (
+                cell(path[0]) == cell(last)
+                and abs(remainder(previous[1][1] - current[1][1], tau))
+                < _CHANGE
+                and _Retreat(points[0])(path)
+                and _Space(current)().contains(anchored)
+            )
+            else ()
+        )
+
+
+@final
+@dataclass(frozen=True)
+class _Retreat:
+    """Distinguish a return to the existing track from a new extension."""
+
+    _point: Point
+
+    def __call__(self, path: Trail) -> bool:
+        separation = 0.20
+        return dist(self._point, path[-1]) >= separation and any(
+            dist(self._point, p) < separation for p in path[:-1]
         )
 
 
@@ -301,13 +370,31 @@ class _Aligned:
 class _Retained:
     """Revalidate a completed path on the updated map before reusing it."""
 
-    _path: Trail
+    _plan: Plan
 
-    def __call__(self, current: Scene) -> bool:
-        (cells, width, spacing, _), (_, _, cell, _), (_, _, area) = current
-        return Clearance(Floor(cells, width), cell, spacing, area).contains(
-            self._path
+    def __call__(self, previous: Scene, current: Scene) -> bool:
+        path, reason = self._plan
+        space = _Space(current)()
+        if reason == "planned":
+            return space.contains(path)
+        prior = _Space(previous)()
+        return (
+            reason in {"disconnected", "unsafe", "failed"}
+            and previous[2][2] == current[2][2]
+            and all(prior.safe(p) == space.safe(p) for p in current[2][2])
         )
+
+
+@final
+@dataclass(frozen=True)
+class _Space:
+    """Bind the safety predicate to one map and passage."""
+
+    _scene: Scene
+
+    def __call__(self) -> Clearance:
+        (cells, width, spacing, _), (_, _, cell, _), (_, _, area) = self._scene
+        return Clearance(Floor(cells, width), cell, spacing, area)
 
 
 class _Selection(Protocol):
@@ -319,7 +406,11 @@ class _Selection(Protocol):
     def intent(self) -> tuple[str, Point]: ...
     def previous(self, forecast: Prediction) -> Goal: ...
     def select(
-        self, model: Continuation, version: Version, point: Point, now: int
+        self,
+        model: Continuation,
+        version: Version,
+        point: Point,
+        timing: tuple[int, float],
     ) -> Decision: ...
 
 
@@ -367,22 +458,27 @@ class _Choice(_Selection):
 
     @override
     def select(
-        self, model: Continuation, version: Version, point: Point, now: int
+        self,
+        model: Continuation,
+        version: Version,
+        point: Point,
+        timing: tuple[int, float],
     ) -> Decision:
-        mode = self._scene[2][0]
         path, reason = version[3]
         reach = _Reach(self._scene, self._robot)
         forecast = (
-            model.follow(path, self._robot, now, reach)
+            model.follow(path, self._robot, timing[0], reach)
             if reason == "planned"
             else ()
         )
-        goal = forecast[1] if forecast else ()
-        if mode == "observation":
-            goal = reach.observe(model, point, self._first)
-        elif forecast:
+        mode, goal = reach.goal(
+            model, (point, self._first), (reason, timing[1]), forecast
+        )
+        if forecast:
             reason = "rejected" if goal else "standoff"
-        chosen = model.choose(self.previous(forecast), goal, reach)
+        chosen = model.choose(
+            () if mode == "shared" else self.previous(forecast), goal, reach
+        )
         return (
             mode if chosen else reason,
             "travel" if chosen else "hold",
@@ -394,6 +490,17 @@ class _Choice(_Selection):
 class _Reachable(Protocol):
     """Reuse the known floor beneath the robot and check camera rays."""
 
+    def goal(
+        self,
+        model: Continuation,
+        points: tuple[Point, Point],
+        status: tuple[str, float],
+        forecast: Prediction,
+    ) -> tuple[str, Goal]: ...
+    def aim(self, model: Continuation, forecast: Prediction) -> Goal: ...
+    def approach(
+        self, model: Continuation, first: Point, distance: float
+    ) -> Goal: ...
     def observe(
         self, model: Continuation, point: Point, first: Point
     ) -> Goal: ...
@@ -409,20 +516,77 @@ class _Reach(_Reachable):
     _robot: Point
 
     @override
+    def goal(
+        self,
+        model: Continuation,
+        points: tuple[Point, Point],
+        status: tuple[str, float],
+        forecast: Prediction,
+    ) -> tuple[str, Goal]:
+        mode = self._scene[2][0]
+        goal = self.aim(model, forecast)
+        if mode in {"observation", "shared"}:
+            goal = self.observe(model, *points)
+        elif mode == "frontier" and status[0] in {
+            "disconnected",
+            "unsafe",
+            "failed",
+        }:
+            mode = "observation"
+            goal = self.approach(model, points[1], status[1])
+        return mode, goal
+
+    @override
+    def aim(self, model: Continuation, forecast: Prediction) -> Goal:
+        if not forecast:
+            return ()
+        target, goal, outstanding = forecast
+        (cells, width, _, _), (_, _, cell, _), route = self._scene
+        return (
+            model.inspect(goal[0], target)
+            if goal
+            and outstanding
+            and route[0] == "passage"
+            and Floor(cells, width).clear(
+                cell(goal[0]), cell(target), known=True
+            )
+            else goal
+        )
+
+    @override
+    def approach(
+        self, model: Continuation, first: Point, distance: float
+    ) -> Goal:
+        (cells, width, spacing, (x, y)), (forward, _, cell, last), _ = (
+            self._scene
+        )
+        lookout = Lookout(Floor(cells, width), spacing, cell(self._robot))
+        trail = cell(forward(first)), cell(last)
+        _, points, _ = lookout.observe(trail, lookout.reached(), approach=True)
+        for u, v in points:
+            point = x + (u + 0.5) * spacing, y + (v + 0.5) * spacing
+            if dist(point, last) >= distance and model.candidates((point,)):
+                return model.inspect(point, last)
+        return ()
+
+    @override
     def observe(self, model: Continuation, point: Point, first: Point) -> Goal:
         (cells, width, spacing, _), (forward, _, cell, last), (_, _, area) = (
             self._scene
         )
         floor = Floor(cells, width)
         position = cell(point)
-        if floor.clear(position, cell(last)):
-            return model.inspect(point, last)
         trail = cell(forward(first)), cell(last)
         focus = Lookout(floor, spacing, cell(self._robot)).focus(
-            position, trail, area
+            position, trail, area, shared=self._scene[2][0] == "shared"
         )
+        if self._scene[2][0] != "shared" and focus == (cell(last),):
+            return model.inspect(point, last)
         return (
-            (point, atan2(focus[0][1] - position[1], focus[0][0] - position[0]))
+            (
+                point,
+                atan2(focus[0][1] - position[1], focus[0][0] - position[0]),
+            )
             if focus
             else ()
         )
@@ -433,6 +597,59 @@ class _Reach(_Reachable):
             self._scene
         )
         floor = Floor(cells, width)
-        if mode != "observation":
+        if mode not in {"observation", "shared"}:
             area = Lookout(floor, spacing, cell(self._robot)).reached()
         return Waypoint(area, spacing).fits(cell(point), ceil(0.19 / spacing))
+
+
+@final
+@dataclass(frozen=True)
+class _Survey:
+    """Replace an information hold only with a feasible local view."""
+
+    _mapping: Snapshot
+    _travel: Travel
+    _timing: tuple[int, float]
+    _track: Track
+
+    def __call__(
+        self, fallback: tuple[Loss, Decision]
+    ) -> tuple[Loss, Decision]:
+        (episode, status, version, _), decision = fallback
+        now, distance = self._timing
+        prediction = decision[3]
+        if decision[0] == "unknown" or (
+            prediction and prediction[2] and not decision[2]
+        ):
+            axis = _Direction(self._mapping, self._track)(version[3][0])
+            goal = Inspection(
+                self._mapping, self._travel, distance, (episode[2] - now) / 1e9
+            )(axis, rotate=bool(prediction))
+            if goal:
+                stamp = self._travel[0] if self._travel[1] == goal else now
+                return (
+                    episode,
+                    status,
+                    version,
+                    (stamp, goal, self._travel[2]),
+                ), ("survey", "travel", goal, prediction)
+        return fallback
+
+
+@final
+@dataclass(frozen=True)
+class _Direction:
+    """Face the last supported leg or the observed approach to the gap."""
+
+    _mapping: Snapshot
+    _track: Track
+
+    def __call__(self, path: Trail) -> tuple[Point, Point]:
+        if path:
+            span = 0.30
+            return next(
+                (p for p in reversed(path) if dist(p, path[-1]) >= span),
+                path[0],
+            ), path[-1]
+        frame, _, _, last = self._mapping[0][1]
+        return frame(Motion(self._track[0]).continuous()[0][1]), last

@@ -209,6 +209,19 @@ def test_a_narrow_strip_keeps_a_safe_view_on_the_known_side() -> None:
     )
 
 
+def test_a_frontier_at_the_capture_cannot_hide_a_longer_continuation() -> None:
+    """Prefer a usable continuation on the same frontier."""
+    area = frozenset((x, y) for x in range(76) for y in range(72))
+    edges = ((((53, 61),), area), (((62, 53),), area))
+    assert_that(
+        Junction([0] * (76 * 72), 76, 0.05, (24, 54)).views(
+            edges, (53, 60), ((45, 60), (53, 60))
+        )[1][0],
+        equal_to((62, 53)),
+        "The longer continuation did not precede the one-cell frontier",
+    )
+
+
 def test_adjacent_unknown_groups_cannot_duplicate_a_goal() -> None:
     """Two openings can share their nearest clear viewpoint."""
     area = frozenset((x, y) for x in range(9) for y in range(9))
@@ -311,14 +324,14 @@ def test_an_invalid_origin_cannot_start_a_walk(
 
 
 def test_a_blocked_first_ray_cannot_hide_a_nearby_view() -> None:
-    """A second clear sightline still reaches the marker."""
+    """A displaced camera needs a wide sightline past the obstacle."""
     cells = strip()
     cells[68 * 24 + 34] = 100
     reason, points, _ = Junction(cells, 68, 0.05, (14, 23)).resolve(
         ((29, 30), (34, 30))
     )
     assert_that(
-        (reason, (34, 19) in points, (35, 19) in points or (33, 19) in points),
+        (reason, (34, 19) in points, (30, 19) in points or (38, 19) in points),
         equal_to(("observation", False, True)),
         "The obstructed centre did not give way to a neighboring view",
     )
@@ -371,8 +384,8 @@ def test_float_map_resolution_cannot_reoffer_a_rejected_neighbor() -> None:
     )
 
 
-def test_a_single_direct_view_leaves_room_for_a_frontier_alternative() -> None:
-    """Keep a view of the opening if navigation rejects a narrow slit."""
+def test_a_narrow_slit_remains_an_alternative_to_the_opening() -> None:
+    """Prefer a wider sightline and retain the slit as another view."""
     cells = strip()
     cells[68 * 24 + 10 : 68 * 24 + 48] = [100] * 38
     cells[68 * 24 + 35] = -1
@@ -380,9 +393,9 @@ def test_a_single_direct_view_leaves_room_for_a_frontier_alternative() -> None:
         ((29, 30), (34, 30))
     )
     assert_that(
-        (points[:1], len(points) > 1),
-        equal_to((((35, 19),), True)),
-        "A direct view did not retain alternatives facing the opening",
+        (points[:1], (35, 19) in points),
+        equal_to((((47, 19),), True)),
+        "The opening did not retain the narrow direct view",
     )
 
 
@@ -460,4 +473,17 @@ def test_an_incomplete_trail_cannot_establish_an_entrance(
         Junction([0] * (91 * 40), 91, 0.05, (69, 11)).resolve(trail),
         equal_to(("unknown", (), frozenset())),
         "The incomplete trail did not prevent an unsupported approach",
+    )
+
+
+def test_a_new_forward_opening_takes_priority_over_a_side_edge() -> None:
+    """The same connected frontier expanded beyond the initial blind strip."""
+    area = frozenset((x, y) for x in range(90) for y in range(90))
+    edges = ((((62, 53),), area), (((80, 74),), area))
+    assert_that(
+        Junction([0] * (90 * 90), 90, 0.05, (24, 54)).views(
+            edges, (53, 60), ((45, 60), (53, 60))
+        )[1][0],
+        equal_to((80, 74)),
+        "The newly visible continuation did not extend the target route",
     )

@@ -1,9 +1,12 @@
 """Replanning through successive extensions of the observed map."""
 
+import base64
 import json
+import zlib
+from array import array
 from dataclasses import dataclass, field
 from functools import partial
-from math import dist, pi
+from math import atan2, dist, pi
 from types import SimpleNamespace
 from typing import final, override
 
@@ -14,6 +17,7 @@ from nav2_msgs.action import ComputePathToPose
 from rclpy.task import Future
 from rclpy.time import Time
 from robocell_sim.robot.interfaces.searching import Track
+from robocell_sim.ros.implementations.pose.admitted import Admitted
 from robocell_sim.ros.implementations.pose.navfn import NavFn
 from robocell_sim.ros.implementations.pose.planar import Planar
 from robocell_sim.ros.implementations.pose.predictive import Predictive
@@ -210,6 +214,44 @@ def test_a_visible_bend_moves_the_standoff_around_the_corner() -> None:
     )
 
 
+def test_a_shared_view_gives_way_to_a_new_forecast_after_mapping() -> None:
+    """Resolve the same lost marker again once its bend becomes visible."""
+    events: list[String] = []
+    requests: list[Ends] = []
+    prediction = prediction_with(_Service(requests, []), events, [])
+    message = frontier()
+    for x in (*range(11, 26), *range(30, 33)):
+        message.data[68 * 24 + x] = 100
+    tick(prediction, 4_000_000_000, message, (0.7, 0.15))
+    tick(prediction, 7_200_000_000, bend(100))
+    view, forecast = (json.loads(event.data) for event in events[-2:])
+    assert_that(
+        (
+            view["reason"],
+            [round(value, 3) for value in view["goal"]],
+            view["path"],
+            [start for start, _ in requests],
+            forecast["capture_ns"],
+            forecast["deadline_ns"],
+            forecast["goal"][2],
+            forecast["target"][1] > forecast["goal"][1],
+        ),
+        equal_to(
+            (
+                "shared",
+                [0.9, 0.2, round(atan2(11, 13), 3)],
+                [],
+                [(1.55, 0.75)],
+                1_000_000_000,
+                17_000_000_000,
+                pi / 2,
+                True,
+            )
+        ),
+        "The near frontier did not lead to a new forecast on the same clock",
+    )
+
+
 def test_travel_stops_after_the_wall_appears() -> None:
     """Withdraw the old goal as soon as the corridor is closed."""
     commands: list[String] = []
@@ -262,7 +304,7 @@ def test_one_scan_waits_for_a_pending_path_to_terminate() -> None:
 
 
 @pytest.mark.parametrize(
-    "reason", ["pending", "unsafe", "rejected", "unavailable"]
+    "reason", ["pending", "unsafe", "rejected", "unavailable", "failed"]
 )
 def test_failed_plans_expire_on_the_original_clock(reason: str) -> None:
     """The loss timeout also applies while the map or NavFn stalls."""
@@ -275,6 +317,32 @@ def test_failed_plans_expire_on_the_original_clock(reason: str) -> None:
         [json.loads(item.data)[4] for item in commands],
         equal_to(["claim", "hold", "hold", "release"]),
         "A missing plan did not hold until the original deadline",
+    )
+
+
+@pytest.mark.parametrize("reason", ["failed", "unsafe"])
+def test_a_failed_plan_waits_for_new_passage_evidence(
+    reason: str,
+) -> None:
+    """Keep the original capture through repeated equivalent observations."""
+    requests, events, counts = list[Ends](), list[String](), list[int]()
+    results: list[Plan] = [((), reason)]
+    prediction = prediction_with(_Service(requests, results), events, [])
+    for stamp in range(2_000_000_000, 15_000_000_000, 1_000_000_000):
+        tick(prediction, stamp, corridor(48))
+        counts.append(len(requests))
+    results.clear()
+    tick(prediction, 15_000_000_000, corridor(52))
+    report = json.loads(events[-1].data)
+    assert_that(
+        (
+            counts,
+            len(requests),
+            report["deadline_ns"],
+            bool(report["path"]),
+        ),
+        equal_to(([1] * 13, 2, 17_000_000_000, True)),
+        "The planner did not wait for a new passage",
     )
 
 
@@ -304,7 +372,10 @@ def test_a_replacement_cannot_poll_a_displaced_ticket() -> None:
     assert_that(
         tickets,
         equal_to(
-            [(b"A" * 16, 1_000_000_000, 1, 1), (b"A" * 16, 1_000_000_000, 2, 2)]
+            [
+                (b"A" * 16, 1_000_000_000, 1, 1),
+                (b"A" * 16, 1_000_000_000, 2, 2),
+            ]
         ),
         "Revision and plan did not advance together",
     )
@@ -538,7 +609,12 @@ def test_a_rejected_standoff_stays_retired_after_replanning() -> None:
     tick(prediction, stamp + 100_000_000, bend(-1))
     event = json.loads(events[-1].data)
     assert_that(
-        (event["action"], event["reason"], event["goal"], event["deadline_ns"]),
+        (
+            event["action"],
+            event["reason"],
+            event["goal"],
+            event["deadline_ns"],
+        ),
         equal_to(("hold", "rejected", [], 17_000_000_000)),
         "The rejected stand-off did not stay excluded until a new view",
     )
@@ -577,4 +653,203 @@ def test_an_exhausted_path_stays_stable_during_small_tf_changes() -> None:
         (len(requests), json.loads(events[-1].data)["goal"]),
         equal_to((1, json.loads(events[-2].data)["goal"])),
         "An exhausted path did not retain the unchanged stand-off",
+    )
+
+
+def test_a_disconnected_frontier_uses_a_view_until_the_map_extends() -> None:
+    """Wait for useful observations on the original timeline."""
+    events: list[String] = []
+    requests: list[Ends] = []
+    results: list[Plan] = [((), "disconnected")]
+    prediction = prediction_with(_Service(requests, results), events, [])
+    for stamp in (5_000_000_000, 6_000_000_000):
+        tick(prediction, stamp, bend(-1), (0.35, 0.75))
+    results.clear()
+    tick(prediction, 7_000_000_000, bend(100), (0.35, 0.75))
+    first, second, final = (json.loads(e.data) for e in events[-3:])
+    assert_that(
+        (
+            first["result"],
+            first["reason"],
+            first["action"],
+            first["goal"] == second["goal"],
+            len(requests),
+            final["result"],
+            final["deadline_ns"],
+        ),
+        equal_to(
+            (
+                "disconnected",
+                "observation",
+                "travel",
+                True,
+                2,
+                "planned",
+                17_000_000_000,
+            )
+        ),
+        "A disconnected frontier did not lead to observation and replanning",
+    )
+
+
+def test_a_finished_passage_faces_the_visible_estimate_across_the_bend() -> (
+    None
+):
+    """The last stand-off can still lie on the incoming leg."""
+    events: list[String] = []
+    results: list[Plan] = [
+        (((1.55, 0.75), (2.35, 0.75), (2.35, 1.05)), "planned")
+    ]
+    prediction = prediction_with(_Service([], results), events, [])
+    tick(prediction, 6_000_000_000, corridor(48))
+    x, y, angle = json.loads(events[-1].data)["goal"]
+    assert_that(
+        (round(x, 2), round(y, 2), round(angle, 3)),
+        equal_to((2.12, 0.75, round(atan2(0.3, 0.23), 3))),
+        "The camera did not face the visible endpoint at full stand-off",
+    )
+
+
+def test_a_small_correction_across_a_cell_boundary_replaces_the_path() -> None:
+    """A correction below one centimetre can still change the start cell."""
+    requests, events = list[Ends](), list[String]()
+    prediction = prediction_with(_Service(requests, []), events, [])
+    for offset in (0.049, 0.051):
+        frame = Transform()
+        frame.translation.x = offset
+        prediction.update(
+            5_000_000_000 + int(offset * 1e9),
+            (b"A" * 16, history()),
+            corridor(48),
+            (Planar(frame), base((0.7, 0.75))),
+        )
+    assert_that(
+        [round(start[0], 3) for start, _ in requests],
+        equal_to([1.599, 1.601]),
+        "The capture did not move to the new planning cell",
+    )
+
+
+def revised(origin: float, spacing: float, length: int) -> OccupancyGrid:
+    """Apply a new grid geometry without changing the open corridor."""
+    message = corridor(48)
+    message.info.origin.position.x = origin
+    message.info.resolution = spacing
+    message.data.extend([100] * ((length - message.info.height) * 70))
+    message.info.height = length
+    message.header.stamp.sec = 4
+    return message
+
+
+@pytest.mark.parametrize(
+    ("origin", "spacing", "length"),
+    [(0.01, 0.1, 15), (0.0, 0.101, 15), (0.0, 0.1, 16)],
+)
+def test_a_grid_geometry_change_invalidates_the_pending_ticket(
+    origin: float, spacing: float, length: int
+) -> None:
+    """Replace the old reservation even if the endpoints remain navigable."""
+    tickets: list[Ticket] = []
+    service = _Service([], [((), "pending")], [], tickets)
+    events: list[String] = []
+    prediction = prediction_with(service, events, [])
+    tick(prediction, 3_000_000_000, corridor(48))
+    message = revised(origin, spacing, length)
+    tick(prediction, 4_000_000_000, message)
+    assert_that(
+        (len(set(tickets)), json.loads(events[-1].data).get("map_ns")),
+        equal_to((2, 4_000_000_000)),
+        "The new map did not replace the pending path on its own timestamp",
+    )
+
+
+def test_a_distant_change_cannot_retry_a_rejected_passage() -> None:
+    """An unrelated cell outside the passage and its margin changed."""
+    requests: list[Ends] = []
+    prediction = prediction_with(
+        _Service(requests, [((), "disconnected")]), [], []
+    )
+    tick(prediction, 3_000_000_000, corridor(48))
+    message = corridor(48)
+    message.data[0] = -1
+    tick(prediction, 4_000_000_000, message)
+    assert_that(
+        len(requests),
+        equal_to(1),
+        "The disconnected passage did not wait for relevant evidence",
+    )
+
+
+def expansion() -> tuple[OccupancyGrid, OccupancyGrid]:
+    """Restore the live single-bend grids at 8.560 and 9.380 seconds."""
+    before = archived(
+        "eJzt1gEKgCAMheEd1vtfYaESUqK+zVcU7CdKqD4WRKQaRRErEWnrvJVdOWFT"
+        "auU20XNZD2Kw8sXJ0HoktBFlhoaUQxpQHul5iviALuyFl8FhTSgESyhlG2xO"
+        "mbAVZcDWFGwBFGohFGhBlPZfQDcFTeqmestPddYGddf2qAu2STGnUiLVNAal"
+        "REqJVPknIVH5P+eLVBT9qQN3mO+/"
+    )
+    after = archived(
+        "eJzt1gEKgCAMhWEP2/2v8EIjtEzdmysM9hMhRR8LJAI8z7MqhJDX8UindINT"
+        "jtJjAecyX2ekjWg8krQWRUNNSiE1KI30PmX4girsg82gsDoUi3UpzupTFDai"
+        "CGxMiS0BJbUklNASUai/gGpKNKiWesD0VGVNUHdsirpi61Ao9sUsVYxmQcGQ"
+        "giEFQyr+56xIYVHK8/7TDm5jftA="
+    )
+    return before, after
+
+
+def archived(encoded: str) -> OccupancyGrid:
+    """Restore the shared transform and five-centimetre cells."""
+    message = grid(
+        tuple(array("b", zlib.decompress(base64.b64decode(encoded)))), 75
+    )
+    message.info.resolution = 0.05
+    message.info.origin.position.x = -0.5249999761581421
+    message.info.origin.position.y = -0.9249998331069946
+    return message
+
+
+@pytest.mark.parametrize("label", [0, -1, 100])
+def test_an_outgoing_path_survives_only_while_still_safe(label: int) -> None:
+    """Only explicit loss of support invalidates the old endpoint."""
+    before, after = expansion()
+    after.data[31 * 75 + 58] = label
+    reports: list[String] = []
+    prediction = prediction_with(Admitted(), reports, [], 1.0)
+    frame = Transform()
+    frame.translation.y = -0.457
+    for i, message in enumerate((before, after)):
+        prediction.update(
+            7_000_000_000 + i * 800_000_000,
+            (b"A" * 16, history()),
+            message,
+            (Planar(frame), base((1.0, 0.15))),
+        )
+    first, second = (json.loads(e.data) for e in reports[-2:])
+    assert_that(
+        (
+            round(first["path"][-1][1], 2),
+            second["path"] == first["path"],
+            second["deadline_ns"],
+        ),
+        equal_to((0.65, label == 0, 17_000_000_000)),
+        "The endpoint did not follow the updated passage clearance",
+    )
+
+
+def test_exhaustion_and_extension_keep_one_capture_deadline() -> None:
+    """Stop counting the endpoint as progress until the map grows."""
+    events: list[String] = []
+    prediction = prediction_with(_Service([], []), events, [])
+    for size in (33, 57):
+        tick(prediction, 5_000_000_000, corridor(size))
+    reports = [json.loads(e.data) for e in events[-2:]]
+    assert_that(
+        [(d["state"], d["capture_ns"], d["deadline_ns"]) for d in reports],
+        equal_to(
+            [
+                ("exhausted", 1_000_000_000, 17_000_000_000),
+                ("predicting", 1_000_000_000, 17_000_000_000),
+            ]
+        ),
+        "The extension did not restore prediction on the original clock",
     )

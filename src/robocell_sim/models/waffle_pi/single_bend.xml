@@ -1,0 +1,6 @@
+<mujoco model="closed corridor with a single bend">
+  <include file="single_bend_clear.xml"/>
+  <worldbody>
+    <geom class="wall" name="screen" pos="-1.75 -2.475 0.25" size="0.045 0.03 0.25"/>
+  </worldbody>
+</mujoco>

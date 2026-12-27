@@ -94,6 +94,13 @@ def test_slam_launch_uses_only_the_depth_camera() -> None:
     )
 
 
+def test_costmap_evidence_cannot_be_mistaken_for_a_sensor_map() -> None:
+    trace = []
+    audit = Audit(collector(expansion()), trace, lambda: 0.0, Clock())
+    audit.mapping(OccupancyGrid(data=[-1, 100]), "costmap")
+    assert_that(trace[0]["event"], equal_to("costmap"), "The planner grid lost its source")
+
+
 def test_save_map_preserves_the_occupancy_image(tmp_path) -> None:
     """The final SLAM grid is visible as an image and JSON metadata."""
     grid = OccupancyGrid()
@@ -333,6 +340,34 @@ def test_predictive_launch_keeps_the_search_control_unchanged() -> None:
         options,
         equal_to(launch(trials()[0], 284, False, slam=True)),
         "predictive recovery changed the paired fixture",
+    )
+
+
+def test_predictive_can_launch_with_an_externally_supplied_map() -> None:
+    assert_that(
+        [
+            option for option in launch(
+                trials()[0], 284, False, slam=True, predictive=True,
+                full_map=True, visual_fusion=True,
+            )
+            if option.startswith(("slam:=", "predictive:=", "full_map:=", "visual_fusion:="))
+        ],
+        equal_to(["predictive:=true", "full_map:=true", "slam:=true", "visual_fusion:=false"]),
+        "The fixed map did not retain map-based prediction with wheel odometry",
+    )
+
+
+@pytest.mark.parametrize("full_map", [False, True])
+def test_controlled_loss_redirects_actual_marker_observations(full_map: bool) -> None:
+    from docs.following.scenarios import single_bend_outage
+
+    assert_that(
+        "target_observation:=/validation/target" in launch(
+            single_bend_outage(), 284, False, slam=True, predictive=True,
+            full_map=full_map,
+        ),
+        equal_to(True),
+        "The controlled loss did not use the detector output",
     )
 
 

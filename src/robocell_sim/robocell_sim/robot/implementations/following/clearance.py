@@ -1,5 +1,6 @@
 """Clearance for a metric path inside a selected passage."""
 
+from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from itertools import pairwise, product, starmap
@@ -16,6 +17,9 @@ _LIMIT = 12_000
 class _Traversable(Protocol):
     """Check proposed motion against one snapshot of known space."""
 
+    def route(
+        self, start: Point, end: Point, center: Callable[[Cell], Point]
+    ) -> Trail: ...
     def permits(self, point: Point) -> bool: ...
     def contains(self, path: Trail) -> bool: ...
     def samples(self, start: Point, end: Point) -> Iterator[Cell]: ...
@@ -31,6 +35,22 @@ class Clearance(_Traversable):
     _cell: Callable[[Point], Cell]
     _spacing: float
     _area: frozenset[Cell]
+
+    @override
+    def route(
+        self, start: Point, end: Point, center: Callable[[Cell], Point]
+    ) -> Trail:
+        if not self.permits(start) or not self.permits(end):
+            return ()
+        first, last = self._cell(start), self._cell(end)
+        parents = _Walk(self.safe)(first, last)
+        point = parents.get(last, first)
+        reverse = []
+        while point != first:
+            reverse.append(center(point))
+            point = parents[point]
+        path = (start, *reversed(reverse), end)
+        return path if last in parents and self.contains(path) else ()
 
     @override
     def permits(self, point: Point) -> bool:
@@ -76,3 +96,24 @@ class Clearance(_Traversable):
                 range(cell[1] - radius, cell[1] + radius + 1),
             )
         )
+
+
+@final
+@dataclass(frozen=True)
+class _Walk:
+    """Keep predecessors only after the passage and margin are known."""
+
+    _safe: Callable[[Cell], bool]
+
+    def __call__(self, first: Cell, last: Cell) -> dict[Cell, Cell]:
+        queue = deque([first])
+        parents = {first: first}
+        while queue and last not in parents and len(parents) < _LIMIT:
+            x, y = queue.popleft()
+            adjacent = ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1))
+            for cell in (
+                p for p in adjacent if p not in parents and self._safe(p)
+            ):
+                parents[cell] = x, y
+                queue.append(cell)
+        return parents

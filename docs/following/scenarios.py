@@ -46,6 +46,10 @@ class Limits:
 LIMITS = Limits((0.7, 1.3), 1.0, 1.5, 3.0)
 RETREAT_START = 12.118
 RETREAT_END = 15.118
+CAPTURE_OUTAGES = {
+    "single_bend_outage": (2.4, 10.4),
+    "double_bend_outage": (2.4, 14.4),
+}
 PALLET_TURN_END = 17.736
 
 
@@ -254,6 +258,39 @@ def trials() -> tuple[Scenario, ...]:
         Scenario("narrow", 31.0, (), None, bends[:2], "blocked"),
         Scenario("operator_cancel", 26.0, (), None, bends[:2], "bends"),
     )
+
+
+def single_bend() -> Scenario:
+    """Keep the original first turn in an enclosed single passage."""
+    original = next(s for s in trials() if s.name == "bends_1")
+    return replace(original, name="single_bend", fixture="single_bend")
+
+
+def single_bend_outage() -> Scenario:
+    """Keep the one-turn route with a controlled interruption of captures."""
+    return replace(single_bend(), name="single_bend_outage", fixture="single_bend_clear")
+
+
+def double_bend_outage() -> Scenario:
+    """Keep the original two turns in a single enclosed passage."""
+    original = next(s for s in trials() if s.name == "bends_2")
+    return replace(original, name="double_bend_outage", fixture="double_bend_clear")
+
+
+def short_partition() -> Scenario:
+    """Reduce the distance to the opening while retaining the two-bend route."""
+    original = next(s for s in trials() if s.name == "partitioned")
+    return replace(original, name="short_partition", fixture="short_partition")
+
+
+def middle_partition() -> Scenario:
+    """Keep the first turn occluded with an intermediate divider length."""
+    return replace(short_partition(), name="middle_partition", fixture="middle_partition")
+
+
+def late_partition() -> Scenario:
+    """Delay wall loss while retaining the original divider's east end."""
+    return replace(short_partition(), name="late_partition", fixture="late_partition")
 
 
 def rotations() -> tuple[Scenario, ...]:

@@ -193,7 +193,7 @@ def metrics(scenario: Scenario, folder: Path) -> tuple[dict, list[dict]]:
     start = starts[0]
     beginning = round(start * 1e9)
     trial = Occlusion.workshop(scenario)
-    gaps = trial.gaps(trial.captures(events, trace), samples)
+    gaps = trial.gaps(trial.captures(events, trace), samples, trace)
     route = (target_origin(scenario)[:2], *(point[:2] for point in scenario.route))
     robot = [(s.moment, (s.state.robot.x, s.state.robot.y)) for s in samples]
     truth = {
@@ -256,6 +256,7 @@ def metrics(scenario: Scenario, folder: Path) -> tuple[dict, list[dict]]:
         "recovered": int(result["recovered"]),
         "stand_off": statistics.median(distances) if distances else "",
         "forecast": statistics.median(errors) if errors else "",
+        "maximum": max(errors, default=""),
         "covered": len(errors),
         "missing": missing,
         "clearance": min(clearances, default=""),

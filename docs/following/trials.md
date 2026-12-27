@@ -1,5 +1,147 @@
 # Hidden marker fixtures
 
+## Current plan for Predictive (#289)
+
+1. Establish following by prediction with a complete, fixed occupancy
+   map of the scene. The map contains the static workshop geometry and
+   is available before the first capture. Use the real target detector,
+   odometry, NavFn and navigation controller. Run Predictive alone.
+2. Start with a hidden turn and then exercise consecutive turns.
+   Record the validated target path before reacquisition, predicted
+   position error, the robot's motion during loss, recovery time and
+   contacts. The agreed acceptance criteria for this stage are safe
+   predicted travel and resumed Follow within the existing 16 s
+   deadline. Record trajectory accuracy for further work.
+3. Resume work on progressive map construction after the complete-map
+   following behaviour is accepted. Repeat the accepted experiments
+   with partial maps and live SLAM, adding frontier observations and
+   prediction updates as the map expands.
+
+The experiments below retain the previous clean-map work for reference.
+
+For the first stage use `--full-map --predictive`. The validator
+rasterizes the static MJCF walls at 5 cm resolution within the fixture's
+declared prop bounds. The map origin is registered to the initial
+odometry pose. The robot uses wheel and gyro odometry with a fixed
+map-to-odom transform. RTAB-Map and RGB-D odometry are disabled for
+this controlled experiment. Every published map has identical occupancy
+and geometry.
+
+```bash
+docker compose run --rm -T -e ROS_DOMAIN_ID=89 dev bash -ec '
+  source install/setup.bash
+  export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
+  python -m docs.following.validate --scenario single_bend --predictive \
+    --full-map --seed 284 --domain "$ROS_DOMAIN_ID" \
+    --output log/289/full-map-single-bend
+'
+```
+
+The first complete-map run of `bends_1` on `8ee4c17` found ambiguous
+continuations at 2.960 s and generated no validated forecast. The
+marker first returned at 6.964 s with no resumed Follow. There were
+zero contacts. Use `single_bend` for the controlled first stage.
+It retains the original target route and approach screen in a closed
+L-shaped corridor with 0.85 m and 1.0 m passage widths. The complete
+map regression requires one continuation through the northbound turn.
+
+On `084c89f`, the complete-map `single_bend` trial produced a validated
+forecast through the bend at 3.140 s, before the cube's departure from
+the bend at 6.850 s. The median forecast error was 0.114 m over
+69 covered intervals. ID 0 returned at 6.904 s and Follow resumed at
+7.040 s. The second loss remained unrecovered. Contacts were zero.
+At 11.840 s the braking check stopped travel near the approach screen.
+The screen's upper edge stood only 9 cm from the cube's straight route.
+The complete-map control scene moves the screen to x = −1.75 m,
+y = −2.475 m with a 3 cm half-height in the floor plane. A regression
+checks the unobstructed initial camera ray, occlusion at the recorded
+approach pose, and the 19 cm square clearance along the straight route.
+
+On `43c8333`, a second complete-map run confirmed the turn forecast
+at 1.720 s, before the cube turned at 6.898 s. Its median forecast
+error was 0.110 m over 29 covered intervals. The robot reached the
+braking margin of the screen at 4.640 s and expired without recovery.
+There were zero contacts.
+
+The additional `single_bend_outage` experiment uses the same enclosed
+corridor without the screen. It withholds real detector observations
+from 2.4 s through 10.4 s, records each withheld capture, and then
+restores the detector output. Range sensing, odometry and the
+navigation controller operate throughout. This check isolates travel
+under prediction on the full map from manoeuvring around the screen.
+Use `--scenario single_bend_outage --predictive --full-map`.
+
+The controlled single-bend trial passed on `4535fb1`. Its complete
+map remained identical across 138 published grids. The camera relay
+withheld 86 genuine captures. The validated forecast covered the
+turn at 3.060 s, before the cube departed at 6.846 s. The robot
+travelled 1.634 m between the loss at 2.336 s and reacquisition at
+15.120 s. Follow resumed at 15.260 s within the 18.336 s deadline.
+The median forecast error was 0.101 m, with 120 of 122 intervals
+covered, zero contacts and zero expiries.
+
+The original `partitioned` scene with the same full-map profile
+returned ID 0 early at 6.884 s and Follow at 7.020 s, then failed the
+second loss. Its continuous two-hidden-bend gate did not pass. The
+median forecast error was 1.103 m over 142 covered intervals. The
+validated route in the second loss did not meet either bend criterion.
+There were zero contacts.
+
+The next controlled case, `double_bend_outage`, uses the original
+two-turn cube route in an enclosed three-leg corridor and withholds
+observations from 2.4 s through 14.4 s. The complete-map regression
+requires a single forward continuation.
+
+On `3b620bd`, the controlled two-turn trial passed the recovery and
+contact gates. The complete grid remained fixed while 118 captures
+were withheld. The robot travelled 1.516 m from the loss at 2.396 s
+to the fresh return at 14.432 s. Follow resumed at 14.520 s, within
+the 18.396 s deadline, with zero contacts and expiries. Prediction
+covered 113 of 115 intervals, but its median error increased to
+0.619 m. NavFn produced a diagonal route through the known corridor
+that did not pass the protocol's geometric test for either bend.
+
+The project owner accepted safe predicted travel and reacquisition
+as the current criterion for the complete-map stage. Both controlled
+corridors passed it. The recorded error through consecutive turns
+and the failed physical-screen experiments remain relevant for
+later improvements. The next stage is to repeat these controlled
+corridors with incomplete maps and verify that frontier observations
+permit prediction and recovery as the map expands.
+
+### Initial live-map counterpart
+
+The same `single_bend_outage` experiment on `65a531d` with live depth
+SLAM and visual fusion lost ID 0 at 2.336 s and expired at 18.336 s.
+It issued no target plan or observation goal and had zero contacts.
+At 2.960 s the capture cell (41, 23) was free but the adjoining cells
+were occupied, so the valid target-path start lacked clearance.
+The predicted approach remained before the first capture; its safe
+viewpoint (29, 17) lay 0.671 m from the last capture, outside the
+0.65 m waypoint radius. When no such approach is available near the
+last capture, search near the first capture with the same footprint,
+known-ray and entrance limitations.
+
+On `7495529` the robot issued the near-side observation at 2.980 s
+and travelled 0.267 m during the loss. The first validated path
+through the bend appeared at 4.160 s, before the cube turned at
+6.844 s. Following a map revision at 5.020 s, the replacement path
+failed validation at 5.060 s and the robot held until expiry. The
+free-cell count increased from 682 to 913. There were zero contacts.
+Allow an unsafe planner result to retry after one second under the
+same conditions as a failed planner result, with fresh validation
+and the original capture deadline.
+
+On `0a04745`, the live-map counterpart lost ID 0 at 2.364 s. The
+first plan failed validation; the subsequent planner requests failed.
+There were 16 attempts and zero validated paths before the original
+18.364 s deadline. The robot stopped without contact or recovery.
+The next live-map improvement needs to obtain another reachable
+observation of the frontier when the current grid cannot support a
+valid forecast.
+
+## Earlier clean-map protocol
+
 Run Search on the verified checkout first. Use seed 284 once per row and
 a fresh output root. Each call starts a separate simulation and a new
 RTAB-Map database. Keep unsuccessful runs and invalid trials.
@@ -174,6 +316,279 @@ unmapped. Search failed to recover and stopped without contact. In
 the grid at 1.46 s both the robot and the cube were in unknown cells.
 The valid physical gap gives no guarantee of map coverage for a
 prediction.
+
+### Frontier observations in partitioned (#289)
+
+The original Predictive run at `bcb088b` lost ID 0 at 0.924 s. The last
+observation still occupied an unknown cell at 16.8 s. The 16 s search
+expired without a validated target path.
+
+When a wall hides the last sighting, Predictive now prefers a reachable
+view near the single forward opening over a closer view along the wall.
+It groups the connected boundary before selecting the cells facing the
+sighting. Once the map grows, a view back around the wall requires clear
+rays from its centre and four surrounding points. Only the camera rays
+can cross unknown cells. The robot goal still needs known free floor.
+
+The [seed 284 protocol](protocol.md) was applied to the `partitioned`
+pair on `b911ee2` with the local #289 changes. Search lost ID 0 at
+0.940 s and timed out without contact. Predictive lost it at 0.912 s.
+Its observation goals in metres in the map frame advanced from
+(1.20, −0.25) to (1.95, −0.25) at 3.120 s and (2.45, 0.05) at 13.420 s.
+The camera detected ID 0 again at 13.628 s and Follow resumed at 13.700 s.
+The last sighting remained unmapped during the loss. Neither bend entered
+a validated forecast before the return.
+
+| Bend | Cube passed (s) | First known map cell (s) | Robot passed |
+| --- | ---: | ---: | --- |
+| First | 6.914 | 14.520 | No |
+| Second | 11.918 | 15.620 | No |
+
+Both runs failed. Predictive lost the marker again after the capture at
+15.396 s. The motion fit had a maximum residual of 4.7 cm against the
+3 cm limit. The velocity command reached zero at 15.980 s. The simulator
+reported contact with the partition at 16.060 and 16.140 s while the
+robot was slowing down. Follow did not resume again.
+
+### Shorter partition (#289)
+
+The supplemental `short_partition` case shortens the east end of the
+divider by 0.52 m, reducing the distance to the opening by about 2.4 s at
+the configured 0.22 m/s search speed. It keeps both target turns, the
+initial poses, camera profile, lane widths and search deadline. Require
+at least one hidden bend during the first loss. Keep the original
+`partitioned` trial and its two-bend requirement.
+
+Run both modes with seed 284 on fresh maps.
+
+```bash
+docker compose run --rm -T -e ROS_DOMAIN_ID=89 dev bash -ec '
+  source install/setup.bash
+  export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
+  for mode in search predictive; do
+    options=()
+    if [[ $mode == predictive ]]; then options+=(--predictive); fi
+    python -m docs.following.validate --scenario short_partition --seed 284 \
+      --domain "$ROS_DOMAIN_ID" --output "log/short-partition/$mode" \
+      "${options[@]}" || echo "Check $mode"
+  done
+'
+```
+
+In the first pair, Search resumed Follow at 13.480 s and passed with no
+contact. Predictive stopped at 2.820 s when the map revealed a third
+boundary segment. One segment had no reachable observation position.
+The other two had a single known free cell between them next to an
+occupied cell. Treat such neighboring observable segments as one
+frontier when the grid spacing is below 10 cm. Separated openings still
+remain distinct. This grouping leaves the occupied and unknown cells
+intact and does not permit travel through them.
+
+The first pair produced no validated target path in Predictive. Preserve
+the failed outcome and require a verified path through a bend before
+the first fresh capture in subsequent tests.
+
+On `ae95165`, Search passed `short_partition` again, with Follow
+resuming at 15.140 s. Predictive resumed at 6.500 s, before the first
+turn. It lost the target again after two fresh captures at 6.420 and
+6.488 s, held with an invalid motion estimate, and timed out. The
+fixture is invalid for demonstrating a hidden first bend in that run.
+Both modes had zero contact.
+
+The same revision in `partitioned` timed out in both modes without
+contact. Predictive stopped advancing at 14.300 s after the robot passed
+the first cell along the diagonal frontier. Subsequent observation
+positions may use the locally visible section when the robot has already
+passed that first edge, provided the position remains on known floor
+and does not advance beyond the section it observes.
+
+The `middle_partition` variant ends the divider at x = −0.39 m.
+At 6.420 s in the preceding short case, the camera-to-cube centre ray
+crossed the two divider y bounds at x = −0.575 and −0.317 m. The
+intermediate divider covers this ray and saves 0.26 m of travel around
+the original divider. It retains the supplemental hidden-bend gate.
+Run the same paired command with `--scenario middle_partition` and
+`log/middle-partition/$mode` as the output directory.
+
+On `3e0b78c`, both modes in the intermediate and original layouts
+experienced valid continuous losses through two bends and expired
+without recovery or contact. Predictive first mapped the first bend in
+the intermediate layout at 9.340 s. The cube passed it at 6.942 s.
+The second bend was never registered as known during the run, and the
+last sighting still lacked the required free margin. No validated
+target path or forecast was issued.
+
+The original layout stalled at 2.820 s when the map revealed a
+three-cell opening between the robot and the longer forward boundary.
+Both segments supported observation positions, so the existing
+ambiguity rule withheld travel. The initial result that resumed Follow
+at 13.700 s has not been reproduced consistently.
+
+When separate unknown boundaries have a common observation position,
+the robot may now approach it while keeping its entire required free
+square before the earliest opening. The depth camera must have a clear
+ray to at least one cell of every boundary in the same orientation.
+Use its simulated 76 mm forward and 15 mm lateral displacement and
+40 degree vertical field of view with a 16:9 image. The `shared`
+decision publishes an observation goal without requesting a target
+path. It must not reuse a previous goal or heading that has not passed
+this check. Confirmed multiple target passages still require a scan.
+A loss with insufficient motion evidence still holds position.
+
+On `7302a57`, Predictive passed the intermediate layout, recovering
+ID 0 at 13.016 s and resuming Follow at 13.300 s after both departures.
+Search expired. No contacts occurred in either mode.
+
+| Bend | Cube passed (s) | First known map cell (s) | Validated path before return |
+| --- | ---: | ---: | --- |
+| First | 6.974 | 8.820 | No |
+| Second | 11.986 | 14.520 | No |
+
+In the original layout, Predictive resumed Follow at 14.080 s after
+the fresh capture at 13.948 s. Its second loss after 14.832 s produced
+two NavFn requests. The planner rejected both paths from approximately
+(3.02, 1.11) to (3.50, 2.30) in the map frame. The raw grid had no
+occupied cells within three grid-cell steps of the latter start at
+15.600 s; it did at 15.320 s. The Home map and static costmap updates each
+have a 0.5 s period, so the planning view can lag this change.
+The Home costmap was not recorded and its exact occupancy at the
+requests remains unknown. A failed plan can now retry once per second
+while holding, within the original capture deadline. It must still
+pass the existing path validation before authorizing any travel.
+
+On `17e7f35`, both modes remained contact-free in the original layout.
+Search expired. Predictive lost ID 0 at 0.884 s, approached a shared
+view at 2.600 s, recovered at 14.144 s and resumed Follow at 14.240 s.
+The second loss at 14.756 s held with an unknown continuation until
+expiry. No target path was validated in either loss. The planner retry
+was not exercised in this recording. All 1,547 Python tests passed.
+
+At 15.500 s in that recording, the robot occupied cell (55, 21) and
+the last capture was in (69, 46). No reachable viewpoint fit within
+0.65 m of the capture. The long boundary's centre was also beyond
+every reachable viewpoint. When no nearby viewpoint or forward opening
+exists, examine the boundary between the robot and the last capture.
+Keep its connected segments, retaining only the cells visible from
+reachable free floor closer to the capture. The saved map now produces
+observation goals (58, 24) and (57, 20), facing cell (57, 33).
+The entire goal footprint and the robot-to-goal ray must remain known
+free. Separate openings still require a shared view.
+
+On `3e1b6cd`, the original pair was contact-free again. Search expired
+after its last capture at 0.872 s. Predictive lost track at 0.892 s,
+recovered ID 0 at 14.220 s and resumed Follow at 14.380 s. Its second
+loss at 14.696 s triggered the stationary decision due to insufficient
+motion evidence. The first capture still occupied unknown space
+during the first loss. No target path was validated. All 1,551 Python
+tests passed.
+
+### Later wall loss (#289)
+
+The shortened east ends reduced travel to the opening, but did not
+provide the last capture with sufficient known free margin. Instead,
+`late_partition` moves only the west end of the original divider from
+x = −1.52 m to −1.10 m. Its east end remains at x = −0.13 m, and both
+lane widths and the lip remain unchanged. The earlier capture ray at
+robot x = −2.1 m and target x = −0.4 m no longer intersects the divider.
+With robot x = −1.75 m and target x = −0.05 m, the ray intersects it
+before the first turn. This tests whether longer initial visibility
+provides a usable planning start on a fresh map. Reuse the original
+route, seed and deadline and the supplemental hidden-bend gate. Run
+the paired command above with `--scenario late_partition` and
+`log/late-partition/$mode` as the output directory.
+
+On `76e027e`, the first version was invalid in both modes. Search and
+Predictive lost ID 0 at 7.672 s and 7.712 s respectively, after the first
+turn. Neither recovered or made contact. The preceding attempt had
+failed to start because the installed simulator script used system
+Python without MuJoCo. Rebuild with the documented `python -m colcon`
+command. The invalid recordings and the startup log are retained.
+
+In the Search recording, the camera ray crossed the north edge of the
+divider at x = −1.349 m at 3 s and x = −1.264 m at 4 s. The robot had
+turned toward the cube, so the ray did not reach the proposed west end
+at x = −1.10 m before the first turn. Move this end to x = −1.34 m.
+The geometry test now uses the recorded pose near 4 s (−1.85, −2.47,
+0.16 rad), with the target at (−0.10, −2.20). It still requires a clear
+initial ray and unchanged navigable lane widths.
+
+On `f47e990`, both recordings in the calibrated scene were valid and
+contact-free. Search lost ID 0 at 2.436 s and expired at 18.436 s.
+Predictive lost ID 0 at 2.368 s, recovered it at 14.540 s and resumed
+Follow at 14.660 s, before the 18.368 s deadline. Both turns were hidden
+in the first loss. Predictive lost track again at 15.288 s and held with
+the last capture in an occupied cell. Both trials failed the complete
+recovery gate. Neither generated a validated target path.
+
+| Bend | Cube passed (s) | First known map cell (s) | Validated path before return |
+| --- | ---: | ---: | --- |
+| First | 6.878 | 15.360 | No |
+| Second | 11.898 | Unobserved | No |
+
+At 3.800 s, the last capture was in unknown cell (41, 30). On its near
+side the recorded grid contained separate observable frontier groups
+at x = 26–29 and x = 32–40. The forward boundary extended from x = 48
+to x = 63. The selected observations advanced toward that forward
+boundary, and the last capture remained unknown through the first
+fresh return. The longer initial observation did not establish the
+required known start or a traversable area through the first bend
+before the cube reappeared.
+
+### Predictive observations near the capture (#289)
+
+When the last marker cell is unknown, look for a common viewpoint
+covering both the near frontier and the forward openings. Face the
+capture when that heading keeps all boundaries in the depth camera's
+field of view. If the common viewpoint is unavailable and there is
+one opening on each side, prefer a known free position from which the
+near frontier is visible while facing the capture. A fresh grid can
+then replace the observation with a validated forecast using the
+original capture time and deadline.
+
+Run Predictive alone from the built workspace with a fresh output
+directory for each experiment.
+
+```bash
+docker compose run --rm -T -e ROS_DOMAIN_ID=89 dev bash -ec '
+  source install/setup.bash
+  export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
+  python -m docs.following.validate --scenario partitioned --predictive \
+    --seed 284 --domain "$ROS_DOMAIN_ID" --output log/289/predictive-only
+'
+```
+
+| Revision | Scene | Last capture (s) | Fresh ID 0 (s) | Follow (s) | Second loss (s) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `3d230ab` | partitioned | 0.892 | 14.152 | 14.280 | 14.696 |
+| `3d230ab` | late_partition | 2.388 | 7.624 | 7.680 | 8.032 |
+| `f2def19` | partitioned | 0.912 | 14.308 | 14.400 | 14.716 |
+| `f2def19` | late_partition | 2.436 | 6.924 | 7.060 | 7.672 |
+
+All four runs had zero contacts and failed the second recovery. On
+`3d230ab` neither scene provided the 10 cm of measured displacement
+needed for a second motion estimate. The late partition used the
+shared view at 3.120 s. On `f2def19` the original scene selected
+(0.85, −0.25) m at 1.620 s, then a shared view at 2.560 s. The capture
+remained unknown. Six later observations provided at most 6.82 cm
+of displacement to the final point. In the late partition both
+captures were marked occupied. The marker returned while the robot
+was holding. Neither scene provided a valid start for NavFn.
+
+| Scene at `f2def19` | Bend | Cube passed (s) | First known cell (s) | Validated path | Robot passed |
+| --- | --- | ---: | ---: | --- | --- |
+| partitioned | First | 6.974 | Unobserved | No | No |
+| partitioned | Second | 11.994 | Unobserved | No | No |
+| late_partition | First | 6.906 | 8.020 | No | No |
+| late_partition | Second | 11.922 | Unobserved | No | No |
+
+In a separate controlled check, Predictive received the two test
+grids from `test_a_shared_view_gives_way_to_a_new_forecast_after_mapping`
+with the installed Home NavFn server. The first grid yielded a shared
+observation at 4.0 s. The second grid exposed a bend. A 107-point
+path passed validation and the bend test at 5.1 s. The predicted
+marker moved from (2.628, 1.763) m to (2.654, 2.062) m by 5.7 s with
+the same 1.0 s capture and 17.0 s deadline. Live SLAM coverage through
+the bend before the first fresh return remains unverified.
 
 ## Recessed T
 

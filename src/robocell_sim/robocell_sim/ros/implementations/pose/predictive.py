@@ -3,6 +3,7 @@
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from time import thread_time_ns
 from typing import Protocol, final, override
 
 from rclpy.time import Time
@@ -113,9 +114,8 @@ class Predictive(_Recovery):
         grid: OccupancyGrid,
         poses: _Pose | tuple[()],
     ) -> None:
-        request, track = event
-        capture = track[0][-1][0]
-        episode = request, capture, capture + self._inputs[2]
+        track, capture = event[1], event[1][0][-1][0]
+        episode = event[0], capture, capture + self._inputs[2]
         initial: Loss = (
             episode,
             "claim",
@@ -126,6 +126,7 @@ class Predictive(_Recovery):
         if recovery.ending(episode, now):
             self.stop(now)
             return
+        started = thread_time_ns()
         loss, decision = recovery.update(
             _Paths(grid, self._planner),
             track,
@@ -133,7 +134,12 @@ class Predictive(_Recovery):
             (now, self._inputs[1]),
         )
         self._loss.write(loss)
-        _Report(self._outputs, now)(loss, decision, track[0][-1][1])
+        _Report(
+            self._outputs,
+            now,
+            Time.from_msg(grid.header.stamp).nanoseconds,
+            thread_time_ns() - started,
+        )(loss, decision, track[0][-1][1])
 
 
 @final
@@ -145,13 +151,14 @@ class _Snapshot:
     _track: Track
 
     def __call__(self, poses: _Pose | tuple[()]) -> Snapshot | tuple[()]:
-        if not poses:
+        if not poses or not Mapped(self._grid, poses[0]).aligned():
             return ()
         frame, base = poses
         robot = base.forward((0.0, 0.0))
         info = self._grid.info
         origin = info.origin.position
-        route = Mapped(self._grid, frame).resolve(self._track[0], robot)
+        mapped = Mapped(self._grid, frame)
+        route = mapped.resolve(self._track[0], robot)
         return (
             (
                 (
@@ -211,6 +218,8 @@ class _Report:
 
     _outputs: _Outputs
     _now: int
+    _stamp: int = 0
+    _cost: int = 0
 
     def __call__(
         self, loss: Loss, decision: Decision, last: Point | tuple[()]
@@ -218,7 +227,7 @@ class _Report:
         (
             (owner, capture, deadline),
             _,
-            (revision, scene, ticket, (path, _)),
+            (revision, scene, ticket, (path, result)),
             _,
         ) = loss
         reason, action, goal, prediction = decision
@@ -230,7 +239,9 @@ class _Report:
             "stamp_ns": self._now,
             "frame": "map",
             "revision": revision,
+            "cpu_ns": self._cost,
             "plan": ticket[2] if ticket else 0,
+            "result": result,
             "reason": reason,
             "action": action,
             "path": path,
@@ -239,10 +250,17 @@ class _Report:
         if scene and last:
             record.update(
                 map_from_odom=(*scene[1][0]((0.0, 0.0)), scene[1][1]),
+                map_ns=self._stamp,
+                route=scene[2][0],
+                waypoints=scene[2][1],
                 observed=scene[1][0](last),
             )
         if prediction:
-            record.update(target=prediction[0], outstanding=prediction[2])
+            record.update(
+                target=prediction[0],
+                outstanding=prediction[2],
+                state="exhausted" if prediction[2] else "predicting",
+            )
         self._outputs[0](String(data=json.dumps(record)))
         self._outputs[1](
             String(

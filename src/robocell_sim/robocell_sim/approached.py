@@ -10,8 +10,6 @@ from functools import partial
 from typing import Protocol, final, override
 
 import rclpy
-from nav2_msgs.action import ComputePathToPose
-from rclpy.action.client import ActionClient
 from rclpy.impl.rcutils_logger import RcutilsLogger
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -30,9 +28,9 @@ from robocell_sim.robot.interfaces.seeking import Action, Seeking
 from robocell_sim.robot.interfaces.viewing import Viewing
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.latest import Latest
+from robocell_sim.ros.implementations.pose.admitted import Admitted
 from robocell_sim.ros.implementations.pose.frontier import Frontiers
 from robocell_sim.ros.implementations.pose.goal import Goal
-from robocell_sim.ros.implementations.pose.navfn import NavFn
 from robocell_sim.ros.implementations.pose.offered import Offered
 from robocell_sim.ros.implementations.pose.predictive import Predictive
 from robocell_sim.ros.implementations.pose.reports import Reports
@@ -353,11 +351,7 @@ class _Prediction:
         if not self._node.declare_parameter("predictive", value=False).value:
             return ()
         proposal = Predictive(
-            NavFn(
-                ActionClient(
-                    self._node, ComputePathToPose, "/home/compute_path_to_pose"
-                )
-            ),
+            Admitted(),
             (buffer, distance, timeout),
             (
                 self._node.create_publisher(

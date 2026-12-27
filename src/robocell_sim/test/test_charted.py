@@ -45,3 +45,18 @@ def test_charted_projects_a_quarter_turn_even_with_roll(
         equal_to((-1, 40)),
         "map coverage did not retain the heading of the tilted transform",
     )
+
+
+def test_a_delayed_grid_cannot_replace_the_latest_home_revision() -> None:
+    """A later receipt can still describe an earlier SLAM state."""
+    maps: Latest[OccupancyGrid] = Latest()
+    home = Charted(Buffer(), Kept(pytest.fail), maps, {(1, 0)})
+    for stamp in (7, 9, 8):
+        message = OccupancyGrid()
+        message.header.stamp.sec = stamp
+        home.map(message)
+    assert_that(
+        maps.read()[0].header.stamp.sec,
+        equal_to(9),
+        "Home did not retain the most recent source timestamp",
+    )

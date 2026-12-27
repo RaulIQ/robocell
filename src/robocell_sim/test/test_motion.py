@@ -248,6 +248,40 @@ def test_a_shift_cannot_start_motion_from_stationary_jitter() -> None:
     )
 
 
+@pytest.mark.parametrize("moving", [True, False])
+def test_a_shift_preserves_consistent_motion_until_the_next_full_fit(
+    *,
+    moving: bool,
+) -> None:
+    """Replay the second loss in partitioned with four frames after a shift."""
+    points = (
+        (2.99088, 1.04941),
+        (3.00834, 1.05022),
+        (3.02478, 1.05094),
+        (3.04259, 1.05241),
+        (3.05920, 1.05333),
+        (3.07700, 1.05562),
+        (3.08002, 1.06739),
+        (3.08946, 1.07411),
+        (3.10000, 1.07619),
+        (3.06731, 1.12860),
+        (3.08577, 1.13027),
+        (3.10415, 1.13012),
+        (3.12327, 1.12944),
+        (3.14017, 1.13102),
+    )
+    samples = points if moving else (*points[:10], *((points[9],) * 4))
+    history = tuple(
+        (15_912_000_000 + i * 68_000_000, p) for i, p in enumerate(samples)
+    )
+    velocity = Motion(history[:9]).velocity() if moving else (0.0, 0.0)
+    assert_that(
+        Motion(history)(),
+        equal_to((*history[-1], velocity, moving)),
+        "The shift did not distinguish continued travel from a stop",
+    )
+
+
 def test_a_clean_new_leg_takes_priority_over_previous_motion() -> None:
     """A sufficient turn provides a new direction without the old velocity."""
     history = (
