@@ -10,9 +10,8 @@ import mujoco
 import pytest
 from hamcrest import assert_that, close_to, equal_to
 from robocell_sim.ros.implementations.physics.contacts import Contacts
-from std_msgs.msg import String
-
-from src.robocell_sim.test.kept import Kept
+from robocell_sim.ros.messages import String
+from test.kept import Kept
 
 try:
     from robocell_lite import contracts as c

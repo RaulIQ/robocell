@@ -24,7 +24,7 @@ class Scene:
         if scene.target.marker.id != "blue" or scene.target.marker.fov != tau:
             message = "The workshop requires a full-circle blue marker"
             raise ValueError(message)
-        model, height = self._model(scene)
+        model, height = _Model(self._directory)(scene)
         data = mujoco.MjData(model)
         target = scene.target.pose
         cube = Cube(
@@ -37,12 +37,20 @@ class Scene:
         mujoco.mj_forward(model, data)
         return model, data, cube
 
-    def _model(self, scene: c.Scene) -> tuple[mujoco.MjModel, float]:
-        spec = self._layout(scene)
+
+@final
+@dataclass(frozen=True)
+class _Model:
+    """Compile the robot spawn and collision geometry for one trial."""
+
+    _directory: Path
+
+    def __call__(self, scene: c.Scene) -> tuple[mujoco.MjModel, float]:
+        spec = _Layout(self._directory)(scene)
         robot = scene.robot.pose
         base = spec.body("base_link")
         base.pos[:2] = (robot.x, robot.y)
-        base.quat = (cos(robot.yaw / 2), 0, 0, sin(robot.yaw / 2))
+        base.quat[:] = (cos(robot.yaw / 2), 0, 0, sin(robot.yaw / 2))
         (box,) = (
             geom
             for geom in spec.body("follow_cube").geoms
@@ -51,7 +59,15 @@ class Scene:
         box.contype = box.conaffinity = 1
         return spec.compile(), float(box.size[2])
 
-    def _layout(self, scene: c.Scene) -> mujoco.MjSpec:
+
+@final
+@dataclass(frozen=True)
+class _Layout:
+    """Place wall segments in a fresh workshop specification."""
+
+    _directory: Path
+
+    def __call__(self, scene: c.Scene) -> mujoco.MjSpec:
         spec = mujoco.MjSpec.from_file(
             str(self._directory / "workshop_props.xml")
         )
