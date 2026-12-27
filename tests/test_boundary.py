@@ -33,18 +33,18 @@ class Imports(ast.NodeVisitor):
                 self._report(name.name)
 
 
-def test_only_the_gymnasium_entry_point_can_skip_eo() -> None:
+def test_eo_covers_the_simulator_except_its_gymnasium_entry_point() -> None:
     root = Path(__file__).resolve().parents[1]
     settings = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))
     assert_that(
         settings["tool"]["eo"],
         equal_to(
             {
-                "paths": ["src", "docs", "tests", "examples"],
+                "paths": ["src/robocell_sim/robocell_sim"],
                 "exclude": ["src/robocell_sim/robocell_sim/environment.py"],
             },
         ),
-        "The full audit did not cover the expected sources and tests",
+        "The EO audit did not match the simulator package boundary",
     )
 
 

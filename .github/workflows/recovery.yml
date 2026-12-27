@@ -24,7 +24,7 @@ jobs:
             python -m colcon test-result --verbose
             python -m pytest src docs
           '
-      - name: Check the real Gymnasium environment and audit all Python
+      - name: Check Gymnasium and audit the simulator package with EO
         run: |
           docker run --rm -u root -e MUJOCO_GL=egl -v "$PWD:/ws" robocell-dev bash -ec '
             source install/setup.bash

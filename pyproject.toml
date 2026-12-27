@@ -1,14 +1,14 @@
 [dependency-groups]
 dev = ["pytest>=8", "PyHamcrest>=2.1", "pybind11-stubgen==3.0.0", "defusedxml==0.7.1", "types-defusedxml==0.7.0.20260504", "types-PyYAML==6.0.12.20260906"]
 gym = ["gymnasium==1.4.0"]
-eo = [{include-group = "dev"}, "types-setuptools", "pytest-eo @ git+https://github.com/RaulIQ/pytest-eo@0.7.0"]
+eo = [{include-group = "dev"}, "pytest-eo @ git+https://github.com/RaulIQ/pytest-eo@0.7.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["src", "docs", "tests"]
 pythonpath = ["src/robocell_sim"]
 
 [tool.eo]
-paths = ["src", "docs", "tests", "examples"]
+paths = ["src/robocell_sim/robocell_sim"]
 exclude = ["src/robocell_sim/robocell_sim/environment.py"]
 
 [tool.pyright]

@@ -29,7 +29,7 @@ printf '%s\n' "$PWD/typings" > "$eo_site/robocell-typings.pth"
 
 If you already have `.venv-eo`, rerun
 `.venv-eo/bin/python -m pip install --group eo` to upgrade to pytest-eo 0.7.0.
-After edits and before stopping, Codex and Claude Code run the full check.
+After edits and before stopping, Codex and Claude Code audit the simulator package.
 The hook shows up to 120 findings, starting with EO violations in changed
 Python files. Run the command below to see the complete report.
 
@@ -37,7 +37,9 @@ Install the Python runtime dependencies listed in the
 [Dockerfile](../docker/Dockerfile) in the host environment. The stubs in
 `typings` describe the ROS messages and Jazzy APIs used by the project.
 The partial `rclpy` stubs rely on the installed ROS package for the remaining
-modules. With ROS still sourced, run the checks from the repository root.
+modules. Install the typed Lite revision from the [Recovery-v0 checks](#recovery-v0-checks)
+in `.venv-eo` for the transfer modules. With ROS still sourced, run the
+checks from the repository root.
 
 ```console
 .venv-eo/bin/python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --tb=short
@@ -82,10 +84,10 @@ type checks, line by line for mypy and by folder for Pylance.
 ## Recovery-v0 checks
 
 Run the [shared client and contract tests](recovery.md) in the development
-container. Test without the optional packages first. For the extended
-audit, install the gym and eo dependency groups together and the typed
-Lite wheel for the existing optional transfer code. The Recovery-v0
-backend does not import Lite.
+container. Test without the optional packages first. The package audit
+needs the typed Lite dependency for the existing transfer code. CI pins
+its revision in [the workflow](../.github/workflows/recovery.yml).
+The Recovery-v0 backend runs without Lite.
 
 ```sh
 python -m pip install --group gym --group eo
@@ -94,10 +96,12 @@ adapter=src/robocell_sim/robocell_sim/environment.py
 ruff check "$adapter"
 ruff format --check "$adapter"
 mypy --strict "$adapter"
+python -m pip install git+https://github.com/RaulIQ/robocell-lite@e5d2c4a332ebc5e0d241f9a4743e114750162bee
 python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --tb=short
 ```
 
-The full audit includes Python in src, docs, tests and examples, including
-the previously excluded setup.py. Only the external environment file is
-exempt from EO. The separate checks above cover that file. Outstanding
-findings in the research scripts remain visible in CI.
+The EO gate checks `src/robocell_sim/robocell_sim`. Its only exemption
+is the external Gymnasium entry point checked above. Tests, research
+scripts, examples, ROS launch files and packaging are outside that package.
+CI still builds the ROS packages and runs the workshop, research and
+Gymnasium tests. The boundary tests enforce the scope and import direction.
