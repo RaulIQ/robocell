@@ -21,17 +21,18 @@ class Scene:
         self, scene: c.Scene
     ) -> tuple[mujoco.MjModel, mujoco.MjData, Cube]:
         """Place the robot and a four-face target in the benchmark frame."""
-        if scene.target.marker.id != "blue" or scene.target.marker.fov != tau:
+        marker = scene()["target"]()["marker"]()
+        if marker["id"] != "blue" or marker["fov"] != tau:
             message = "The workshop requires a full-circle blue marker"
             raise ValueError(message)
         model, height = _Model(self._directory)(scene)
         data = mujoco.MjData(model)
-        target = scene.target.pose
+        target = scene()["target"]()["pose"]()
         cube = Cube(
             data,
             model.body("follow_cube").mocapid.item(),
             height,
-            (target.x, target.y, target.yaw),
+            (target["x"], target["y"], target["yaw"]),
         )
         cube.place()
         mujoco.mj_forward(model, data)
@@ -47,10 +48,10 @@ class _Model:
 
     def __call__(self, scene: c.Scene) -> tuple[mujoco.MjModel, float]:
         spec = _Layout(self._directory)(scene)
-        robot = scene.robot.pose
+        robot = scene()["robot"]()["pose"]()
         base = spec.body("base_link")
-        base.pos[:2] = (robot.x, robot.y)
-        base.quat[:] = (cos(robot.yaw / 2), 0, 0, sin(robot.yaw / 2))
+        base.pos[:2] = (robot["x"], robot["y"])
+        base.quat[:] = (cos(robot["yaw"] / 2), 0, 0, sin(robot["yaw"] / 2))
         (box,) = (
             geom
             for geom in spec.body("follow_cube").geoms
@@ -72,24 +73,29 @@ class _Layout:
             str(self._directory / "workshop_props.xml")
         )
         spec.stat.extent = 6
-        grid = scene.grid
-        x, y = grid.origin.x, grid.origin.y
+        grid = scene()["grid"]()
+        origin = grid["origin"]()
+        x, y = origin["x"], origin["y"]
         spec.add_numeric(
             name="prop_bounds",
             data=(
                 x,
-                x + grid.width * grid.resolution,
+                x + grid["width"] * grid["resolution"],
                 y,
-                y + grid.height * grid.resolution,
+                y + grid["height"] * grid["resolution"],
             ),
         )
-        for index, wall in enumerate(scene.walls):
-            start, end = wall.start, wall.end
-            dx, dy = end.x - start.x, end.y - start.y
+        for index, wall in enumerate(scene()["walls"]):
+            start, end = wall()["start"](), wall()["end"]()
+            dx, dy = end["x"] - start["x"], end["y"] - start["y"]
             spec.worldbody.add_geom(
                 spec.find_default("wall"),
                 name=f"wall_{index}",
-                pos=((start.x + end.x) / 2, (start.y + end.y) / 2, 0.25),
+                pos=(
+                    (start["x"] + end["x"]) / 2,
+                    (start["y"] + end["y"]) / 2,
+                    0.25,
+                ),
                 size=(hypot(dx, dy) / 2, 0.001, 0.25),
                 euler=(0, 0, atan2(dy, dx)),
             )

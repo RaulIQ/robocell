@@ -26,7 +26,7 @@ else:
 
     @final
     @dataclass(frozen=True)
-    class Probe(c.Controller):
+    class Probe(c.Policy):
         """Distinguish both kinds of absence and count nonterminal calls."""
 
         _count: Latest[int]
@@ -39,8 +39,8 @@ else:
         def step(self, observation: c.Observation) -> c.Action:
             index = self._count.read()[0]
             self._count.write(index + 1)
-            frames = observation.samples.frames
-            steer = len(frames[0].detections) if frames else -1
+            frames = observation()["samples"]()["frames"]
+            steer = len(frames[0]()["detections"]) if frames else -1
             return c.Action(
                 c.Command(index, steer), c.Diagnostics("Test", "blue")
             )
@@ -83,19 +83,21 @@ def test_replay_records_only_exchanged_public_events(tmp_path: Path) -> None:
     path = tmp_path / "response.json"
     trace.write(path, replay(source))
     response = trace.read(path)
-    views = trace.observations(source, source.scenario.run.duration)
+    views = trace.observations(
+        source, source()["scenario"]()["run"]()["duration"]
+    )
     assert_that(
         (
-            response.scenario,
-            response.controller,
-            response.revisions,
-            tuple(e.data for e in response.events),
+            response()["scenario"],
+            response()["controller"],
+            response()["revisions"],
+            tuple(e()["data"] for e in response()["events"]),
             calls.read(),
         ),
         equal_to(
             (
-                source.scenario,
-                source.controller,
+                source()["scenario"],
+                source()["controller"],
                 trace.Revisions("ros", "policy"),
                 (
                     views[0],
@@ -120,7 +122,7 @@ def test_velocity_is_recorded_before_simulator_limits() -> None:
     """Check direct command responses independently from action responses."""
     result = Replay(Advance(7.5), "ros")(reference())
     assert_that(
-        result.events[1],
+        result()["events"][1],
         equal_to(c.Event(0, 1, c.Command(7.5, 0))),
         "The adapter did not retain the original forward request",
     )
@@ -137,26 +139,30 @@ def test_unfinished_recordings_cannot_be_replayed() -> None:
     """Reject missing terminal markers."""
     source = reference()
     with pytest.raises(ValueError, match="finished"):
-        Replay(Advance(0.2), "ros")(replace(source, events=source.events[:-1]))
+        Replay(Advance(0.2), "ros")(
+            replace(source, _events=source()["events"][:-1])
+        )
 
 
 def test_missing_ticks_cannot_turn_into_silent_commands() -> None:
     """An absent observation is different from an empty camera delivery."""
     source = reference()
     events = tuple(
-        e for e in source.events if e.time != source.scenario.run.step * 2
+        e
+        for e in source()["events"]
+        if e()["time"] != source()["scenario"]()["run"]()["step"] * 2
     )
     with pytest.raises(ValueError, match="clock tick"):
-        Replay(Advance(0.2), "ros")(replace(source, events=events))
+        Replay(Advance(0.2), "ros")(replace(source, _events=events))
 
 
 def test_fractional_nanoseconds_cannot_alias_a_different_tick() -> None:
     """Reject intervals that ROS stamps cannot preserve."""
     source = reference()
-    run = replace(source.scenario.run, step=0.09999999999)
-    inputs = replace(source.scenario, run=run)
+    run = replace(source()["scenario"]()["run"], _step=0.09999999999)
+    inputs = replace(source()["scenario"], _run=run)
     with pytest.raises(ValueError, match="whole nanoseconds"):
-        Replay(Advance(0.2), "ros")(replace(source, scenario=inputs))
+        Replay(Advance(0.2), "ros")(replace(source, _scenario=inputs))
 
 
 @pytest.mark.parametrize("revision", ["", "unknown", " "])

@@ -1,6 +1,6 @@
 # Matched MuJoCo scenes
 
-Call `Scene(directory)(scenario.scene)` once per trial in the evaluator.
+Call `Scene(directory)(scenario()["scene"])` once per trial in the evaluator.
 It returns a fresh MuJoCo model, data and the production `Cube`.
 Keep these three objects, the target script and the contact stream private.
 Advance the cube with `cube.move((linear, angular), elapsed)` in simulation
@@ -19,7 +19,8 @@ physical footprints differ from Lite's circles.
 ## Inspect the seven starting views
 
 In a [built ROS 2 workspace](../README.md#reproduce), run from the repository
-root with the Lite checkout mounted at `/lite`. The Lite dependency is
+root with Lite 0.2 and its dependencies installed and the checkout
+mounted at `/lite`. The Lite dependency is
 optional outside these experiments.
 
 ```sh
@@ -38,7 +39,7 @@ detector = cv2.aruco.ArucoDetector(
     cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
 )
 for path in sorted(Path("/lite/scenarios").glob("*.yaml")):
-    model, data, cube = build(load(path).scene)
+    model, data, cube = build(load(path)()["scene"])
     with mujoco.Renderer(model, 1080, 1920) as camera:
         camera.update_scene(data, camera="camera_rgb")
         print(path.stem, detector.detectMarkers(camera.render())[1])

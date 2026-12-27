@@ -74,13 +74,13 @@ class _Mount:
 
     def __call__(self, stamp: c.Stamp) -> c.Stamp:
         _Requirement("Invalid measurement timing")(
-            valid=0 <= stamp.captured <= stamp.delivered < inf,
+            valid=0 <= stamp()["captured"] <= stamp()["delivered"] < inf,
         )
-        pose = world(stamp.pose, self._offset)
+        pose = world(stamp()["pose"], self._offset)
         _Requirement("Invalid pose at capture")(
-            valid=all(map(isfinite, (pose.x, pose.y, pose.yaw))),
+            valid=all(map(isfinite, (pose()["x"], pose()["y"], pose()["yaw"]))),
         )
-        return replace(stamp, pose=pose)
+        return replace(stamp, _pose=pose)
 
 
 _RGB = _Mount(c.Pose(0.076, 0, 0))
@@ -196,18 +196,20 @@ class _Centres:
     def __call__(
         self, transform: c.Pose, origin: c.Pose
     ) -> tuple[_Array, _Array]:
-        grid, spawn = self._grid, self._spawn
-        step = grid.resolution
-        x = grid.origin.x - spawn.x + (np.arange(grid.width) + 0.5) * step
+        grid, spawn = self._grid(), self._spawn()
+        offset = grid["origin"]()
+        shift, base = transform(), origin()
+        step = grid["resolution"]
+        x = offset["x"] - spawn["x"] + (np.arange(grid["width"]) + 0.5) * step
         y = (
-            grid.origin.y
-            - spawn.y
-            + (np.arange(grid.height)[:, None] + 0.5) * step
+            offset["y"]
+            - spawn["y"]
+            + (np.arange(grid["height"])[:, None] + 0.5) * step
         )
-        a, b = _Axes(transform.yaw - spawn.yaw)()
-        u = (transform.x - origin.x) + a * x - b * y
-        v = (transform.y - origin.y) + b * x + a * y
-        a, b = _Axes(origin.yaw)()
+        a, b = _Axes(shift["yaw"] - spawn["yaw"])()
+        u = (shift["x"] - base["x"]) + a * x - b * y
+        v = (shift["y"] - base["y"]) + b * x + a * y
+        a, b = _Axes(base["yaw"])()
         return a * u + b * v, a * v - b * u
 
 
@@ -254,7 +256,7 @@ class _Detection:
             valid=isfinite(position.x) and isfinite(position.y),
         )
         point = world(self._spawn, c.Pose(position.x, position.y, 0))
-        return c.Detection("blue", c.Point(point.x, point.y))
+        return c.Detection("blue", c.Point(point()["x"], point()["y"]))
 
 
 @final
@@ -267,10 +269,10 @@ class Projection(_Projection):
 
     def __post_init__(self) -> None:
         """Validate the fixed alignment once for the whole session."""
-        grid, pose = self._grid, self._spawn
-        _Bounds(grid.width, grid.height)(grid.resolution)
-        origin = grid.origin
-        values = (origin.x, origin.y, pose.x, pose.y, pose.yaw)
+        grid, pose = self._grid(), self._spawn()
+        _Bounds(grid["width"], grid["height"])(grid["resolution"])
+        origin = grid["origin"]()
+        values = (origin["x"], origin["y"], pose["x"], pose["y"], pose["yaw"])
         _Requirement("Invalid grid or odom origin")(
             valid=all(map(isfinite, values))
         )

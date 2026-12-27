@@ -1,7 +1,7 @@
 # Search and Predictive in RoboCell Lite
 
 Use Python 3.12 or later and clean checkouts of RoboCell and
-[RoboCell Lite](https://github.com/RaulIQ/robocell-lite). Run from the
+[RoboCell Lite](https://github.com/RaulIQ/robocell-lite) 0.2. Run from the
 RoboCell root. Set `LITE` to the Lite checkout. The adapter needs no ROS
 installation. Other RoboCell entry points work without Lite.
 
@@ -54,16 +54,20 @@ for path in sorted((Path(os.environ["LITE"]) / "scenarios").glob("*.yaml")):
         trace.write(prefix.with_suffix(".json"), simulation.trace(settings, revisions))
         saved = trace.read(prefix.with_suffix(".json"))
         metrics.write(prefix.with_suffix(".csv"), report)
-        print(prefix.name, report.verdict, report.contacts)
+        _, contacts, verdict = report
+        print(prefix.name, verdict, contacts)
         assert run_trial(simulation, policy, seed=284) == report == metrics.score(saved)
         assert simulation.trace(settings, revisions) == saved
         policy.reset()
+        duration = saved()["scenario"]()["run"]()["duration"]
         actions = [
-            policy.step(obs)
-            for obs in trace.observations(saved, saved.scenario.run.duration)[:-1]
+            policy.step(obs)()
+            for obs in trace.observations(saved, duration)[:-1]
         ]
-        assert [x for a in actions for x in (a.command, a.diagnostics)] == [
-            e.data for e in saved.events if isinstance(e.data, (c.Command, c.Diagnostics))
+        assert [x for a in actions for x in (a["command"], a["diagnostics"])] == [
+            data
+            for event in saved()["events"]
+            if c.command(data := event()["data"]) or c.diagnostics(data)
         ]
 PY
 ```

@@ -22,9 +22,9 @@ except ModuleNotFoundError as error:
 def corridor(*, fork: bool = False) -> c.Map:
     """Connect an eastbound corridor to two optional transverse arms."""
     grid = c.Grid(c.Point(-1.125, -2.075), 90, 83, 0.05)
-    cells = [100] * (grid.width * grid.height)
+    cells = [100] * (grid()["width"] * grid()["height"])
     for y in range(1, 82):
-        row = grid.width * y
+        row = grid()["width"] * y
         if fork:
             cells[row + 48 : row + 63] = [0] * 15
         if y in range(34, 49):
@@ -92,7 +92,10 @@ def test_only_new_same_id_frames_restore_following(*, predictive: bool) -> None:
         tick(0.9, floor, (0.8, "blue", 2)),
     )
     assert_that(
-        [policy.step(obs).diagnostics.mode == "Follow" for obs in observations],
+        [
+            policy.step(obs)()["diagnostics"]()["mode"] == "Follow"
+            for obs in observations
+        ],
         equal_to([True, True, False, False, False, True]),
         "Following did not respect capture age or identity",
     )
@@ -110,8 +113,8 @@ def test_expired_requests_require_reset(*, predictive: bool) -> None:
     policy.reset()
     assert_that(
         (
-            expired.command,
-            policy.step(tick(0, floor)).command,
+            expired()["command"],
+            policy.step(tick(0, floor))()["command"],
             policy.step(initial),
         ),
         equal_to((c.Command(0, 0), c.Command(0, 0), first)),
@@ -143,7 +146,7 @@ def test_a_split_requests_a_scan_without_prediction() -> None:
 def test_unknown_space_cannot_validate_a_prediction() -> None:
     """Keep unknown cells outside the evidence for movement."""
     floor = corridor()
-    unknown = c.Map(floor.grid, (-1,) * len(floor.cells))
+    unknown = c.Map(floor()["grid"], (-1,) * len(floor()["cells"]))
     action = loss(unknown).step(tick(1.0, unknown))
     assert_that(
         action,
@@ -155,14 +158,14 @@ def test_unknown_space_cannot_validate_a_prediction() -> None:
 def test_a_verified_passage_reports_the_next_tick_forecast() -> None:
     """Preserve the measured velocity along the validated corridor."""
     floor = corridor()
-    diagnostics = loss(floor).step(tick(1.0, floor)).diagnostics
-    (prediction,) = diagnostics.predictions
+    diagnostics = loss(floor).step(tick(1.0, floor))()["diagnostics"]
+    (prediction,) = diagnostics()["predictions"]
     assert_that(
         (
-            diagnostics.mode,
-            prediction.validated,
-            prediction.exhausted,
-            prediction.forecasts,
+            diagnostics()["mode"],
+            prediction()["validated"],
+            prediction()["exhausted"],
+            prediction()["forecasts"],
         ),
         equal_to(
             ("Predict", True, False, (c.Forecast(1.2, c.Point(1.75, 0)),))
@@ -176,7 +179,7 @@ def test_search_approaches_a_viewpoint_without_claiming_prediction() -> None:
     floor = corridor()
     action = loss(floor, predictive=False).step(tick(1.0, floor))
     assert_that(
-        (action.diagnostics, action.command.linear),
+        (action()["diagnostics"], action()["command"]()["linear"]),
         equal_to((c.Diagnostics("Observe", "blue"), 0.22)),
         "Search did not select the available viewpoint",
     )
@@ -187,10 +190,14 @@ def test_finished_paths_cannot_extend_predictive_credit() -> None:
     floor = corridor()
     policy = loss(floor)
     policy.step(tick(1.0, floor))
-    diagnostics = policy.step(tick(2.4, floor)).diagnostics
-    (prediction,) = diagnostics.predictions
+    diagnostics = policy.step(tick(2.4, floor))()["diagnostics"]
+    (prediction,) = diagnostics()["predictions"]
     assert_that(
-        (diagnostics.mode, prediction.forecasts, prediction.exhausted),
+        (
+            diagnostics()["mode"],
+            prediction()["forecasts"],
+            prediction()["exhausted"],
+        ),
         equal_to(("Observe", (), True)),
         "The endpoint did not end prediction",
     )
@@ -204,9 +211,9 @@ def test_a_scan_stops_after_one_physical_revolution() -> None:
         policy.step(
             replace(
                 tick(1.0 + index * 0.4, floor),
-                pose=c.Pose(0, 0, index * pi / 8),
+                _pose=c.Pose(0, 0, index * pi / 8),
             )
-        ).command.angular
+        )()["command"]()["angular"]
         for index in range(18)
     ]
     assert_that(
@@ -220,10 +227,10 @@ def test_only_delivered_frames_reach_search() -> None:
     """Ignore a future delivery and a fresh delivery of a stale capture."""
     floor = corridor()
     policy = Lite("blue", _predictive=False)
-    early = replace(tick(1.2, floor, (1.0, "blue", 2)), time=1.1)
+    early = replace(tick(1.2, floor, (1.0, "blue", 2)), _time=1.1)
     assert_that(
         [
-            policy.step(obs).diagnostics.mode
+            policy.step(obs)()["diagnostics"]()["mode"]
             for obs in (early, tick(1.6, floor, (1.0, "blue", 2)))
         ],
         equal_to(["Hold", "Hold"]),
