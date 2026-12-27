@@ -7,6 +7,8 @@ arrived. Scenario time starts after prop command discovery, and every run
 has simulation and wall-clock bounds. Ground truth is used only for
 metrics, never for robot control.
 
+For a headless exercise of the decision code, run the [RoboCell Lite benchmarks](lite.md).
+
 ## Interactive following
 
 The default `docker compose up` starts cube mode with depth SLAM. The orange
