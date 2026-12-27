@@ -48,6 +48,15 @@ def along(vertex: Point, end: Point, point: Point) -> tuple[float, float]:
     return (x * dx + y * dy) / length, abs(x * dy - y * dx) / length
 
 
+def probe(vertex: Point, end: Point) -> Point:
+    """Locate a point thirty centimetres along the outgoing leg."""
+    fraction = 0.30 / math.dist(vertex, end)
+    return (
+        vertex[0] + fraction * (end[0] - vertex[0]),
+        vertex[1] + fraction * (end[1] - vertex[1]),
+    )
+
+
 def entered(vertex: Point, end: Point, point: Point) -> bool:
     """Require substantial outgoing progress within a local corridor."""
     distance, side = along(vertex, end, point)
@@ -256,6 +265,7 @@ def score(folder: Path) -> Iterator[dict]:
             views=len(
                 {tuple(d["goal"]) for d in records if d["reason"] in views and d.get("goal")}
             ),
+            surveys=sum(d["reason"] == "survey" for d in records),
             hold=duration(lambda d: d["action"] == "hold"),
             exhausted=duration(lambda d: d.get("outstanding", 0) > 0),
             median=statistics.median(all_errors) if all_errors else "",
@@ -278,6 +288,16 @@ def score(folder: Path) -> Iterator[dict]:
         )
         for i, b in enumerate(bends):
             triple = route[i : i + 3]
+            check = probe(*triple[1:])
+            coverage = Coverage(trace)
+            exposed = next(
+                (
+                    p["time"]
+                    for p in trace
+                    if p["event"] == "map" and coverage.known(p["time"], check) == (True,)
+                ),
+                "",
+            )
             support = list(
                 interval(
                     [
@@ -316,7 +336,9 @@ def score(folder: Path) -> Iterator[dict]:
                     f"bend{i + 1}_{k}": v
                     for k, v in dict(
                         known=b["mapped"],
-                        at_loss=str(Coverage(trace).known(last, triple[1])),
+                        at_loss=str(coverage.known(last, triple[1])),
+                        outgoing_known=exposed,
+                        outgoing_at_loss=str(coverage.known(last, check)),
                         legacy=legacy,
                         including_endpoint=clamped,
                         path=support[0][0] if support else "",
@@ -330,6 +352,10 @@ def score(folder: Path) -> Iterator[dict]:
                     ).items()
                 }
             )
+        result.update(
+            predicted_bends=sum(result[f"bend{i + 1}_path"] != "" for i in range(len(bends))),
+            traversed_bends=sum(result[f"bend{i + 1}_robot_hidden"] for i in range(len(bends))),
+        )
         yield result
 
 

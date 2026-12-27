@@ -186,21 +186,22 @@ class _Step(_Transition):
         release = _CHANGE if version[3][1] == "braking" else 0.0
         if (points or reason == "unknown") and Braking(mapping, release)():
             reason, points = "braking", ()
+        survey = _Survey(mapping, self._travel, self._timing, track)
         if not points or not motion:
-            return _Survey(mapping, self._travel, self._timing, track)(
-                self.hold(renewed, reason)
-            )
+            return survey(self.hold(renewed, reason))
         choice = _Choice(
             renewed[1] or scene,
             robot,
             self._travel,
             Motion(track[0]).continuous()[0][1],
         )
-        return self.advance(
-            renewed,
-            choice,
-            choice.model(motion, track[1], self._timing[1]),
-            points,
+        return survey(
+            self.advance(
+                renewed,
+                choice,
+                choice.model(motion, track[1], self._timing[1]),
+                points,
+            )
         )
 
     @override
@@ -616,10 +617,14 @@ class _Survey:
     ) -> tuple[Loss, Decision]:
         (episode, status, version, _), decision = fallback
         now, distance = self._timing
-        if decision[0] == "unknown":
+        prediction = decision[3]
+        if decision[0] == "unknown" or (
+            prediction and prediction[2] and not decision[2]
+        ):
+            axis = _Direction(self._mapping, self._track)(version[3][0])
             goal = Inspection(
                 self._mapping, self._travel, distance, (episode[2] - now) / 1e9
-            )(Motion(self._track[0]).continuous()[0][1])
+            )(axis, rotate=bool(prediction))
             if goal:
                 stamp = self._travel[0] if self._travel[1] == goal else now
                 return (
@@ -627,5 +632,24 @@ class _Survey:
                     status,
                     version,
                     (stamp, goal, self._travel[2]),
-                ), ("survey", "travel", goal, ())
+                ), ("survey", "travel", goal, prediction)
         return fallback
+
+
+@final
+@dataclass(frozen=True)
+class _Direction:
+    """Face the last supported leg or the observed approach to the gap."""
+
+    _mapping: Snapshot
+    _track: Track
+
+    def __call__(self, path: Trail) -> tuple[Point, Point]:
+        if path:
+            span = 0.30
+            return next(
+                (p for p in reversed(path) if dist(p, path[-1]) >= span),
+                path[0],
+            ), path[-1]
+        frame, _, _, last = self._mapping[0][1]
+        return frame(Motion(self._track[0]).continuous()[0][1]), last

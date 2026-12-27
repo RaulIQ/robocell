@@ -63,13 +63,14 @@ class _Vantage:
 
     _mapping: Snapshot
     _travel: Travel
-    _distance: float
+    _limit: tuple[float, Point, bool]
     _area: Region
 
     def __iter__(self) -> Iterator[Point]:
         scene, robot, _ = self._mapping
-        (cells, width, spacing, _), (_, _, cell, last), _ = scene
-        floor = Floor(cells, width)
+        spacing, cell = scene[0][2], scene[1][2]
+        distance, last, rotate = self._limit
+        floor = Floor(*scene[0][:2])
         x, y = robot
         yaw = atan2(last[1] - y, last[0] - x)
         prior = self._travel[1]
@@ -89,9 +90,9 @@ class _Vantage:
                 if step < dist(robot, last)
             ),
         )
-        for point in options:
+        for point in (robot,) if rotate else options:
             if (
-                dist(point, last) >= self._distance
+                dist(point, last) >= distance
                 and all(dist(point, p) > _SEPARATION for p in self._travel[2])
                 and Waypoint(self._area, spacing).fits(
                     cell(point), ceil(0.19 / spacing)
@@ -111,12 +112,12 @@ class Inspection:
     _distance: float
     _seconds: float
 
-    def __call__(self, first: Point) -> Goal:
+    def __call__(self, axis: tuple[Point, Point], *, rotate: bool) -> Goal:
         """Select a safe position and orientation within the remaining time."""
         scene, robot, base = self._mapping
         spacing, cell = scene[0][2], scene[1][2]
         floor = Floor(*scene[0][:2])
-        trail = cell(scene[1][0](first)), cell(scene[1][3])
+        trail = cell(axis[0]), cell(axis[1])
         reached = Lookout(floor, spacing, cell(robot)).reached()
         edges = sorted(filter(_Opening(floor, spacing, trail).ahead, reached))
         if len(edges) < _SAMPLES or dist(*trail) * spacing < _SPAN:
@@ -129,7 +130,12 @@ class Inspection:
             -atan2(dy, dx),
         )
         return _Aim(self._mapping, self._seconds, exposure)(
-            _Vantage(self._mapping, self._travel, self._distance, reached),
+            _Vantage(
+                self._mapping,
+                self._travel,
+                (self._distance, axis[1], rotate),
+                reached,
+            ),
             (edges[0], edges[len(edges) // 2], edges[-1]),
         )
 

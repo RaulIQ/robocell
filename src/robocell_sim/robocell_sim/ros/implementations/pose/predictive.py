@@ -256,7 +256,11 @@ class _Report:
                 observed=scene[1][0](last),
             )
         if prediction:
-            record.update(target=prediction[0], outstanding=prediction[2])
+            record.update(
+                target=prediction[0],
+                outstanding=prediction[2],
+                state="exhausted" if prediction[2] else "predicting",
+            )
         self._outputs[0](String(data=json.dumps(record)))
         self._outputs[1](
             String(

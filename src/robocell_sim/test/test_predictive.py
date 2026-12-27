@@ -834,3 +834,22 @@ def test_an_outgoing_path_survives_only_while_still_safe(label: int) -> None:
         equal_to((0.65, label == 0, 17_000_000_000)),
         "The endpoint did not follow the updated passage clearance",
     )
+
+
+def test_exhaustion_and_extension_keep_one_capture_deadline() -> None:
+    """Stop counting the endpoint as progress until the map grows."""
+    events: list[String] = []
+    prediction = prediction_with(_Service([], []), events, [])
+    for size in (33, 57):
+        tick(prediction, 5_000_000_000, corridor(size))
+    reports = [json.loads(e.data) for e in events[-2:]]
+    assert_that(
+        [(d["state"], d["capture_ns"], d["deadline_ns"]) for d in reports],
+        equal_to(
+            [
+                ("exhausted", 1_000_000_000, 17_000_000_000),
+                ("predicting", 1_000_000_000, 17_000_000_000),
+            ]
+        ),
+        "The extension did not restore prediction on the original clock",
+    )

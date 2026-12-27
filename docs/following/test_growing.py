@@ -2,7 +2,7 @@
 
 from hamcrest import assert_that, equal_to
 
-from docs.following.growing import extends, interval, supported
+from docs.following.growing import extends, interval, probe, supported
 
 
 def test_a_short_detour_cannot_establish_an_outgoing_continuation() -> None:
@@ -28,4 +28,12 @@ def test_an_exhausted_endpoint_cannot_count_as_a_moving_estimate() -> None:
         [supported({"target": [1, 1], "outstanding": x}) for x in (0.0, 0.001)],
         equal_to([True, False]),
         "The endpoint did not leave the moving coverage bins",
+    )
+
+
+def test_outgoing_coverage_uses_distance_along_the_leg() -> None:
+    assert_that(
+        probe((1.0, 0.0), (1.0, -2.0)),
+        equal_to((1.0, -0.3)),
+        "The outgoing probe did not follow the turn",
     )

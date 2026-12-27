@@ -164,3 +164,43 @@ the second vertex during loss. No earlier exposure was demonstrated.
 Unit tests isolate a useful turn, a closed wall, retirement and
 insufficient time. They establish feasibility under controlled
 visibility, not a benefit in these three trials.
+
+## 4. Exhaustion and renewal
+
+Let L be the arc length of the validated path, and s the displacement
+given by the original capture speed and elapsed time. Each map is
+resolved against the same observed track. Revalidate or plan first.
+Report predicting for 0 < s ≤ L, exhausted for s > L. Keep the
+endpoint and excess in telemetry for historical comparison.
+The robot can finish the known stand-off behind that endpoint,
+including the existing sightline adjustment at the end of a passage.
+Clamping makes the stand-off relative to the supported end. Actual
+target separation may increase while the endpoint stays fixed.
+
+When that action is unavailable, test a rotation at the current
+position with the same visibility, clearance, separation and time
+gates, looking along the final 0.30 m of the path (or the whole
+shorter path). This cannot authorize a shortcut across the bend.
+A view is counted as observation even when reporting the endpoint.
+Without a view, hold. New information can extend the route, return
+it to prediction, invalidate it or resolve it as ambiguous on any
+tick. Only a new sighting can start another clock. The test with a
+retired stand-off previously held despite visible unknown space.
+A second test switches from exhausted to predicting as a corridor
+grows at fixed time, keeping both original timestamps.
+
+For the integrated runs we also record the first time the point
+0.30 m down each outgoing leg is mapped, and its status at loss.
+Like the vertex this is occupancy coverage, including occupied
+cells. It helps distinguish seeing a corner from seeing around it.
+It cannot replace the predeclared unknown-vertex test.
+
+Three overlapping single-bend runs in separate ROS domains all
+failed. In the initial-scan run 12.84 s were exhausted and median
+error was 1.128 m overall versus 0.057 m during supported motion.
+In live SLAM one decision used 370 ms of CPU and no predictive
+travel was measured. In full the last capture was at 1.484 s with
+12 detections and a Nav2 acknowledgement timeout. The same full
+condition passed in isolation. We retain all four rows. Contention
+is a plausible confound, so run the entire integrated series serially
+and keep these stress results separate.

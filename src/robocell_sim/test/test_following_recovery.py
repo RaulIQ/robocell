@@ -293,3 +293,28 @@ def test_a_completed_turn_cannot_repeat_at_the_same_position() -> None:
     assert_that(
         decision[1], equal_to("hold"), "The completed view did not stay retired"
     )
+
+
+def test_an_exhausted_path_can_request_a_view_before_expiry() -> None:
+    """Look past the end of a route whose stand-off is no longer reachable."""
+    (episode, status, _, _), _ = inspect(50)
+    (terrain, projection, _), robot, frame = gap(-1)
+    path = ((1.7, 0.9), (2.45, 0.9))
+    area = Lookout(
+        Floor(terrain[0], terrain[1]), terrain[2], (33, 18)
+    ).reached()
+    scene = (
+        terrain,
+        (*projection[:3], path[0]),
+        ("passage", (path[-1],), area),
+    )
+    version = (1, scene, (episode[0], episode[1], 1, 1), (path, "planned"))
+    travel = (0, (), ((1.92, 0.90),))
+    state, decision = update(
+        (episode, status, version, travel), (scene, robot, frame)
+    )
+    assert_that(
+        (decision[:2], state[0], bool(decision[3] and decision[3][2] > 0)),
+        equal_to((("survey", "travel"), episode, True)),
+        "An exhausted path did not seek a view on its own clock",
+    )
