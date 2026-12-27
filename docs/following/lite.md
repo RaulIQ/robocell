@@ -89,6 +89,12 @@ at the same clock time. Lite already supplies world coordinates, so the
 map and odometry frames coincide. The adapter uses the estimated robot pose
 to express positions in the base frame and rounds times to nanoseconds.
 
+For exact forecast scoring, use a fixed step of whole nanoseconds, such
+as 0.04 s or the benchmarks' 0.1 s. Lite matches forecasts to exact tick
+times. With a step such as 0.0166666667 s, rounding the observation times
+to RoboCell's integer nanoseconds can shift the next forecast off the
+tick and reduce measured coverage.
+
 Search uses `Sightline` and `Vantage` for the lost marker. Predictive passes
 the observed cells and recent track through `Junction`, `Lookout` and
 `Recovery`. An ambiguous turn can trigger one `Revolution` at 1 rad/s.
