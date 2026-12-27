@@ -12,8 +12,8 @@ from robocell_sim.ros.implementations.pose.grid import Grid
 
 from docs.following.full_map import occupancy
 from docs.following.metrics import Pose
-from docs.following.partial_map import camera, reveal, unknown
-from docs.following.scenarios import single_bend_outage
+from docs.following.partial_map import camera, initialize, reveal, unknown
+from docs.following.scenarios import double_bend_outage, single_bend_outage
 
 
 def room(wall: int) -> OccupancyGrid:
@@ -34,6 +34,40 @@ def test_the_initial_map_has_only_unknown_cells() -> None:
         (grid.info, len(grid.data), set(grid.data), set(source.data)),
         equal_to((source.info, 1395, {-1}, {0, 100})),
         "The initial observation leaked geometry or changed the source",
+    )
+
+
+@pytest.mark.parametrize("scan", [False, True])
+def test_only_the_initial_scan_connects_the_footprint_to_camera_floor(scan: bool) -> None:
+    scenario = double_bend_outage()
+    source = occupancy(scenario)
+    grid = unknown(source)
+    if scan:
+        initialize(source, grid)
+    reveal(source, grid, *camera(scenario)(Pose(-2.1, -2.5, 0)), 3.0)
+    cells = Grid(grid)
+    floor = Floor(grid.data, grid.info.width)
+    reached = dict(floor.reachable(cells.cell((0.0, 0.0))))
+    assert_that(
+        (
+            all(cells.cell((x, y)) in reached for x in (-0.166, 0.134) for y in (-0.141, 0.141)),
+            cells.cell((1.0, 0.0)) in reached,
+            cells.occupancy(cells.cell((2.2, 1.13))),
+        ),
+        equal_to((scan, scan, "-1")),
+        "Initialization disconnected the approach or exposed the second bend",
+    )
+
+
+def test_the_initial_scan_stops_at_a_near_wall_in_both_directions() -> None:
+    source = room(13)
+    source.data[15 * 45 + 8] = 100
+    grid = unknown(source)
+    initialize(source, grid)
+    assert_that(
+        [Grid(grid).occupancy((x, 15)) for x in (7, 8, 10, 13, 14)],
+        equal_to(["-1", "100", "0", "100", "-1"]),
+        "The initial scan cleared a wall or revealed its shadow",
     )
 
 
@@ -109,6 +143,8 @@ def test_the_l_corridor_hides_the_exit_until_the_camera_moves_to_the_corner() ->
     scenario = single_bend_outage()
     source = occupancy(scenario)
     grid = unknown(source)
+    initialize(source, grid)
+    initial = grid.data[:]
     lens = camera(scenario)
     cell = Grid(grid).cell((2.2, 1.1))
     readings = []
@@ -116,7 +152,8 @@ def test_the_l_corridor_hides_the_exit_until_the_camera_moves_to_the_corner() ->
         reveal(source, grid, *lens(pose), 3.0)
         readings.append(Grid(grid).occupancy(cell))
     assert_that(
-        (readings, all(a == -1 or a == b for a, b in zip(grid.data, source.data))),
-        equal_to((["-1", "0"], True)),
+        (readings, all(a == -1 or a == b for a, b in zip(grid.data, source.data)),
+         all(a == -1 or a == b for a, b in zip(initial, grid.data))),
+        equal_to((["-1", "0"], True, True)),
         "The observation exposed the exit early or disagreed with the ideal map",
     )

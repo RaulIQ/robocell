@@ -69,8 +69,14 @@ def visible(source: OccupancyGrid, x: float, y: float, u: int, v: int) -> bool:
     return True
 
 
+def initialize(source: OccupancyGrid, grid: OccupancyGrid) -> None:
+    """Simulate one unobstructed azimuth sweep from the base at spawn."""
+    reveal(source, grid, Pose(0.0, 0.0, 0.0), math.pi, 0.65, minimum=0.0)
+
+
 def reveal(
-    source: OccupancyGrid, grid: OccupancyGrid, pose: Pose, angle: float, limit: float
+    source: OccupancyGrid, grid: OccupancyGrid, pose: Pose, angle: float, limit: float,
+    *, minimum: float = _MIN_DEPTH,
 ) -> None:
     """Accumulate visible cell centres without sampling through obstacles."""
     info = source.info
@@ -85,9 +91,9 @@ def reveal(
     distance = np.hypot(dx, dy) * info.resolution
     candidates = (
         (np.frombuffer(grid.data, dtype=np.int8).reshape(distance.shape) == -1)
-        & (distance >= _MIN_DEPTH)
+        & (distance >= minimum)
         & (distance <= limit)
-        & (abs(dy * cosine - dx * sine) <= (dx * cosine + dy * sine) * math.tan(angle))
+        & ((dx * cosine + dy * sine) * info.resolution >= distance * math.cos(angle))
     )
     for row, column in np.argwhere(candidates).tolist():
         if visible(source, x, y, column, row):

@@ -55,7 +55,7 @@ from docs.following.full_map import occupancy, outage
 from docs.following.metrics import Pose, Sample, State, gates, measure, odometry
 from docs.following.occlusion import Occlusion
 from docs.following.pacing import Pacing
-from docs.following.partial_map import camera, reveal, unknown
+from docs.following.partial_map import camera, initialize, reveal, unknown
 from docs.following.profile import Profile
 from docs.following.report import Record
 from docs.following.rotation import Rotation
@@ -781,6 +781,7 @@ def execute(
     predictive: bool = False,
     full_map: bool = False,
     partial_map: bool = False,
+    initial_scan: bool = False,
 ) -> Record:
     """Run one scenario and save raw evidence beside its computed outcome."""
     output.mkdir(parents=True, exist_ok=False)
@@ -816,6 +817,8 @@ def execute(
         policy = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         maps = node.create_publisher(OccupancyGrid, "/map", policy)
         if partial_map:
+            if initial_scan:
+                initialize(source, grid)
             view = camera(scenario)
             charts = node.create_publisher(OccupancyGrid, "/home/map", policy)
             node.create_timer(0.5, lambda: charts.publish(grid))

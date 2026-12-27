@@ -107,7 +107,13 @@ def main() -> int:
         "--partial-map", action="store_true",
         help="Reveal static fixture geometry from the depth camera",
     )
+    parser.add_argument(
+        "--initial-scan", action="store_true",
+        help="Observe a 0.65 m circle at spawn before partial camera mapping",
+    )
     arguments = parser.parse_args()
+    if arguments.initial_scan and not arguments.partial_map:
+        parser.error("The initial scan requires --partial-map")
     selected = [
         scenario
         for scenario in available
@@ -151,6 +157,7 @@ def main() -> int:
         "predictive": arguments.predictive,
         "full_map": arguments.full_map,
         "partial_map": arguments.partial_map,
+        "initial_scan": arguments.initial_scan,
         "depth_cloud": arguments.depth_cloud,
         "visual_fusion": arguments.visual_fusion,
         "database": (
@@ -179,6 +186,7 @@ def main() -> int:
             predictive=arguments.predictive,
             full_map=arguments.full_map,
             partial_map=arguments.partial_map,
+            initial_scan=arguments.initial_scan,
             database=arguments.database,
             depth_cloud=arguments.depth_cloud,
             visual_fusion=arguments.visual_fusion,
