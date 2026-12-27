@@ -28,8 +28,9 @@ the controller needs the layout, target script or simulated body poses.
 - Pass `/map` and the current `map` from `odom` transform to `map`.
   Reproject after either changes. Each destination cell centre goes through
   the inverse spawn, the SLAM correction and the inverse map origin.
-  Floor the resulting coordinates in source cells. Snap values within
-  eight floating-point spacings of a cell edge to handle rotation roundoff.
+  Use exact axis directions for multiples of 90° to avoid distance-dependent
+  drift at map boundaries. Floor the coordinates in source cells. Snap values
+  within eight floating-point spacings of an edge to handle roundoff.
   Both grids use bottom-up rows. Cells outside the source and cells marked
   −1 stay unknown. Following [Floor](../../../src/robocell_sim/robocell_sim/robot/implementations/following/floor.py),
   values 0–64 become free and 65–100 occupied. This uses RTAB-Map evidence

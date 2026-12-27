@@ -343,3 +343,25 @@ def test_scan_cannot_assign_a_single_pose_to_a_rolling_exposure() -> None:
     message.time_increment = 0.005
     with pytest.raises(ValueError, match="interval"):
         projection().scan(stamp(), message, 2)
+
+
+@pytest.mark.parametrize("height", [1.0, 2.0, 3.0, 4.0, 5.0])
+@pytest.mark.parametrize(("shift", "expected"), [(0.0, 0), (1e-10, -1)])
+def test_rotation_preserves_the_left_edge_of_a_fine_map(
+    height: float, shift: float, expected: int
+) -> None:
+    """Distinguish a half-turn at the edge from a point just outside it."""
+    view = Projection(
+        c.Pose(0, 0, 0),
+        c.Grid(c.Point(shift - 0.05, height - 0.05), 1, 1, 0.1),
+    )
+    source = grid()
+    source.info.origin = Pose(orientation=rotation(0))
+    source.info.resolution = 0.05
+    correction = Transform(rotation=rotation(pi))
+    correction.translation.y = height + 0.025
+    assert_that(
+        view.map(source, correction).cells,
+        equal_to((expected,)),
+        "the cell did not respect the lower bound after a half-turn",
+    )

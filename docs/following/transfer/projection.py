@@ -1,14 +1,14 @@
 """Align public ROS measurements with the common Lite scenario frame."""
 
 from dataclasses import dataclass, replace
-from math import atan2, cos, hypot, inf, isclose, isfinite, isnan, sin
+from math import atan2, cos, hypot, inf, isclose, isfinite, isnan, pi, sin
 from typing import Protocol, final, override
 
 import numpy as np
 import numpy.typing as npt
 from geometry_msgs.msg import Quaternion
 from robocell_lite import contracts as c
-from robocell_lite.geometry import local, world
+from robocell_lite.geometry import world
 from robocell_sim.ros.messages import (
     LaserScan,
     OccupancyGrid,
@@ -114,26 +114,40 @@ def _index(values: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
     return np.floor(np.where(np.abs(values - edge) <= tolerance, edge, values))
 
 
-def _sample(grid: c.Grid, source: OccupancyGrid, offset: c.Pose) -> c.Map:
+def _axes(yaw: float) -> tuple[float, float]:
+    """Keep quarter turns exact before multiplying by metre-scale offsets."""
+    x, y = cos(yaw), sin(yaw)
+    if yaw % (pi / 2) == 0:
+        return round(x), round(y)
+    return x, y
+
+
+def _sample(
+    grid: c.Grid, spawn: c.Pose, transform: c.Pose, origin: c.Pose
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Express destination centres relative to the source origin in metres."""
+    step = grid.resolution
+    x = grid.origin.x - spawn.x + (np.arange(grid.width) + 0.5) * step
+    y = grid.origin.y - spawn.y + (np.arange(grid.height)[:, None] + 0.5) * step
+    a, b = _axes(transform.yaw - spawn.yaw)
+    u = (transform.x - origin.x) + a * x - b * y
+    v = (transform.y - origin.y) + b * x + a * y
+    a, b = _axes(origin.yaw)
+    return a * u + b * v, a * v - b * u
+
+
+def _cells(
+    source: OccupancyGrid,
+    x: npt.NDArray[np.float64],
+    y: npt.NDArray[np.float64],
+) -> tuple[int, ...]:
     info = source.info
     cells = np.asarray(source.data).reshape(info.height, info.width)
     _require(
         "Invalid grid cells",
         valid=bool(((cells >= -1) & (cells <= _FULL)).all()),
     )
-    x = (np.arange(grid.width) + 0.5) * grid.resolution
-    y = (np.arange(grid.height)[:, None] + 0.5) * grid.resolution
-    a, b = cos(offset.yaw), sin(offset.yaw)
-    column = _index((offset.x + a * x - b * y) / info.resolution)
-    row = _index((offset.y + b * x + a * y) / info.resolution)
-    return c.Map(grid, _cells(cells, column, row))
-
-
-def _cells(
-    cells: npt.NDArray[np.int8],
-    column: npt.NDArray[np.float64],
-    row: npt.NDArray[np.float64],
-) -> tuple[int, ...]:
+    column, row = _index(x / info.resolution), _index(y / info.resolution)
     height, width = cells.shape
     inside = (column >= 0) & (column < width) & (row >= 0) & (row < height)
     values = cells[row[inside].astype(int), column[inside].astype(int)]
@@ -232,6 +246,5 @@ class Projection(_Projection):
             origin.position.y,
             origin.orientation,
         )
-        start = c.Pose(self._grid.origin.x, self._grid.origin.y, 0)
-        offset = local(source, world(transform, local(self._spawn, start)))
-        return _sample(self._grid, grid, offset)
+        x, y = _sample(self._grid, self._spawn, transform, source)
+        return c.Map(self._grid, _cells(grid, x, y))
