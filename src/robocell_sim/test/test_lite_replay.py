@@ -1,13 +1,17 @@
 """Check both ROS topics at the Lite controller boundary."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, replace
 from math import nan, pi
-from pathlib import Path
-from typing import final, override
+from typing import TYPE_CHECKING, final, override
 
 import pytest
 from hamcrest import assert_that, equal_to
 from robocell_sim.ros.implementations.latest import Latest
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 try:
     from robocell_lite import contracts as c
@@ -17,7 +21,29 @@ try:
 except ModuleNotFoundError as error:
     if error.name != "robocell_lite":
         raise
-    pytest.skip("Optional RoboCell Lite is absent", allow_module_level=True)
+    pytestmark = pytest.mark.skip(reason="Optional RoboCell Lite is absent")
+else:
+
+    @final
+    @dataclass(frozen=True)
+    class Probe(c.Controller):
+        """Distinguish both kinds of absence and count nonterminal calls."""
+
+        _count: Latest[int]
+
+        @override
+        def reset(self) -> None:
+            self._count.write(0)
+
+        @override
+        def step(self, observation: c.Observation) -> c.Action:
+            index = self._count.read()[0]
+            self._count.write(index + 1)
+            frames = observation.samples.frames
+            steer = len(frames[0].detections) if frames else -1
+            return c.Action(
+                c.Command(index, steer), c.Diagnostics("Test", "blue")
+            )
 
 
 def scenario() -> c.Scenario:
@@ -46,26 +72,6 @@ def reference() -> trace.Trace:
     simulation = Simulation(scenario())
     run_trial(simulation, Advance(0.14), 101)
     return simulation.trace({"id": "blue"}, trace.Revisions("lite", "policy"))
-
-
-@final
-@dataclass(frozen=True)
-class Probe(c.Controller):
-    """Distinguish both kinds of absence and count nonterminal calls."""
-
-    _count: Latest[int]
-
-    @override
-    def reset(self) -> None:
-        self._count.write(0)
-
-    @override
-    def step(self, observation: c.Observation) -> c.Action:
-        index = self._count.read()[0]
-        self._count.write(index + 1)
-        frames = observation.samples.frames
-        steer = len(frames[0].detections) if frames else -1
-        return c.Action(c.Command(index, steer), c.Diagnostics("Test", "blue"))
 
 
 def test_replay_records_only_exchanged_public_events(tmp_path: Path) -> None:
