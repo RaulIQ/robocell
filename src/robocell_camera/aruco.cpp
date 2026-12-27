@@ -177,10 +177,11 @@ private:
   std::deque<Pose> pending_;
 };
 
-/** Relays RGB publisher timestamps and camera poses only during profiling. */
+/** Relays RGB timing, detection results and camera poses only during profiling. */
 struct Profile final
 {
   const rclcpp::Publisher<Reference>::SharedPtr frames;
+  const rclcpp::Publisher<Reference>::SharedPtr detections;
   const rclcpp::Publisher<Pose>::SharedPtr observations;
 
   void receive(const Image & image, const rclcpp::MessageInfo & info) const
@@ -253,6 +254,7 @@ private:
     }
     return Profile{
       node.create_publisher<Reference>("/profile/rgb", 10),
+      node.create_publisher<Reference>("/profile/detection", 10),
       node.create_publisher<Pose>("/profile/camera", 10)};
   }
 };
@@ -278,8 +280,20 @@ public:
   }
 
 private:
+  void record(const Image & image, const std::string & outcome)
+  {
+    if (camera_.profile) {
+      Reference result;
+      result.time_ref = camera_.node.now();
+      result.header = image.header;
+      result.source = outcome;
+      camera_.profile->detections->publish(result);
+    }
+  }
+
   void reject(const Image & image, const std::string & reason)
   {
+    record(image, reason);
     target_.report(reason);
     if (watched(*camera_.preview)) {
       camera_.preview->publish(image);
@@ -302,6 +316,7 @@ private:
       reject(*image, *reason);
       return;
     }
+    record(*image, "detected");
     const auto & observation = std::get<Observation>(result);
     Pose pose;
     pose.header.stamp = image->header.stamp;

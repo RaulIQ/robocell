@@ -1,0 +1,60 @@
+<launch>
+  <arg name="rtabmap_database" description="Unused database path in this trial's output directory"/>
+  <let name="check_database" value="$(command 'test ! -e &quot;$(var rtabmap_database)&quot;')"/>
+  <node pkg="robocell_sim" exec="gyro.py" output="screen">
+    <param name="use_sim_time" value="true"/>
+    <param name="duration" value="2.0"/>
+  </node>
+  <node pkg="robocell_sim" exec="odometry.py" output="screen">
+    <param name="use_sim_time" value="true"/>
+  </node>
+  <node pkg="robocell_sim" exec="visual_fusion.py" output="screen">
+    <param name="use_sim_time" value="true"/>
+  </node>
+  <node pkg="robot_localization" exec="ekf_node" name="ekf_filter_node" output="screen">
+    <param from="$(find-pkg-share robocell_sim)/config/ekf.yaml"/>
+    <param name="odom0" value="/fusion/wheel"/>
+    <param name="odom1" value="/fusion/visual"/>
+    <param name="odom1_config" value="[false, false, false, false, false, false, true, false, false, false, false, false, false, false, false]"/>
+    <param name="smooth_lagged_data" value="true"/>
+    <param name="history_length" value="0.7"/>
+  </node>
+  <node pkg="robot_state_publisher" exec="robot_state_publisher">
+    <param name="robot_description" value="$(command 'cat $(find-pkg-share robocell_sim)/models/waffle_pi/waffle_pi.urdf')"/>
+    <param name="use_sim_time" value="true"/>
+  </node>
+  <node pkg="robocell_scan" exec="slam_scan" output="screen">
+    <param name="use_sim_time" value="true"/>
+    <param name="output" value="/scan/navigation"/>
+    <param name="input" value="/scan/depth"/>
+  </node>
+  <include file="$(find-pkg-share robocell_sim)/launch/rtabmap.launch.xml">
+    <arg name="rtabmap_database" value="$(var rtabmap_database)"/>
+    <arg name="camera_relay" value="false"/>
+    <arg name="register_depth" value="false"/>
+    <arg name="scan_topic" value="/scan/navigation"/>
+    <arg name="localize" value="false"/>
+  </include>
+  <include file="$(find-pkg-share robocell_sim)/launch/depth_scan.launch.xml">
+    <arg name="container" value="/rgbd_container"/>
+    <arg name="period" value="0.1"/>
+  </include>
+  <load_composable_node target="/rgbd_container">
+    <composable_node pkg="depth_image_proc" plugin="depth_image_proc::RegisterNode" name="register_node">
+      <extra_arg name="use_intra_process_comms" value="true"/>
+      <param name="use_sim_time" value="true"/>
+      <param name="fill_upsampling_holes" value="true"/>
+      <remap from="depth/image_rect" to="/camera/depth/image_raw"/>
+      <remap from="depth/camera_info" to="/camera/depth/camera_info"/>
+      <remap from="rgb/camera_info" to="/camera/camera_info"/>
+      <remap from="depth_registered/image_rect" to="/camera/depth_registered/image_raw"/>
+    </composable_node>
+    <composable_node pkg="robocell_camera" plugin="robocell_camera::Aruco" name="aruco">
+      <extra_arg name="use_intra_process_comms" value="true"/>
+      <param name="profile" value="true"/>
+      <param name="use_sim_time" value="true"/>
+      <param name="marker_id" value="0"/>
+      <param name="target_frame" value="odom"/>
+    </composable_node>
+  </load_composable_node>
+</launch>
