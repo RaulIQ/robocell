@@ -52,7 +52,7 @@ def test_odometry_uses_the_initial_alignment_once() -> None:
     message.pose.pose.orientation = rotation(-0.3)
     pose = projection().pose(message)
     assert_that(
-        (pose.x, pose.y, pose.yaw),
+        (pose()["x"], pose()["y"], pose()["yaw"]),
         equal_to(pytest.approx((1, 2.75, pi / 2 - 0.3))),
         "the estimated robot pose was not aligned with the scenario",
     )
@@ -130,7 +130,10 @@ def test_scan_uses_the_native_limits(
     """Translate invalid returns into finite distances with explicit states."""
     sample = projection().scan(stamp(), scan([0.75, distance, 2.5]), 1)
     assert_that(
-        [(ray.angle, ray.status, ray.distance) for ray in sample.rays],
+        [
+            (ray()["angle"], ray()["status"], ray()["distance"])
+            for ray in sample()["rays"]
+        ],
         equal_to([(0, status, expected)]),
         "the centre return did not preserve the native range evidence",
     )
@@ -140,7 +143,7 @@ def test_depth_uses_the_mount_at_capture() -> None:
     """The depth camera sits right of RGB and moves with the heading."""
     sample = projection().scan(stamp(), scan([1.25, 1.5, 2.5]), 3)
     assert_that(
-        sample.stamp,
+        sample()["stamp"],
         equal_to(c.Stamp(1.7, 1.9, c.Pose(1.235, 2.024, -pi / 2))),
         "the delayed scan did not account for the depth baseline",
     )
@@ -151,7 +154,7 @@ def test_scan_preserves_actual_bearings_in_ascending_order() -> None:
     message = scan([1.0, 1.1, 1.25, 2.5, 3.0, 4.0], -0.125)
     sample = projection().scan(stamp(), message, 4)
     assert_that(
-        [(ray.angle, ray.distance) for ray in sample.rays],
+        [(ray()["angle"], ray()["distance"]) for ray in sample()["rays"]],
         equal_to(
             [
                 (-0.3125, 4.0),
@@ -216,7 +219,7 @@ def test_grid_resamples_centres_after_a_map_correction() -> None:
     correction.translation.x = -0.5
     after = view.map(source, correction)
     assert_that(
-        (before.cells, after.cells),
+        (before()["cells"], after()["cells"]),
         equal_to(((0, 0, 100, 100, -1), (-1, 0, 0, 100, 100))),
         "the correction did not shift samples at the source cell boundaries",
     )
@@ -292,7 +295,7 @@ def test_half_turn_preserves_the_inclusive_lower_boundary() -> None:
     correction = Transform(rotation=rotation(pi))
     correction.translation.y = 1.5
     assert_that(
-        view.map(source, correction).cells,
+        view.map(source, correction)()["cells"],
         equal_to((0,)),
         "roundoff did not preserve the inclusive left edge",
     )
@@ -301,7 +304,7 @@ def test_half_turn_preserves_the_inclusive_lower_boundary() -> None:
 def test_frame_cannot_arrive_before_capture() -> None:
     """Reject reversed timestamps even for a sampled miss."""
     with pytest.raises(ValueError, match="timing"):
-        projection().frame(c.Stamp(0.7, 0.6, stamp().pose), ())
+        projection().frame(c.Stamp(0.7, 0.6, stamp()()["pose"]), ())
 
 
 def test_frame_cannot_report_a_nonfinite_position() -> None:
@@ -324,13 +327,13 @@ def test_scan_rejects_an_inconsistent_angle_span() -> None:
 def test_native_scan_subset_preserves_both_edges() -> None:
     """Select 35 distinct native beams from a D415-width scan."""
     message = scan([1 + i / 1024 for i in range(1280)], 0.0009)
-    rays = projection().scan(stamp(), message, 35).rays
+    rays = projection().scan(stamp(), message, 35)()["rays"]
     assert_that(
         (
-            len({ray.angle for ray in rays}),
-            rays[0].distance,
-            rays[17].distance,
-            rays[-1].distance,
+            len({ray()["angle"] for ray in rays}),
+            rays[0]()["distance"],
+            rays[17]()["distance"],
+            rays[-1]()["distance"],
         ),
         equal_to((35, 1, 1.625, message.ranges[-1])),
         "the subset did not span the native range samples",
@@ -361,7 +364,7 @@ def test_rotation_preserves_the_left_edge_of_a_fine_map(
     correction = Transform(rotation=rotation(pi))
     correction.translation.y = height + 0.025
     assert_that(
-        view.map(source, correction).cells,
+        view.map(source, correction)()["cells"],
         equal_to((expected,)),
         "the cell did not respect the lower bound after a half-turn",
     )

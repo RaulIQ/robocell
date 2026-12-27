@@ -57,7 +57,7 @@ _BEARING = 0.25
 
 @final
 @dataclass(frozen=True)
-class Lite(c.Controller):
+class Lite(c.Policy):
     """Run one marker request until expiry or a simulator reset."""
 
     _marker: str
@@ -74,14 +74,14 @@ class Lite(c.Controller):
         if not self._state.read():
             self.reset()
         previous, session, last, attempt = self._state.read()[0]
-        now = round(observation.time * 1e9)
+        now = round(observation()["time"] * 1e9)
         tick = _Tick(
             self._marker,
             self._predictive,
-            (_Map(observation.map), _Pose(observation.pose)),
+            (_Map(observation()["map"]), _Pose(observation()["pose"])),
             now,
         )
-        session, last = tick.receive(session, last, observation.samples)
+        session, last = tick.receive(session, last, observation()["samples"])
         session, event = tick.advance(session)
         updated, action = tick.decide((previous, session, last, attempt), event)
         self._state.write((now, session, last, updated))
@@ -114,20 +114,23 @@ class _Tick(_Decision):
     ) -> tuple[Session, _Sighting]:
         if last and self._now >= last[0] + _TIMEOUT:
             return session, last
-        for frame in samples.frames:
-            stamp = round(frame.stamp.captured * 1e9)
+        for frame in samples()["frames"]:
+            timing = frame()["stamp"]()
+            stamp = round(timing["captured"] * 1e9)
             if (
-                round(frame.stamp.delivered * 1e9) != self._now
+                round(timing["delivered"] * 1e9) != self._now
                 or not 0 <= stamp <= self._now
                 or self._now - stamp not in OBSERVATION
                 or (last and stamp <= last[0])
             ):
                 continue
             matches = tuple(
-                d.position for d in frame.detections if d.id == self._marker
+                d()["position"]
+                for d in frame()["detections"]
+                if d()["id"] == self._marker
             )
             if matches:
-                last = stamp, (matches[0].x, matches[0].y)
+                last = stamp, (matches[0]()["x"], matches[0]()["y"])
                 session = session.remember(*last, strict=self._predictive)
         return session, last
 
@@ -204,7 +207,7 @@ class _Predictive:
         )
         mode = (
             "Predict"
-            if predictions and not predictions[0].exhausted
+            if predictions and not predictions[0]()["exhausted"]
             else "Observe"
         )
         return (loss, ()), c.Action(
@@ -240,8 +243,8 @@ class _Evidence:
             c.Prediction(
                 tuple(starmap(c.Point, self._path)),
                 estimates,
-                validated=True,
-                exhausted=exhausted,
+                _validated=True,
+                _exhausted=exhausted,
             ),
         )
 
@@ -270,20 +273,22 @@ class _Pose(_Steering):
     ) -> _Sweep:
         now, deadline = timing
         if choice == "scan":
-            sweep = Revolution(now, self._pose.yaw)
+            sweep = Revolution(now, self._pose()["yaw"])
             turn = sweep if sweep.possible(now, deadline) else ()
         if turn:
-            turn = turn.advance(now, self._pose.yaw)
+            turn = turn.advance(now, self._pose()["yaw"])
         return turn if turn and not turn.complete() else ()
 
     @override
     def robot(self) -> Point:
-        return self._pose.x, self._pose.y
+        pose = self._pose()
+        return pose["x"], pose["y"]
 
     @override
     def base(self, point: Point) -> Point:
-        x, y = point[0] - self._pose.x, point[1] - self._pose.y
-        angle = self._pose.yaw
+        pose = self._pose()
+        x, y = point[0] - pose["x"], point[1] - pose["y"]
+        angle = pose["yaw"]
         return x * cos(angle) + y * sin(angle), y * cos(angle) - x * sin(angle)
 
     @override
@@ -296,7 +301,7 @@ class _Pose(_Steering):
         angle = (
             atan2(y, x)
             if distance > _RADIUS
-            else remainder(yaw - self._pose.yaw, tau)
+            else remainder(yaw - self._pose()["yaw"], tau)
         )
         linear = (
             min(0.22, distance)
@@ -327,18 +332,20 @@ class _Map(_Projection):
 
     @override
     def cell(self, point: Point) -> Cell:
-        grid = self._map.grid
+        grid = self._map()["grid"]()
+        origin = grid["origin"]()
         return (
-            floor((point[0] - grid.origin.x) / grid.resolution),
-            floor((point[1] - grid.origin.y) / grid.resolution),
+            floor((point[0] - origin["x"]) / grid["resolution"]),
+            floor((point[1] - origin["y"]) / grid["resolution"]),
         )
 
     @override
     def center(self, cell: Cell) -> Point:
-        grid = self._map.grid
+        grid = self._map()["grid"]()
+        origin = grid["origin"]()
         return (
-            grid.origin.x + (cell[0] + 0.5) * grid.resolution,
-            grid.origin.y + (cell[1] + 0.5) * grid.resolution,
+            origin["x"] + (cell[0] + 0.5) * grid["resolution"],
+            origin["y"] + (cell[1] + 0.5) * grid["resolution"],
         )
 
     @override
@@ -351,16 +358,19 @@ class _Map(_Projection):
 
     @override
     def snapshot(self, history: History, pose: _Pose) -> Snapshot:
-        grid, cells = self._map.grid, self._map.cells
+        grid, cells = self._map()["grid"](), self._map()["cells"]
+        origin = grid["origin"]()
         trail = tuple(self.cell(p) for _, p in Motion(history).continuous())
         robot = self.cell(pose.robot())
         reason, points, area = Junction(
-            cells, grid.width, grid.resolution, robot
+            cells, grid["width"], grid["resolution"], robot
         ).resolve(trail)
         if reason in {"passage", "frontier"} and not self.clearance(area).safe(
             trail[-1]
         ):
-            lookout = Lookout(Floor(cells, grid.width), grid.resolution, robot)
+            lookout = Lookout(
+                Floor(cells, grid["width"]), grid["resolution"], robot
+            )
             reason, points, area = lookout.observe(
                 trail, lookout.reached(), approach=True
             )
@@ -368,9 +378,9 @@ class _Map(_Projection):
             (
                 (
                     cells,
-                    grid.width,
-                    grid.resolution,
-                    (grid.origin.x, grid.origin.y),
+                    grid["width"],
+                    grid["resolution"],
+                    (origin["x"], origin["y"]),
                 ),
                 (lambda point: point, 0.0, self.cell, history[-1][1]),
                 (reason, tuple(map(self.center, points)), area),
@@ -381,11 +391,11 @@ class _Map(_Projection):
 
     @override
     def clearance(self, area: Region) -> Clearance:
-        grid = self._map.grid
+        grid = self._map()["grid"]()
         return Clearance(
-            Floor(self._map.cells, grid.width),
+            Floor(self._map()["cells"], grid["width"]),
             self.cell,
-            grid.resolution,
+            grid["resolution"],
             area,
         )
 
@@ -401,11 +411,11 @@ class _View:
     _track: tuple[Point, Point]
 
     def __call__(self, rejected: Trail) -> View:
-        grid = self._map.grid
+        grid = self._map()["grid"]()
         vantage = Vantage(
-            self._map.cells,
-            grid.width,
-            grid.resolution,
+            self._map()["cells"],
+            grid["width"],
+            grid["resolution"],
             tuple(map(self._view.cell, rejected)),
         )
         choices = Sightline(vantage, self._view.cell, self._view.center)(

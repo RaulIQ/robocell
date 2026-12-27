@@ -185,6 +185,6 @@ def test_unrepresentable_markers_are_rejected(
     workshop: Scene, layout: c.Scene, name: str, fov: float
 ) -> None:
     """Reject markers the native ArUco cube cannot represent."""
-    target = replace(layout.target, marker=c.Marker(name, pi, fov))
+    target = replace(layout()["target"], _marker=c.Marker(name, pi, fov))
     with pytest.raises(ValueError, match="marker"):
-        workshop(replace(layout, target=target))
+        workshop(replace(layout, _target=target))

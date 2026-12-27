@@ -25,22 +25,18 @@ or diagnostics.
 ## Run the calibration replay
 
 Use ROS 2 Jazzy with the RoboCell Python dependencies. Start in this
-checkout with clean sources. Set `LITE` to a
-[Lite checkout with standalone preflight](https://github.com/RaulIQ/robocell-lite/issues/37)
-and `POLICY` to the [Search and Predictive checkout](https://github.com/RaulIQ/robocell/pull/300).
-The last Python path entry exposes its `lite.py` independently while these
-changes are in separate branches. Use the same base following code in
-both RoboCell checkouts. Once combined, `POLICY` can point at this checkout.
+checkout with clean sources. Both the policy and replay adapter come
+from this checkout. Install [Lite 0.2](https://github.com/RaulIQ/robocell-lite)
+in the same Python environment so the ROS node can decode public snapshots.
 
 ```bash
 source /opt/ros/jazzy/setup.bash
 export LITE="$(cd ../robocell-lite && pwd)"
-export POLICY="$(cd ../robocell-299 && pwd)"
-export PYTHONPATH="$PWD/src/robocell_sim:$LITE/src:$PYTHONPATH:$POLICY/src/robocell_sim/robocell_sim"
+python -m pip install "$LITE"
+export PYTHONPATH="$PWD/src/robocell_sim:$LITE/src:$PYTHONPATH"
 export ROS_DOMAIN_ID=32
 export ROS_REV="$(git rev-parse HEAD)"
 export LITE_REV="$(git -C "$LITE" rev-parse HEAD)"
-export POLICY_REV="$(git -C "$POLICY" rev-parse HEAD)"
 export OUTPUT="$(mktemp -d)"
 python -m pytest -q src/robocell_sim/test/test_lite_replay.py
 python - <<'PY'
@@ -48,14 +44,14 @@ import json
 import os
 from pathlib import Path
 
-from lite import Lite
+from robocell_sim.lite import Lite
 from robocell_lite import trace
 from robocell_lite.scenario import load
 from robocell_lite.simulation import Simulation, run_trial
 from robocell_sim.lite_replay import Replay
 
 output = Path(os.environ["OUTPUT"])
-revisions = trace.Revisions(os.environ["LITE_REV"], os.environ["POLICY_REV"])
+revisions = trace.Revisions(os.environ["LITE_REV"], os.environ["ROS_REV"])
 checks = []
 for case in ("corridor", "dropout"):
     scenario = load(Path(os.environ["LITE"]) / "scenarios" / f"{case}.yaml")
