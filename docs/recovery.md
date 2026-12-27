@@ -77,7 +77,8 @@ speed in [−0.22, 0.22] m/s. The second is counterclockwise yaw rate in
 outside these inclusive bounds raise `ValueError` before motion.
 Drive limits and contacts can reduce the velocity. RoboCell advances
 50 physics steps of 2 ms per action and integrates wheel feedback every
-20 ms. Missing feedback has a bounded wait. A velocity action sets no
+20 ms. Command age follows physics time during the trial. The ordinary
+workshop retains its wall-clock watchdog. Missing feedback has a bounded wait. A velocity action sets no
 Nav2 goal. Lite advances one virtual tick.
 
 ## Observation dictionary
@@ -114,7 +115,9 @@ The three `info` booleans start false.
    ID 0. That step earns 1. Every other step earns 0.
 3. `following` becomes true on a later fresh ID 0 detection when the
    estimated robot position has closed at least 0.003 m toward the
-   position measured at reacquisition. This measures approach to a fixed
+   position measured at reacquisition. A sampled miss or a different
+   ID resets that reference. Movement while blind cannot earn following
+   and the reward cannot repeat. This measures approach to a fixed
    point. It cannot certify sustained tracking or acceptance by Nav2.
 
 `terminated` means following. `truncated` means the step limit was reached

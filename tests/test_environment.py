@@ -289,3 +289,29 @@ def test_two_episodes_reproduce_motion_and_recovery(
         equal_to((second[-1][2:], True, True)),
         "Two seeded episodes did not agree within the declared tolerances",
     )
+
+
+def test_blind_motion_does_not_count_as_following(
+    environment: Environment,
+) -> None:
+    environment.reset(seed=284)
+    commands = (
+        [(0, 0)] * 46
+        + [(0, 0.8)] * 13
+        + [(0.16, 0)] * 4
+        + [(0, 0)] * 5
+        + [(0, -0.8)] * 12
+    )
+    rewards = []
+    for command in commands:
+        _, reward, done, timeout, info = environment.step(
+            np.array(command, np.float32),
+        )
+        rewards.append(float(reward))
+        if done or timeout:
+            break
+    assert_that(
+        (sum(rewards), info["following"], done, timeout),
+        equal_to((1, False, False, True)),
+        "Travel during a second loss was not excluded from following",
+    )

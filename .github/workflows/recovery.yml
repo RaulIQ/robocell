@@ -34,6 +34,6 @@ jobs:
             ruff check "$adapter"
             ruff format --check "$adapter"
             mypy --strict "$adapter"
-            python -m pip install git+https://github.com/RaulIQ/robocell-lite@4f4105d3e186c9b71c0c779d58e01937bc49a2b9
+            python -m pip install git+https://github.com/RaulIQ/robocell-lite@1f5fc1967ae4313bfed58ee72e04046a53535dec
             python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --tb=short
           '

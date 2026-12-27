@@ -196,6 +196,17 @@ class Trial:
 
 @final
 @dataclass(frozen=True)
+class _Time:
+    """Pause command aging while physics waits for sensor delivery."""
+
+    _data: mujoco.MjData
+
+    def __call__(self) -> float:
+        return round(self._data.time, 9)
+
+
+@final
+@dataclass(frozen=True)
 class _Instruments:
     """Native Waffle Pi drive, feedback and stop signal."""
 
@@ -210,7 +221,7 @@ class _Instruments:
             Actuated(data, "wheel_left", _NAMES[0], pause),
             Actuated(data, "wheel_right", _NAMES[1], pause),
         )
-        drive = Direct(shafts, Limited(_DRIVE, 7.88), Latest())
+        drive = Direct(shafts, Limited(_DRIVE, 7.88), Latest(), _Time(data))
         self._stack.callback(drive.publish)
         self._stack.callback(pause.set)
         return drive, Joined(

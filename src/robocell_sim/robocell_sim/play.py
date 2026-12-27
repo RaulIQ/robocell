@@ -17,6 +17,7 @@ Info = dict[str, bool]
 Result = tuple[Observation, float, bool, bool, Info]
 BOUNDS = (0.22, 0.8)
 HORIZON = 80
+_UNSEEN = -1
 _CONFIRM = 2
 _PROGRESS = 0.003
 _Point = tuple[float, float]
@@ -96,7 +97,8 @@ class _View:
 class _Track:
     """Require two sampled misses, then distinguish sight from pursuit."""
 
-    _misses: int = -1
+    _recovered: bool = False
+    _misses: int = _UNSEEN
     _lost: bool = False
     _origin: tuple[_Point, _Point] | tuple[()] = ()
 
@@ -107,17 +109,21 @@ class _Track:
     ) -> tuple["_Track", float, Info]:
         detection = frame[1] if frame else ()
         seen = bool(detection and detection[0] == 0)
-        missing = bool(frame) and self._misses >= 0
+        missing = bool(frame) and self._misses != _UNSEEN
         misses = 0 if seen else self._misses + int(missing)
         lost = self._lost or misses >= _CONFIRM
-        origin = self._origin
+        origin = self._origin if seen or not frame else ()
         if lost and detection and seen and not origin:
             origin = (pose[:2], detection[1:])
         following = bool(seen and origin and _Approach(*origin)(pose))
-        info = {"lost": lost, "recovered": bool(origin), "following": following}
+        info = {
+            "lost": lost,
+            "recovered": self._recovered or bool(origin),
+            "following": following,
+        }
         return (
-            _Track(misses, lost, origin),
-            float(bool(origin) and not self._origin),
+            _Track(info["recovered"], misses, lost, origin),
+            float(bool(origin) and not self._recovered),
             info,
         )
 
