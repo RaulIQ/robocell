@@ -1,6 +1,6 @@
 # RGB frame to velocity command
 
-Use `--profile` with the following validator to time the control loop and record CPU usage. It enables three diagnostic publications for that launch. Run the two scenarios sequentially in a Linux development container with cgroup v2, Cyclone DDS and a sourced workspace. Use a fresh output directory for each run.
+Use `--profile` with the following validator to time the control loop and record CPU usage. It enables diagnostic topics for that launch. Run the two scenarios sequentially in a Linux development container with cgroup v2, Cyclone DDS and a sourced workspace. Use a fresh output directory for each run.
 
 ```bash
 python -m docs.following.validate --scenario frame_pacing --seed 198 \
@@ -68,6 +68,14 @@ Each scenario directory contains `control.csv` with raw events, `cpu.csv` with t
 | `score` | The observation selected by TargetCritic at entry to trajectory scoring, reported on `/profile/score` |
 | `nav`, `cmd` | Navigation velocity on `/cmd_vel_nav` and the selected output on `/cmd_vel` |
 | `loss` | Lost, stale, invalid-depth or unavailable-transform notification |
+
+With profiling enabled, subscribe separately to `/profile/detection` for one
+`sensor_msgs/msg/TimeReference` per synchronized RGB, depth and calibration
+set processed by the C++ ArUco component. The RGB capture header is preserved.
+`time_ref` is the node clock at detection completion, before waiting for TF.
+`source` is `detected`, `lost`, `stale` or `invalid_depth`. Repeated misses each
+produce a result even when `/target/status` stays unchanged. Unmatched RGB
+frames produce no result. This topic is separate from `control.csv`.
 
 The probe matches frames by their exact simulation stamp (`stamp_ns`). It measures elapsed time using DDS source timestamps on the same host (`source_ns`). The RGB subscriber forwards the original publisher time, so the probe can avoid another full image subscription. The measurement starts after rendering and ends at command publication. Physical motion is measured separately by the existing scenario checks.
 
