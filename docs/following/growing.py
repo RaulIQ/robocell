@@ -138,6 +138,17 @@ def travel(samples: list, spans: list) -> float:
     )
 
 
+def classify(resume: str, records: list, distance: float, paths: dict) -> str:
+    """Keep accepted Follow separate from evidence of how it returned."""
+    if resume == "-":
+        return "failed"
+    if not records:
+        return "unmatched"
+    if distance >= 0.20:
+        return "predictive"
+    return "limited" if paths else "observation"
+
+
 def score(folder: Path) -> Iterator[dict]:
     """Retain every loss, with separate trial and episode verdicts."""
     cases = (*trials(), single_bend(), late_partition(), single_bend_outage(), double_bend_outage())
@@ -156,12 +167,20 @@ def score(folder: Path) -> Iterator[dict]:
     estimates = list(aligned(trace, samples, start, truth))
     route = (target_origin(case)[:2], *(p[:2] for p in case.route))
     walls = Occlusion.workshop(case)._walls
+    costs = [
+        p["data"]["cpu_ns"] / 1e6
+        for p in trace
+        if p["event"] == "prediction" and p["data"].get("cpu_ns", 0) > 0
+    ]
     key = dict(
         trial=str(folder.parent),
         seed=profile["seed"],
         revision=profile["revision"],
         diff=profile["changes_sha256"],
         verdict=baseline["verdict"],
+        recovered=baseline["recovered"],
+        trial_cpu_ms=statistics.median(costs) if costs else "",
+        trial_peak_ms=max(costs, default=""),
         contacts=baseline["contacts"],
         wrong=baseline["wrong"],
         scans=baseline["scans"],
@@ -253,11 +272,8 @@ def score(folder: Path) -> Iterator[dict]:
             follow=resume,
             reacquisition=float(fresh) - last if fresh != "-" else "",
             latency=float(resume) - last if resume != "-" else "",
-            kind=(
-                "predictive" if moving_distance >= 0.20 else "limited" if paths else "observation"
-            )
-            if resume != "-"
-            else "failed",
+            kind=classify(resume, records, moving_distance, paths),
+            matched=len(records),
             travel=travel(robot, [(last, stop)]),
             predicted=predicted,
             moving=moving_distance,

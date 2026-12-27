@@ -2,7 +2,7 @@
 
 from hamcrest import assert_that, equal_to
 
-from docs.following.growing import extends, interval, probe, supported
+from docs.following.growing import classify, extends, interval, probe, supported
 
 
 def test_a_short_detour_cannot_establish_an_outgoing_continuation() -> None:
@@ -36,4 +36,12 @@ def test_outgoing_coverage_uses_distance_along_the_leg() -> None:
         probe((1.0, 0.0), (1.0, -2.0)),
         equal_to((1.0, -0.3)),
         "The outgoing probe did not follow the turn",
+    )
+
+
+def test_a_missing_capture_match_cannot_establish_observation_only_recovery() -> None:
+    assert_that(
+        classify("15.960", [], 0.0, {}),
+        equal_to("unmatched"),
+        "Missing decision telemetry did not remain distinguishable from observation",
     )

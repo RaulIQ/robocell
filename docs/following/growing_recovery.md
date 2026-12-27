@@ -1,5 +1,11 @@
 # Predictive following as SLAM exposes a route
 
+The robot resumed Follow in all five live double outages, but
+none of the ten controlled live trials showed a supported turn
+through an initially unknown bend. Two physical partition trials
+recorded contact. [Results and plots](#6-integrated-results) ·
+[Reproduction](#integrated-protocol-and-reproducibility).
+
 ## Reference and predeclared tests
 
 The reference is [b234f20](predictive_map_improvements.md). Its final
@@ -204,3 +210,336 @@ travel was measured. In full the last capture was at 1.484 s with
 condition passed in isolation. We retain all four rows. Contention
 is a plausible confound, so run the entire integrated series serially
 and keep these stress results separate.
+
+## 5. Stabilizing a camera command
+
+The first controlled matrix at 582b49d exposed a second source of
+churn. In connected double at 13.72–14.47 s the endpoint remained
+exhausted and the controller requested a turn to 0.456 rad. Twelve
+slightly different position tuples rounded to the same (0.932, 0.196)
+in metres. Navigation status repeatedly changed from executing to
+canceling and canceled. Map yaw changed by less than 0.001 rad from
+13.70 to 14.40 s. A requested view is not proof of actual rotation.
+
+A test reproduced the goal replacement with just 0.02 mm of odometry
+drift. Commit f396924 keeps the pivot for changes below 0.01 m in
+the same cell. The current snapshot must still pass every robot,
+ray, retirement, separation and visibility check. Different headings
+can still change the goal. The CSV field `views` counts distinct
+command tuples, including small changes. The field `surveys` counts
+decisions issued by Inspection. Neither counts completed Nav2 actions.
+
+## 6. Integrated results
+
+**The live unknown-bend objective was not demonstrated.** The
+[integrated CSV](results/growing-integrated.csv) contains 43 clean
+launches and 59 loss windows on f396924, with 9 passes, 29 failures
+and 5 invalid fixtures. No required configuration was omitted.
+The [stage CSV](results/growing-stages.csv) retains the other 21
+launches, including stress runs and the pre-correction pilot.
+Two extra right-entry tests are included in the 43. The preceding
+[reference scores](results/growing-baseline.csv) cover 11 launches.
+Empty error fields mean no aligned predictions, never zero error.
+
+### Controlled outages against b234f20
+
+One confirmation per cell. Travel is measured in metres during
+loss. The supported subset counts only travel while predicted
+distance remained on the verified route. Coverage gives moving
+bins / all forecast bins / eligible bins. Time is from capture to
+accepted Follow. Medians use all forecasts for historical comparison.
+
+| Map and bends | Pass before → after | Follow s | Travel | Supported | Median m before → after | Coverage |
+|---|---|---:|---:|---:|---:|---:|
+| Full 1 | yes → yes | 15.012 | 1.890 | 0.393 | 0.038 → 0.032 | 35 / 127 / 143 |
+| Full 2 | yes → yes | 12.548 | 0.819 | 0.759 | 0.529 → 0.387 | 97 / 100 / 116 |
+| Partial 1 | no → no | — | 0 | 0 | — → — | 0 / 0 / 155 |
+| Partial 2 | no → no | — | 0 | 0 | — → — | 0 / 0 / 132 |
+| Initial scan 1 | no → no | — | 1.087 | 0.175 | 1.156 → 1.122 | 27 / 142 / 155 |
+| Initial scan 2 | yes → yes | 13.832 | 0.007 | — | 0.703 → — | 0 / 0 / 132 |
+| Live 1 | no → no | — | 0.059 | 0 | 0.706 → 0.632 | 34 / 131 / 155 |
+| Live 2 | yes → yes | 12.192 | 0.799 | 0.229 | — → 0.755 | 57 / 81 / 115 |
+
+Both full-map outcomes survived. Full single reached the strict path
+gate at 3.06 s, estimated entry at 6.10 and actual entry at 6.552.
+Its moving-only median rose from 0.166 to 0.318 m. The low overall
+error includes 9.20 s of clamping. Full double still failed to
+predict the second bend. Even the first legacy turn at 2.93 did
+not meet the stricter extension test. These are control passes with
+mixed coverage and accuracy, not evidence that every measure improved.
+
+In the initial-scan double, the last fresh capture by recorder
+receipt was at 2.128 s. The controller used 2.332 s, received by the
+recorder after 528 ms. The two subscribers have different delivery
+times. There are no matching decision rows for the scored capture.
+Keep the accepted resumption and report unmatched, with no attributed
+movement or episode CPU estimate. Do not realign to a stale frame.
+Whole-trial CPU counters remain available.
+
+![Travel attributed by command and remaining route](results/growing-travel.png)
+
+### Five launches per critical live condition
+
+| Condition | Valid | All losses recovered | Predictive episodes with Follow | Launches with contact |
+|---|---:|---:|---:|---:|
+| Single outage | 5 | 0 | 0 | 0 |
+| Double outage | 5 | 5 | 1 | 0 |
+| Single wall bend | 5 | 0 | 0 | 0 |
+| Partitioned | 5 | 0 | 0 | 2 |
+| Late partition | 5 | 0 | 0 | 0 |
+
+In all ten live outages the first vertex was known at capture and
+the outgoing probe was unknown. That probe became mapped at
+2.58–3.88 s for single and 2.58–2.72 s for double. The reference
+times were 2.54 and 2.52 s. There is no evidence of earlier
+exposure. A single cell is insufficient to identify a free arm.
+The second vertex in double remained unmapped. None of the ten
+runs produced a strict outgoing path or moving outgoing estimate
+before return. The robot never passed the outgoing test while hidden.
+No pair of consecutive bends was predicted during one loss.
+
+Live single had one to five validated path tickets per launch,
+versus 15 in the reference. Despite fewer tickets, two of the five
+runs had a measured regression. Median hold across runs was 11.42 s.
+The confirmation had an early last capture at 1.904 s and only
+0.059 m of total motion. It shows a short directional detour and
+a prolonged stand-off hold. The reference briefly supported the
+outgoing corridor. Fewer plans alone cannot establish progress.
+
+![Same six instants on the baseline and integrated live single](results/growing-sequence.png)
+
+Each panel uses the last available decision and its own grid,
+with prior view commands accumulated in green. Red and blue are
+independently registered evaluation truth. A diamond can persist
+during hold. The action strip below leaves telemetry gaps unfilled.
+
+![World coordinates and recovery actions during loss](results/growing-timeline.png)
+
+Double resumed in 12.192–13.492 s. Three launches were observation
+only and one had 0.048 m of supported travel. Only confirmation
+passed the 0.20 m motion test. It acquired 434 relevant free bins
+and used five validated tickets. A legacy turn at 5.88 s preceded
+the target crossing at 6.912 s, but the reconstructed path passed
+to the side of the real outgoing leg. Moving-only median error was
+0.824 m. The exhausted view at 12.16 s requested yaw 0.537 rad.
+Map yaw changed from 0.283 to 0.333 by 13 s. No further map arrived
+before reacquisition at 14.404. The contribution of the view to the
+return cannot be isolated. The robot crossed the first leg at
+19.98 s, after Follow had resumed.
+
+![Live double showing a view, a frontier and an exhausted survey](results/growing-views.png)
+
+No validated target paths appeared in any of the fifteen physical
+wall trials. In partitioned the first loss resumed by observation
+in all five, then the second failed. Two runs had four and three
+contact notifications respectively, clustered at 15.86–16.06 and
+17.84–17.98 s. The first onset coincided with the new claim, the
+second preceded it. Both followed ordinary Follow. Neither trial
+used the new survey action. This timing does not establish cause.
+The 0.19 m warning fired in three partitioned losses, including one
+without contact. These results rule out a collision-free claim.
+
+### Junctions, safety and cost
+
+No recorded loss crossed the historical wrong-arm gate. No spin
+was recorded in the integrated matrix. Neither observation proves
+ambiguity handling correct in a complete scene. The controller can
+lack the evidence to declare two credible branches.
+
+| Junction | Result | Interpretation |
+|---|---|---|
+| tee_left | Pass | Observed entry, returned by observation |
+| screen_left, recessed_left | Fail | Entry established, no accepted return |
+| tee_right, screen_right, first recessed_right | Invalid | Required right entry not established at capture |
+| Two extra recessed_right launches | Fail | Both established entry, both held for braking on 154 decisions each |
+| tee_hidden, screen_hidden | Invalid | Loss interrupted before the required crossing |
+| recessed_hidden, offset_hidden | Fail | No scan and no required passive result |
+
+The two right repeats were added after seeing invalid launches.
+All are reported. On offset_hidden the raw log contains 21 existing
+observation decisions then 135 unknown decisions. The scanner's
+one-shot behavior is exercised by the unit test for a pending plan
+at a two-arm junction. This live trial did not demonstrate it.
+Converting every unknown into a scan would erase the distinction
+between missing evidence and true ambiguity.
+
+The median of the 43 trial CPU medians was 12.82 ms. The maximum
+individual tick consumed 1385.50 ms in full double. This is a material
+timing risk relative to the 500 ms freshness budget. It is not a
+real-time guarantee. Profile the whole decision before attributing
+that peak to a particular stage. Full double issued no survey commands.
+
+The CSV repeats trial-level verdict, recovered flag, CPU summary,
+contacts, wrong-arm count, scans, passive status, minimum target path
+clearance and median absolute along-route stand-off error on each loss
+row. Count these once per trial. Episode columns include matched
+reports, timing, bin counts, ticket counts, withdrawals, position
+errors, robot clearances and movement. Null time or error means
+unavailable. The tuple strings (True,), (False,) and () denote
+known, unknown and unavailable registration. The post-run unmatched
+flag and whole-trial CPU columns were added after finding the capture
+mismatch. No turn, freshness or success threshold changed.
+
+### Thesis interpretation and next experiment
+
+The revalidation test isolates a real waypoint-selection failure.
+The repeat series also shows why the correction cannot carry the
+thesis claim. Live single lost outgoing support despite seeing a
+point past the corner. The dominant failure in physical trials
+occurs earlier, before any validated forecast. The new survey
+issued commands in just one of 25 critical launches. The stage
+evidence does not support a causal gain from active observation.
+
+The same seed fixes commands and simulated noise configuration.
+It does not fix callback order, map corrections, database timing,
+pose registration or when a subscriber receives a frame. A vertex
+can be mapped by a wall. Pose drift can move a free bin. Stopwatch
+attribution cannot separate wheel inertia from a new action. These
+are single-machine trials, with one control per ideal map, repeated
+fixed-seed observations and no hardware generalization. In particular,
+the single-bend reference extension was absent on all five new
+live launches. A replay improvement is insufficient to claim better
+end-to-end following.
+
+Use the experiment as a negative result and a reproducible method
+for separating visibility, prediction, action and reacquisition.
+The next experiment should record candidate counts after each veto
+on the same capture and grid, alongside accepted Nav2 goal IDs and
+actual camera yaw. Compare known-floor connectivity, clearance,
+retirement and visibility before changing thresholds. Investigate
+the partition contact separately at the Follow-to-recovery handoff
+with a stopping-distance trace. Preserve clearance and the original
+clock. A hardware trial would be premature.
+
+## Integrated protocol and reproducibility
+
+Production revision `f396924260f00aa817b44b762a84aaf448c93030`.
+The final offline scorer also handles unmatched reports.
+Each serial run used a fresh output directory and process, ROS domain
+89, Cyclone DDS, headless MuJoCo with EGL and the existing developer
+image. No reused RTAB-Map database, changed profile, landmark prior,
+new sensor, manual waypoint or extension of the timeout. Each critical
+condition has one confirmation run and four repeats with the same
+seed. Two additional right-entry checks are kept separately by path.
+A pass refers to the original validator for the **whole trial**.
+A recovery class refers to one loss. Trials without the required
+visibility or branch history remain invalid even if the robot moved.
+
+Run in a fresh checkout with the same image, from the repository root.
+The validator deliberately refuses to overwrite a trial. Keep the
+original paths when regenerating figures. Raw captures, maps, TF,
+action events and controller telemetry stay in the local log tree.
+
+```bash
+docker compose run --rm -T -e ROS_DOMAIN_ID=89 dev bash
+python -m colcon build --packages-up-to robocell_sim
+source install/setup.bash
+export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
+root=log/289/growing
+run_trial() {
+    local phase=$1 mode=$2 scenario=$3
+    shift 3
+    python -m docs.following.validate --scenario "$scenario" --predictive \
+        --seed 284 --domain 89 --output "$root/$phase/$mode/$scenario" "$@" \
+        || echo "Review $phase/$mode/$scenario"
+}
+for mode in full partial connected; do
+    case "$mode" in
+        full) flags=(--full-map) ;;
+        partial) flags=(--partial-map) ;;
+        connected) flags=(--partial-map --initial-scan) ;;
+    esac
+    for test in single_bend_outage double_bend_outage; do
+        run_trial confirmation "$mode" "$test" "${flags[@]}"
+    done
+done
+for phase in confirmation repeat2 repeat3 repeat4 repeat5; do
+    for test in single_bend_outage double_bend_outage single_bend partitioned late_partition; do
+        run_trial "$phase" live "$test"
+    done
+    if [ "$phase" = confirmation ]; then
+        run_trial confirmation live recessed_left
+        for test in recessed_right offset_hidden tee_left tee_right \
+                    tee_hidden recessed_hidden screen_left screen_right screen_hidden; do
+            run_trial final live "$test"
+        done
+    fi
+done
+for phase in branch2 branch3; do
+    run_trial "$phase" live recessed_right
+done
+results=docs/following/results
+python -m docs.following.growing "$root"/{confirmation,repeat2,repeat3,repeat4,repeat5,branch2,branch3} \
+    "$root"/final/live/{recessed_right,offset_hidden,tee_left,tee_right,tee_hidden,recessed_hidden,screen_left,screen_right,screen_hidden} \
+    > "$results/growing-integrated.csv"
+python -m docs.following.growing "$root"/{retention,observation,exhaustion,isolated} \
+    "$root"/final/{full,partial,connected} \
+    "$root"/final/live/{single_bend_outage,double_bend_outage,single_bend,partitioned,late_partition,recessed_left} \
+    > "$results/growing-stages.csv"
+python -m docs.following.growing log/289/improvements/{final,physical} \
+    > "$results/growing-baseline.csv"
+python -m docs.following.growing_plots "$results"
+```
+
+The loops group conditions for readability. Actual order on the
+stable revision was the nine final junction runs listed above,
+repeat2 through repeat5, confirmation, then branch2 and branch3.
+The first twelve launches under final are pilots, excluded by revision.
+The last pilot, recessed_left, overlapped the pivot edit and is retained
+only as an engineering trace. The stage CSV command needs the pilots
+and the earlier stage recordings. Baseline replay needs the archive.
+
+To reproduce the earlier stages, use the source in the following
+commits with the same build and run_trial commands. The stage CSV
+records the parent revision and SHA-256 of the launch-time source.diff
+before each commit. Report prose was added after the runs. Exhaustion
+also predates the extra offline coverage columns.
+
+| Phase | Implementation | Conditions |
+|---|---|---|
+| retention | 6c65eb7 | Both live outages |
+| observation | 802ae6f | Live single_bend, partitioned, double_bend_outage |
+| exhaustion | 582b49d | Connected, live, full single outage, overlapping domains 89, 87, 88 |
+| isolated | 582b49d | Full single outage alone |
+
+### Cost and ownership
+
+The perception and action interfaces are unchanged. Motion estimates
+come from odometry captures. The map transform binds them to the
+current grid. Junction selects the admissible region before the
+existing bounded planner runs. Recovery owns the reservation and
+deadline. Nav2 owns base motion. Forecast state and CPU time are
+additive telemetry. No evaluation pose, future observation, fixture
+wall or target command enters these decisions.
+
+For R reached cells and B eligible boundary cells, additional work
+on a missing view is O(R + B log B) for flood and ordering, with
+O(R + B) space. At most four positions, three headings and 24
+samples per heading are evaluated. Each ray costs linear time in
+its grid length. Each position requires a clearance square of side
+2 ceil(0.19/resolution) + 1 and a pass over retired poses. For P
+path samples, retreat detection costs O(P) and revalidation checks
+the sampled segments with the original clearance predicate. Neither
+changes the target planner's search budget. Thread times exclude
+other ROS processes, navigation execution and time blocked on I/O.
+
+### Verification
+
+The four-package build passed. The full pytest run passed 1,628
+tests. Colcon reported 1,420 tests, zero skipped and zero failures.
+The unscoped result walk also reported an existing dangling
+`build/robocell_sim/launch/follow_slam.launch.xml` symlink.
+A second result walk on just the fresh pytest, xUnit and CTest XML
+confirmed the same totals. All five EO checks passed. These suites
+overlap and their totals should not be added.
+
+```bash
+python -m colcon test --packages-up-to robocell_sim
+python -m colcon test-result --verbose
+python -m pytest src docs -q
+export MYPYPATH=/ws/typings
+.venv-eo/bin/python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q
+```
+
+The EO environment was mounted read-only from the adjacent
+robocell-integration-276-285 checkout. The tests ran on this tree.
