@@ -256,6 +256,7 @@ def metrics(scenario: Scenario, folder: Path) -> tuple[dict, list[dict]]:
         "recovered": int(result["recovered"]),
         "stand_off": statistics.median(distances) if distances else "",
         "forecast": statistics.median(errors) if errors else "",
+        "maximum": max(errors, default=""),
         "covered": len(errors),
         "missing": missing,
         "clearance": min(clearances, default=""),
