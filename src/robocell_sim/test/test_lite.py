@@ -1,5 +1,7 @@
 """Public observations exercise both headless RoboCell policies."""
 
+from __future__ import annotations
+
 from dataclasses import replace
 from math import pi
 
@@ -14,7 +16,7 @@ try:
 except ModuleNotFoundError as error:
     if error.name != "robocell_lite":
         raise
-    pytest.skip("Optional RoboCell Lite is absent", allow_module_level=True)
+    pytestmark = pytest.mark.skip(reason="Optional RoboCell Lite is absent")
 
 
 def corridor(*, fork: bool = False) -> c.Map:

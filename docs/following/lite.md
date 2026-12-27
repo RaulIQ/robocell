@@ -17,7 +17,8 @@ python -m pytest -q src/robocell_sim/test/test_lite.py
 
 Keep Lite's `src` on both paths for the optional EO type checks. When
 running EO in a container, mount the checkout there and use its in-container
-path. Without Lite, pytest skips only this adapter's test module.
+path. Without Lite, pytest collects the full suite and marks only the
+adapter tests as skipped.
 
 ## Repeat the seven benchmarks
 
