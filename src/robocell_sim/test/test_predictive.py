@@ -704,3 +704,73 @@ def test_a_finished_passage_faces_the_visible_estimate_across_the_bend() -> (
         equal_to((2.12, 0.75, round(atan2(0.3, 0.23), 3))),
         "The camera did not face the visible endpoint at full stand-off",
     )
+
+
+def test_a_small_correction_across_a_cell_boundary_replaces_the_path() -> None:
+    """A correction below one centimetre can still change the start cell."""
+    requests, events = list[Ends](), list[String]()
+    prediction = prediction_with(_Service(requests, []), events, [])
+    for offset in (0.049, 0.051):
+        frame = Transform()
+        frame.translation.x = offset
+        prediction.update(
+            5_000_000_000 + int(offset * 1e9),
+            (b"A" * 16, history()),
+            corridor(48),
+            (Planar(frame), base((0.7, 0.75))),
+        )
+    assert_that(
+        [round(start[0], 3) for start, _ in requests],
+        equal_to([1.599, 1.601]),
+        "The capture did not move to the new planning cell",
+    )
+
+
+def revised(origin: float, spacing: float, length: int) -> OccupancyGrid:
+    """Apply a new grid geometry without changing the open corridor."""
+    message = corridor(48)
+    message.info.origin.position.x = origin
+    message.info.resolution = spacing
+    message.data.extend([100] * ((length - message.info.height) * 70))
+    message.info.height = length
+    message.header.stamp.sec = 4
+    return message
+
+
+@pytest.mark.parametrize(
+    ("origin", "spacing", "length"),
+    [(0.01, 0.1, 15), (0.0, 0.101, 15), (0.0, 0.1, 16)],
+)
+def test_a_grid_geometry_change_invalidates_the_pending_ticket(
+    origin: float, spacing: float, length: int
+) -> None:
+    """Replace the old reservation even if the endpoints remain navigable."""
+    tickets: list[Ticket] = []
+    service = _Service([], [((), "pending")], [], tickets)
+    events: list[String] = []
+    prediction = prediction_with(service, events, [])
+    tick(prediction, 3_000_000_000, corridor(48))
+    message = revised(origin, spacing, length)
+    tick(prediction, 4_000_000_000, message)
+    assert_that(
+        (len(set(tickets)), json.loads(events[-1].data).get("map_ns")),
+        equal_to((2, 4_000_000_000)),
+        "The new map did not replace the pending path on its own timestamp",
+    )
+
+
+def test_a_distant_change_cannot_retry_a_rejected_passage() -> None:
+    """An unrelated cell outside the passage and its margin changed."""
+    requests: list[Ends] = []
+    prediction = prediction_with(
+        _Service(requests, [((), "disconnected")]), [], []
+    )
+    tick(prediction, 3_000_000_000, corridor(48))
+    message = corridor(48)
+    message.data[0] = -1
+    tick(prediction, 4_000_000_000, message)
+    assert_that(
+        len(requests),
+        equal_to(1),
+        "The disconnected passage did not wait for relevant evidence",
+    )

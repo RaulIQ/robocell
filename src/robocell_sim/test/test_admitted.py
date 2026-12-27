@@ -118,3 +118,38 @@ def test_the_selected_u_passage_cannot_be_shortcut(obstacle: int) -> None:
         equal_to(("planned", True)),
         "The target did not take the supported detour",
     )
+
+
+def test_a_new_grid_rechecks_the_start_before_any_costmap_publication() -> None:
+    """A raw map alone can permit or forbid the target start."""
+    service = Admitted()
+    area = frozenset((x, y) for x in range(10) for y in range(8))
+    results = []
+    for revision, label in enumerate((100, 0, 100)):
+        message = grid((0,) * 80, 10)
+        message.data[32] = label
+        ticket = b"map", 17, revision, revision
+        service.request(ticket, (message, area), ((2.0, 3.0), (7.0, 3.0)), 31)
+        results.append(service.result(ticket, 21)[1])
+    assert_that(
+        results,
+        equal_to(["disconnected", "planned", "disconnected"]),
+        "The start cell did not follow the occupancy changes",
+    )
+
+
+def test_a_stopped_replaced_or_expired_path_cannot_be_read() -> None:
+    """Check the ticket and clock even for a completed local walk."""
+    service = Admitted()
+    area = frozenset((x, y) for x in range(10) for y in range(8))
+    bounds = grid((0,) * 80, 10), area
+    ticket = b"map", 17, 1, 1
+    service.request(ticket, bounds, ((2.0, 3.0), (7.0, 3.0)), 31)
+    expired = service.result(ticket, 31)
+    replaced = service.result((b"map", 19, 1, 1), 23)
+    service.cancel()
+    assert_that(
+        (expired, replaced, service.result(ticket, 23)),
+        equal_to((((), "obsolete"),) * 3),
+        "The obsolete answer did not stay withdrawn",
+    )

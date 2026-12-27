@@ -74,7 +74,11 @@ class Charted(_Charted):
     @override
     def map(self, message: OccupancyGrid) -> None:
         """Retain the latest full map."""
-        self._maps.write(message)
+        previous = self._maps.read()
+        if not previous or Time.from_msg(message.header.stamp) >= Time.from_msg(
+            previous[0].header.stamp
+        ):
+            self._maps.write(message)
 
     @override
     def publish(self) -> None:

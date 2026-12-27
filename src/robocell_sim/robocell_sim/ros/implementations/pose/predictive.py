@@ -133,7 +133,9 @@ class Predictive(_Recovery):
             (now, self._inputs[1]),
         )
         self._loss.write(loss)
-        _Report(self._outputs, now)(loss, decision, track[0][-1][1])
+        _Report(
+            self._outputs, now, Time.from_msg(grid.header.stamp).nanoseconds
+        )(loss, decision, track[0][-1][1])
 
 
 @final
@@ -211,6 +213,7 @@ class _Report:
 
     _outputs: _Outputs
     _now: int
+    _stamp: int = 0
 
     def __call__(
         self, loss: Loss, decision: Decision, last: Point | tuple[()]
@@ -240,6 +243,7 @@ class _Report:
         if scene and last:
             record.update(
                 map_from_odom=(*scene[1][0]((0.0, 0.0)), scene[1][1]),
+                map_ns=self._stamp,
                 route=scene[2][0],
                 waypoints=scene[2][1],
                 observed=scene[1][0](last),

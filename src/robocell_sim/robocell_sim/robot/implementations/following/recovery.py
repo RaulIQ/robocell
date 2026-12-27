@@ -20,6 +20,7 @@ from robocell_sim.robot.interfaces.predicting import Episode
 from robocell_sim.robot.interfaces.recovering import (
     Decision,
     Loss,
+    Plan,
     Plans,
     Scene,
     Snapshot,
@@ -229,7 +230,7 @@ class _Step(_Transition):
             and previous[2] == scene[2]
         ):
             return version
-        keep = aligned and plan[1] == "planned" and _Retained(plan[0])(scene)
+        keep = aligned and previous and _Retained(plan)(previous, scene)
         if keep and previous:
             scene = scene[0], previous[1], scene[2]
         else:
@@ -295,14 +296,15 @@ class _Aligned:
     _previous: Scene
 
     def __call__(self, current: Scene) -> bool:
-        before, (prior, angle, _, start), route = self._previous
-        grid, (frame, yaw, _, last), choice = current
+        before, (prior, angle, source, start), route = self._previous
+        grid, (frame, yaw, cell, last), choice = current
         return (
             before[1:] == grid[1:]
             and route[:2] == choice[:2]
             and dist(frame((0.0, 0.0)), prior((0.0, 0.0))) < _CHANGE
             and abs(remainder(yaw - angle, tau)) < _CHANGE
             and dist(start, last) < _CHANGE
+            and (not choice[1] or source(start) == cell(last))
         )
 
 
@@ -311,13 +313,31 @@ class _Aligned:
 class _Retained:
     """Revalidate a completed path on the updated map before reusing it."""
 
-    _path: Trail
+    _plan: Plan
 
-    def __call__(self, current: Scene) -> bool:
-        (cells, width, spacing, _), (_, _, cell, _), (_, _, area) = current
-        return Clearance(Floor(cells, width), cell, spacing, area).contains(
-            self._path
+    def __call__(self, previous: Scene, current: Scene) -> bool:
+        path, reason = self._plan
+        space = _Space(current)()
+        if reason == "planned":
+            return space.contains(path)
+        prior = _Space(previous)()
+        return (
+            reason in {"disconnected", "unsafe", "failed"}
+            and previous[2][2] == current[2][2]
+            and all(prior.safe(p) == space.safe(p) for p in current[2][2])
         )
+
+
+@final
+@dataclass(frozen=True)
+class _Space:
+    """Bind the safety predicate to one map and passage."""
+
+    _scene: Scene
+
+    def __call__(self) -> Clearance:
+        (cells, width, spacing, _), (_, _, cell, _), (_, _, area) = self._scene
+        return Clearance(Floor(cells, width), cell, spacing, area)
 
 
 class _Selection(Protocol):

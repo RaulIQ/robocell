@@ -163,3 +163,83 @@ before the cube turned at 7.012 s. The second vertex remained unknown.
 The live single traveled 0.389 m under forecast directives but expired.
 Live double recovered without a forecast. An available path is still
 conditional on the sighting margin and the observed map.
+
+## 3. What the map clock proves
+
+The baseline RTAB-Map grid reached Predictive through `/map`.
+Charted retained the source stamp, transformed measured odometry
+footprints and published at 2 Hz to `/home/map`. The Home static and
+inflation layers updated at 2 Hz and published at nominally 1 Hz.
+The previous ComputePathToPose client could ask for a path and
+validate it against a newer raw grid while the server still had the
+previous costs. It bound validation to the grid at request time.
+Topic delivery is separate from costmap incorporation.
+
+![Baseline simulation timestamps from grid to validation](results/handoff.png)
+
+Times are relative to the 1.440 s simulation start. The preceding
+source at 3.864 s arrived at 3.960 and Home received it at 4.060.
+The next source at 4.408 arrived at 4.480. The 4.490 request was
+logged at 4.500. The first terminal report and Home receipt both
+occurred at 4.560. The second request returned a path at 5.560.
+Validation rejected it at 5.660, before the recorder received the
+5.660-stamped cost update at 5.680. The published start cost changed
+from 99 to 0. No recording captured the exact historical processing
+instant inside the planner.
+
+### Isolated replays
+
+At `b3ab92695082c7de82f2efbdd181b27490142015` we loaded each revision
+alone into a fresh Home planner with the original configuration.
+We waited for its costmap, then sampled `GetCostmap` immediately
+before the action and after its result. Both samples agreed in each
+case. The goal cost was always zero. The internal inscribed cost 253
+corresponds to published cost 99.
+
+| Recording and input receipt s | Size | Start cell | Internal start | NavFn result | Current target replay on corresponding raw grid |
+|---|---|---|---:|---|---|
+| 0a04745 raw 0 | 75 × 46 | 41,22 | 0 | Exact 31 points | 18 points to its own frontier |
+| 0a04745 raw 2.860 | 75 × 47 | 41,23 | 253 | Abort | 22 points in the passage |
+| Baseline Home 4.060 | 75 × 48 | 41,23 | 253 | Abort | Observation only, start margin blocked |
+| Baseline Home 4.560 | 75 × 48 | 41,23 | 0 | Exact 36 points, outside arm | 31 validated points |
+
+The older archive lacks Home messages. Its raw origin moved south by
+one cell. The recent pair had identical geometry. A resize is therefore
+unnecessary to reproduce the failure. The robot's inflation can also
+exclude a location that has the smaller target margin. The replays
+demonstrate a revision-sensitive failure and the opportunity for a race.
+They cannot prove which snapshot the original server read.
+
+### Revision handling
+
+The target walk now consumes the same grid object as passage selection
+and validation. It has no asynchronous NavFn result to wait for.
+Waiting for the next costmap notification would neither identify its
+source nor protect against intervening revisions. A synchronous
+endpoint check and the original ticket and deadline suffice. The
+physical robot retains its independent inflation, planner and stop
+checks. There is no guarantee of lockstep publishing on the two topics.
+
+Two additional regressions exposed actual stale inputs. Charted could
+replace stamp 9 with delayed stamp 8. It now rejects older stamps as
+the predictive map subscriber already did. A 2 mm correction across
+a cell edge could also reuse the old target origin. Reuse now requires
+the same start cell. Equivalent failed inputs stay retired across
+irrelevant changes to the grid. A changed passage or safety mask
+allows a new attempt. `map_ns` records the source used for the current
+decision and revalidation. A retained successful path is checked again
+on changed geometry. All 150 focused tests passed, including map size,
+origin, resolution, occupied/free transitions, delayed responses,
+reacquisition, STOP and deadline checks. All five EO checks passed.
+
+The staged replay and fresh live single used the preceding commit plus
+diff `53e659c3c99ee9761b1a6e16108213beb86a5770c0df5bf111bc2c768984b3fb`.
+In the fresh trial the source at 2.788 s reached the recorder at
+2.840. Predictive validated one path at 3.040 on exactly that source
+(4.148 s absolute). Home received it at 3.140 and a compatible
+costmap arrived at 4.560. The old race cannot invalidate that target
+request. The path passed the turn check before 6.978 s but provided
+no reachable stand-off. All 154 forecast directives held position.
+Coverage was 154/155, median error 0.899 m and maximum 0.900 m.
+The robot traveled 0.065 m during loss and timed out without contact.
+The failure was downstream of planning.
