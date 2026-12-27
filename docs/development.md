@@ -87,7 +87,10 @@ Run the [shared client and contract tests](recovery.md) in the development
 container. Test without the optional packages first. The package audit
 needs the typed Lite dependency for the existing transfer code. CI pins
 its revision in [the workflow](../.github/workflows/recovery.yml).
-The Recovery-v0 backend runs without Lite.
+The Recovery-v0 backend runs without Lite. Verify it first. Then install
+Lite 0.2 for the optional policy and ROS replay tests. Both consume the
+version 1 recording format. Older Python record fields have been replaced
+with detached snapshots.
 
 ```sh
 python -m pip install --group gym --group eo
@@ -96,7 +99,8 @@ adapter=src/robocell_sim/robocell_sim/environment.py
 ruff check "$adapter"
 ruff format --check "$adapter"
 mypy --strict "$adapter"
-python -m pip install git+https://github.com/RaulIQ/robocell-lite@e5d2c4a332ebc5e0d241f9a4743e114750162bee
+python -m pip install git+https://github.com/RaulIQ/robocell-lite@10e811733a8fa788878e7dcb4b83d456aed40f2d
+python -m pytest -q src/robocell_sim/test/test_lite.py src/robocell_sim/test/test_lite_replay.py docs/following/transfer
 python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --tb=short
 ```
 
