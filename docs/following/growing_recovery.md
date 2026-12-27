@@ -1,0 +1,97 @@
+# Predictive following as SLAM exposes a route
+
+## Reference and predeclared tests
+
+The reference is [b234f20](predictive_map_improvements.md). Its final
+and physical recordings were made at production commit 2ab5064.
+[Original comparison](predictive_map_comparison.md), [protocol](protocol.md)
+and [raw baseline scores](results/growing-baseline.csv) retain the
+original gates. We use 284 in every call, including five independent
+process launches per critical live condition. These measure timing
+variation for a fixed seed. They do not sample different trajectories.
+
+The following complementary measures were fixed before changing
+production. They apply equally to both versions. All times are scenario
+seconds. The [offline scorer](growing.py) uses the original registrations,
+wall fixtures, 0.5 s freshness limit, 16 s capture deadline and complete
+100 ms bins. It never publishes to ROS.
+
+- Keep the original 0.1 m directional turn test within 0.35 m of
+  a vertex. Also require an outgoing point on that same path with
+  longitudinal projection between 0.30 and 0.60 m and absolute
+  transverse error at most 0.30 m. Six grid cells exclude short local
+  deflections. The position gate uses the same window. We distinguish
+  entries including an endpoint from entries with no outstanding travel.
+  These are per-bend events, not a proof of all intervening motion.
+- Keep the original target passage and robot departure tests. Record
+  first vertex map coverage, coverage at loss, path and position times
+  during loss, target and robot times and whether the latter occur in
+  the episode. A known vertex may be occupied. For the primary claim
+  require unknown at loss, newly mapped before return, a qualifying
+  path, at least 0.20 m of non-exhausted predictive movement, fresh ID 0,
+  accepted Follow within budget and no contact. A stricter reading
+  also requires the robot to traverse the outgoing leg while hidden.
+- A report supports the next interval up to the next decision or
+  250 ms, whichever is earlier. Sum support time and count withdrawals
+  before the window ends. Significant path change means a new ticket
+  moves the registered endpoint or changes arc length by at least
+  0.20 m. Regression means an adjacent estimate drops at least 0.20 m
+  in projected progress along the evaluation route. Projection near a
+  vertex can switch segments. A disappearing path is a support loss.
+- For speed v and capture t0, excess is max(0, |v| (t − t0) − L)
+  for verified path length L. Score the last aligned estimate in each
+  bin as before, then remove bins ending in positive excess. Report
+  median and maximum error for both. Repeated endpoint reports can be
+  accurate if the cube stops. They are never evidence of further motion.
+- Sum sampled displacements under passage/frontier directives, their
+  zero-excess subset and observation directives separately. This is
+  attribution by time, including possible coasting. The legacy column
+  also interrupts windows on asynchronous action messages. Classify
+  resumed Follow with at least 0.20 m of zero-excess motion as predictive,
+  with lesser path evidence as limited, and without a path as observation.
+  Turn success is an additional independent criterion.
+- Count newly free 5 cm world bins within 0.40 m of the evaluation
+  route at window end relative to capture. Pose registration can move
+  bins. Count robot samples closer than 0.19 m to a static wall as a
+  clearance warning, separately from contacts, braking and unsafe path
+  rejections. This conservative centre-distance diagnostic is not a
+  swept-footprint proof. CPU measures thread time per recovery decision
+  when instrumented. Old recordings lack that counter.
+
+## 1. Diagnosis
+
+Replaying the baseline captures with their exact map stamps,
+transforms and the same Search, Junction and Clearance predicates
+reproduced the following events in live single. The time of the
+last exposure was 2.340 and the deadline 18.340.
+
+| s | Evidence |
+|---:|---|
+| 4.460 | First legacy turn. The path ends at (2.40, 0.25) in map coordinates, short of the outgoing leg. |
+| 6.110 | First extended path, length 1.745 m, endpoint (2.45, 0.65). |
+| 6.980 | Actual outgoing crossing. |
+| 7.180 | Endpoint falls to (2.40, 0.05) despite the prior path passing the current checks. |
+| 8.570 | A 1.199 m route reaches (2.40, 0.65). The position is clamped with 0.413 m excess. |
+| 9.380 | A 0.699 m route ends at (2.25, 0.30), with 1.123 m excess. |
+| 12.880 | Recorder receives navigation success. |
+| 12.900 | Next stamped decision holds after the stand-off is retired. Receipt is 12.920. |
+
+At 9.380 the selected arm grew from 262 to 313 cells. There was one
+arm, no frontier choice and no occupied or excluded sample on the
+reprojected prior path. The endpoint still had two free rings inside
+the arm. Waypoint maximizes its optional square radius up to 35 cm
+before minimizing distance to the tip. It now preferred cell (55,24)
+over (58,31). The old endpoint and path passed current Clearance.
+The original reuse condition required equal grid geometry and waypoint.
+Frame changes also triggered requests at 6.200 and 13.300 on unchanged
+map stamps. All 15 requests succeeded, five changed the route
+significantly. The outgoing extension lasted 1.880 s in total with two
+withdrawals. Only 27/155 bins contained a moving estimate, versus
+139/155 including endpoints. Excess persisted 11.160 s.
+
+Live double went from observation to unknown at 4.710 s. In the
+physical trials the planner never received a usable start. The
+partitioned capture remained unknown during the first loss, and the
+second was blocked. Single bend had no observation candidates on
+its only grid. Observation alone recovered one partitioned loss.
+None of these trials supports a claim of predictive cornering.
