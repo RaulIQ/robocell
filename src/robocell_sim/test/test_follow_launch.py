@@ -1,6 +1,6 @@
 """Tests for connecting target following to the workshop."""
 
-from math import hypot
+from math import ceil, hypot, radians, tan
 from pathlib import Path
 
 import pytest
@@ -205,12 +205,13 @@ def test_follow_costmaps_accept_scan_points_above_the_floor() -> None:
     )
     assert_that(
         [
-            config[name][name]["ros__parameters"]["obstacle_layer"]["scan"].get(
+            config[name][name]["ros__parameters"][layer]["scan"].get(
                 "max_obstacle_height"
             )
             for name in ("local_costmap", "global_costmap")
+            for layer in ("visibility", "obstacle_layer")
         ],
-        equal_to([0.2, 0.2]),
+        equal_to([0.2] * 4),
         "the costmap sources did not accept above-floor camera observations",
     )
 
@@ -277,7 +278,10 @@ def test_follow_uses_rolling_windows_in_odometry() -> None:
             )
             for name in ("global_costmap", "local_costmap")
         ],
-        equal_to([("odom", True, ["obstacle_layer", "inflation_layer"])] * 2),
+        equal_to(
+            [("odom", True, ["visibility", "obstacle_layer", "inflation_layer"])]
+            * 2
+        ),
         "following did not use rolling costmaps independent of a static map",
     )
 
@@ -650,6 +654,37 @@ def test_cube_follow_requests_native_rgb_resolution() -> None:
     )
 
 
+@pytest.mark.parametrize("name", ["global_costmap", "local_costmap"])
+def test_clearing_rays_preserve_hits_inside_the_depth_blind_zone(
+    name: str,
+) -> None:
+    """Cover the outer depth ray and one cell diagonal of grid rounding."""
+    root = Path(__file__).parents[1]
+    config = yaml.safe_load((root / "config/follow.yaml").read_text())
+    grid = config[name][name]["ros__parameters"]
+    scan = ElementTree.parse(root / "launch/depth_scan.launch.xml")
+    depth = float(scan.findall(".//param[@name='range_min']")[0].attrib["value"])
+    camera = ElementTree.parse(
+        root / "models/waffle_pi/waffle_pi.xml"
+    ).findall(".//camera[@name='camera_depth']")[0]
+    width, height = map(int, camera.attrib["resolution"].split())
+    side = width / height * tan(radians(float(camera.attrib["fovy"])) / 2)
+    cell = grid["resolution"]
+    radius = ceil(hypot(depth, depth * side) / cell + hypot(1, 1)) * cell
+    rays = grid["visibility"]["scan"]
+    assert_that(
+        (
+            rays["clearing"],
+            rays["marking"],
+            rays["raytrace_max_range"],
+            grid["obstacle_layer"]["scan"]["raytrace_min_range"],
+            grid["obstacle_layer"]["floor"]["raytrace_min_range"],
+        ),
+        equal_to((True, False, radius, radius, radius)),
+        "The free rays did not meet the protected camera range",
+    )
+
+
 def test_follow_uses_observed_floor_to_clear_both_costmaps() -> None:
     """Use floor returns for clearing without marking them as obstacles."""
     config = yaml.safe_load(
@@ -675,6 +710,7 @@ def test_follow_uses_observed_floor_to_clear_both_costmaps() -> None:
                         "max_obstacle_height": 0.05,
                         "marking": False,
                         "clearing": True,
+                        "raytrace_min_range": 0.65,
                         "raytrace_max_range": 4.25,
                     },
                 )

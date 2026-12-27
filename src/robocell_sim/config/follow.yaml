@@ -87,8 +87,19 @@ global_costmap:
       track_unknown_space: true
       footprint: '[[0.134, 0.141], [0.134, -0.141], [-0.166, -0.141], [-0.166, 0.141]]'
       plugins:
+      - visibility
       - obstacle_layer
       - inflation_layer
+      visibility:
+        plugin: nav2_costmap_2d::ObstacleLayer
+        observation_sources: scan
+        scan:
+          topic: /scan
+          data_type: LaserScan
+          max_obstacle_height: 0.2
+          marking: false
+          clearing: true
+          raytrace_max_range: 0.65
       obstacle_layer:
         plugin: nav2_costmap_2d::ObstacleLayer
         observation_sources: scan floor
@@ -99,6 +110,7 @@ global_costmap:
           max_obstacle_height: 0.05
           marking: false
           clearing: true
+          raytrace_min_range: 0.65
           raytrace_max_range: 4.25
         scan:
           topic: /scan
@@ -107,6 +119,7 @@ global_costmap:
           marking: true
           clearing: true
           obstacle_max_range: 4.0
+          raytrace_min_range: 0.65
           raytrace_max_range: 4.25
           expected_update_rate: 0.5
       inflation_layer:
@@ -134,8 +147,19 @@ local_costmap:
       publish_frequency: 2.0
       footprint: '[[0.134, 0.141], [0.134, -0.141], [-0.166, -0.141], [-0.166, 0.141]]'
       plugins:
+      - visibility
       - obstacle_layer
       - inflation_layer
+      visibility:
+        plugin: nav2_costmap_2d::ObstacleLayer
+        observation_sources: scan
+        scan:
+          topic: /scan
+          data_type: LaserScan
+          max_obstacle_height: 0.2
+          marking: false
+          clearing: true
+          raytrace_max_range: 0.65
       obstacle_layer:
         plugin: nav2_costmap_2d::ObstacleLayer
         observation_sources: scan floor
@@ -146,6 +170,7 @@ local_costmap:
           max_obstacle_height: 0.05
           marking: false
           clearing: true
+          raytrace_min_range: 0.65
           raytrace_max_range: 4.25
         scan:
           topic: /scan
@@ -154,6 +179,7 @@ local_costmap:
           marking: true
           clearing: true
           obstacle_max_range: 4.0
+          raytrace_min_range: 0.65
           raytrace_max_range: 4.25
           expected_update_rate: 0.5
       inflation_layer:
