@@ -243,3 +243,318 @@ no reachable stand-off. All 154 forecast directives held position.
 Coverage was 154/155, median error 0.899 m and maximum 0.900 m.
 The robot traveled 0.065 m during loss and timed out without contact.
 The failure was downstream of planning.
+
+## 4. Integrated results
+
+All eight controlled trials and three physical controls used
+`2ab50649952dd73ad8fdc84b905866fe66469f80` with empty source diffs.
+Each condition ran once. All controlled outages met their fixture
+requirements. No controlled run recorded a contact.
+
+### Before and after
+
+Travel and errors are in metres. A dash means no estimate. The two
+scan rows compare against the original camera-only control, so they
+include a change of sensing. The full, camera-only and live rows
+compare like configurations. The baseline report remains unchanged.
+
+| Map | Bends | Baseline → final recovery | Travel | Median forecast error | Final max | Baseline → final coverage |
+|---|---:|---|---|---|---:|---|
+| Full | 1 | Pass → pass | 1.637 → 1.891 | 0.106 → 0.038 | 0.441 | 124/126 → 139/139 |
+| Full | 2 | Pass → pass | 1.403 → 0.846 | 0.620 → 0.529 | 1.271 | 114/115 → 115/115 |
+| Camera | 1 | Fail → fail | <0.001 → <0.001 | — → — | — | 0/155 → 0/155 |
+| Camera | 2 | Fail → fail | <0.001 → <0.001 | — → — | — | 0/133 → 0/129 |
+| Initial scan | 1 | Fail → fail | <0.001 → 1.111 | — → 1.156 | 1.166 | 0/155 → 155/155 |
+| Initial scan | 2 | Fail → pass | <0.001 → 1.028 | — → 0.703 | 1.235 | 0/133 → 116/116 |
+| Live | 1 | Fail → fail | 0.327 → 1.140 | — → 0.706 | 0.820 | 0/155 → 139/155 |
+| Live | 2 | Pass → pass | 0.321 → 0.297 | — → — | — | 0/122 → 0/118 |
+
+| Map / bends | Last / fresh / Follow s | Latency s | Expired | Under prediction m | Forecast reports | Requests / distinct / validated | Views | Navigation cancellations | Stand-off error m |
+|---|---|---:|---|---:|---:|---|---:|---:|---:|
+| Full 1 | 2.340 / 16.824 / 16.900 | 14.560 | No | 1.770 | 195 | 1 / 1 / 1 | 0 | 9 | 0.793 |
+| Full 2 | 2.380 / 14.416 / 14.540 | 12.160 | No | 0.706 | 161 | 1 / 1 / 1 | 0 | 11 | 1.047 |
+| Camera 1 | 2.352 / — / — | — | Yes | 0 | 0 | 0 / 0 / 0 | 0 | 0 | 1.996 |
+| Camera 2 | 2.332 / 15.796 / — | — | No | 0 | 0 | 0 / 0 / 0 | 0 | 0 | 1.887 |
+| Initial scan 1 | 2.332 / — / — | — | Yes | 1.042 | 216 | 3 / 1 / 3 | 0 | 2 | 0.874 |
+| Initial scan 2 | 2.352 / 14.456 / 14.580 | 12.228 | No | 0.897 | 162 | 12 / 8 / 12 | 0 | 7 | 0.938 |
+| Live 1 | 2.340 / — / — | — | Yes | 0.777 | 156 | 15 / 15 / 15 | 1 | 10 | 0.802 |
+| Live 2 | 2.388 / 14.764 / 14.880 | 12.492 | No | 0 | 0 | 0 / 0 / 0 | 2 | 4 | 1.418 |
+
+![Final grids and trajectories through the end of each loss](results/final-comparison.png)
+
+Each panel stops at fresh return or the deadline. The background is
+the available map at that time. The red target track is independent
+evaluation truth. The dashed line is the last accepted target path.
+Earlier estimates can differ as the map changes. White is known
+floor. For the six original trials see the
+[baseline snapshots](predictive_map_comparison.md).
+
+### Map availability
+
+| Map / bends | Initial reach | Revisions | New free | Median Home lag s | Compatible cost updates / median lag s |
+|---|---:|---:|---:|---:|---|
+| Full 1 / 2 | 1607 / 2087 | 1 each | 0 | — | — |
+| Camera 1 / 2 | 0 / 0 | 1 each | 0 | — | — |
+| Initial scan 1 | 1147 | 37 | 76 | 0.240 | 8 / 0.540 |
+| Initial scan 2 | 1186 | 55 | 546 | 0.240 | 12 / 0.580 |
+| Live 1 | 682 | 19 | 309 | 0.200 | 9 / 0.560 |
+| Live 2 | 702 | 23 | 756 | 0.280 | 12 / 0.600 |
+
+Home received matching masked grids in both partial modes. The
+recorded partial maps retained prior observations. No cell still
+unknown at the end appeared free on the costmap. Both initial-scan
+runs acquired ID 0, started Follow at 0.060 and 0.080 s respectively
+and traveled about 0.042 m before loss. Between loss and its end,
+free cells increased from 1157 to 1223 and from 1202 to 1598.
+The larger full-trial counts include travel after return.
+
+![Camera-only and connected double bend at capture and return](results/growth-comparison.png)
+
+### What passed
+
+- **Full.** Both recovered with validated travel. The first turn
+  appeared at 2.900 and 2.940 s before crossings at 6.982 and
+  7.024 s. The second turn failed the geometry test even on a
+  complete map. Double-bend maximum error increased from 1.235 to
+  1.271 m despite lower median error. Single recovery took 1.368 s
+  longer than the baseline. Double travel decreased by 0.557 m.
+- **Growing ideal.** The camera-only robot stayed disconnected.
+  Adding the initial scan enabled forecasts and motion in both cases.
+  In the single, the chosen frontier led south while the cube went
+  north. The endpoint exhausted, the navigation goal retired and the
+  robot held. In the double, a path showed the first turn at 3.190 s
+  before the 6.984 s crossing. The first vertex was already mapped.
+  The second remained unknown at return. The robot entered the two
+  outgoing legs only at 19.260 and 23.500 s, after reacquisition.
+  The previously hidden bend criterion remains unmet.
+- **Live.** The single had a missing interval from 2.840 to 4.440 s.
+  All 15 requests returned distinct validated paths. A turn qualified
+  at 4.460 s before 6.980 s. Later revisions shortened the prediction
+  and the final reachable stand-off did not restore sight of ID 0.
+  Two requests can share a grid stamp when localization changes.
+  The double used two observation goals, then held with unknown
+  continuation. The return had no forecast. These runs show no
+  successful prediction-based live recovery. No issued target path
+  was rejected. A rejected or retired robot goal is counted separately
+  from an unsafe target path.
+
+### Physical occlusion
+
+The original MuJoCo walls interrupted detection without any relay
+outage. All three fixtures were valid. Each expired at least once
+and failed its overall gate. All had zero contacts, zero target
+requests and zero validated forecast reports. No forecast errors
+can be computed.
+
+| Scenario | Loss | Last / fresh / Follow s | Travel m | Trial coverage | Result |
+|---|---:|---|---:|---|---|
+| partitioned | 1 | 0.940 / 13.724 / 13.860 | 2.223 | 0/277 | Observation recovery in 12.920 s |
+| partitioned | 2 | 14.744 / — / — | 0.110 | same trial | Blocked, expired |
+| late_partition | 1 | 2.436 / — / — | 2.342 | 0/155 | Observation only, expired |
+| single_bend | 1 | 0.844 / 7.712 / — | 0.018 | 0/218 | Brief return, no Follow |
+| single_bend | 2 | 8.120 / — / — | <0.001 | same trial | Unknown, expired |
+
+![First physical loss in each fixture](results/physical-comparison.png)
+
+In partitioned, both vertices became known at 15.380 s, after the
+first return. In late_partition they became known at 18.320 and
+18.020 s, long after the target turned and just before expiry.
+Both trials used six observation poses. In single_bend the map
+never grew, and no viewpoint was selected. The physical run shell
+reported interruption on shutdown. All three validators wrote complete
+samples, outcomes, summaries and reports. An attempted single_bend
+restart refused the existing output directory before launching.
+
+### Limits and next step
+
+The old rejection loop and secondary costmap dependency are removed
+from target planning. Neither change supplies missing geometry. The
+blocked start in the recent replay was a clearance problem. The
+13 baseline unsafe returns were a passage mismatch. The physical
+failures arose before a supported target path was available. There
+was no observed rejection for an obsolete target result in the final
+matrix. Motion estimation was sufficient to issue forecasts in the
+connected runs, but projecting speed along the wrong frontier can
+sustain a large error in every bin. The measurements do not separate
+velocity error from route error.
+
+On the six unchanged configurations, recovery stayed at 3/6. With
+the scan replacing camera-only, it reached 4/6. The added sensor is
+an experimental assumption. The complete eight-run matrix includes
+both partial configurations and passed 4/8. One run per condition
+and the varying live results preclude a reliability claim.
+
+Keep #289 open. First compare candidate viewing directions at the
+last safe stand-off by how much unseen passage they expose. Test
+whether that brings a previously hidden vertex into the map before
+return, with the same clearance and deadline. Then evaluate turn
+geometry and repeated physical losses across several runs. Progress
+through consecutive hidden bends has yet to be demonstrated.
+
+### Quality checks
+
+The development container built all four packages. All 1,608 pytest
+tests passed. Colcon reported 1,406 checks, zero failures, errors or
+skips. The result scanner encountered the pre-existing dangling
+`build/robocell_sim/launch/follow_slam.launch.xml` symlink. Rescanning
+only this run's CTest and xUnit outputs returned the same count
+without a warning. All five EO checks passed with the read-only
+pytest-eo 0.7.0 environment from the integration checkout.
+
+```bash
+docker compose run --rm -T -e ROS_DOMAIN_ID=91 dev bash -ec '
+  source install/setup.bash
+  export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
+  python -m colcon test --packages-up-to robocell_sim
+  python -m colcon test-result --verbose
+  python -m pytest src docs -q --tb=short
+'
+docker compose run --rm -T \
+  -v /home/raul/code/robocell-integration-276-285/.venv-eo:/ws/.venv-eo:ro \
+  dev bash -ec '
+  source install/setup.bash
+  export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
+  export MYPYPATH=/ws/typings
+  .venv-eo/bin/python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 \
+    -o python_files= -q --tb=short
+'
+```
+
+## Reproduction
+
+The first, second and third implementation commits are
+[39d4999](https://github.com/RaulIQ/robocell/commit/39d49993c8c5e213ce334806ea0a2b26f40ff9a3),
+[b3ab926](https://github.com/RaulIQ/robocell/commit/b3ab92695082c7de82f2efbdd181b27490142015)
+and [2ab5064](https://github.com/RaulIQ/robocell/commit/2ab50649952dd73ad8fdc84b905866fe66469f80).
+Use the last for the integrated matrix. A fresh launch and database
+per call isolate trials. In the first two commits run only the
+corresponding modes. The original, superseded `part2` version is
+preserved as `source.diff` against the first commit in its local run
+directories. Never reuse an evidence directory.
+
+```bash
+docker compose run --rm -T -e ROS_DOMAIN_ID=89 dev bash -ec '
+  python -m colcon build --packages-up-to robocell_sim
+  source install/setup.bash
+  export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
+  root=$(mktemp -d log/289-repeat.XXXXXX)
+  echo "$root"
+  for mode in full partial connected live
+  do
+    flags=()
+    case "$mode" in
+      full) flags=(--full-map) ;;
+      partial) flags=(--partial-map) ;;
+      connected) flags=(--partial-map --initial-scan) ;;
+    esac
+    for scenario in single_bend_outage double_bend_outage
+    do
+      python -m docs.following.validate --scenario "$scenario" --predictive \
+        "${flags[@]}" --seed 284 --domain 89 \
+        --output "$root/final/$mode/$scenario" || echo "Check $mode $scenario"
+    done
+  done
+  for scenario in partitioned late_partition single_bend
+  do
+    python -m docs.following.validate --scenario "$scenario" --predictive \
+      --seed 284 --domain 89 --output "$root/physical/live/$scenario" \
+      || echo "Check $scenario"
+  done
+  python -m docs.following.map_comparison "$root/final"
+  python - "$root" <<"PY"
+import sys
+from pathlib import Path
+from docs.following.comparison import metrics
+from docs.following.map_comparison import plot
+from docs.following.scenarios import (
+    double_bend_outage, late_partition, single_bend, single_bend_outage, trials
+)
+cases = (*trials(), single_bend(), late_partition(), single_bend_outage(), double_bend_outage())
+root = Path(sys.argv[1])
+for file in sorted(root.rglob("outcome.json")):
+    folder = file.parent
+    scenario = next(s for s in cases if s.name == folder.name)
+    print(folder, metrics(scenario, folder))
+    if folder.parts[-3] == "connected":
+        plot(folder, scenario, root / f"connected-{folder.name}.png")
+PY
+'
+```
+
+The controlled trials retain [the original protocol](protocol.md) and
+[baseline fixtures](predictive_map_comparison.md). Seed 284, robot,
+camera, speeds and trajectories are unchanged. The relay withholds
+ID 0 captures from 2.4 s until 10.4 or 14.4 s. The camera still maps.
+The physical trials have no delivery mask. Static grids use wheel and
+gyro odometry. Live uses the standard SLAM and visual fusion profile.
+The deadline is 16 s from the capture. The stand-off is 1 m.
+Only offline evaluation uses the recorded target truth.
+
+### Evidence and scoring
+
+The [measurements](results/measurements.csv) cover every stage.
+[Intervals](results/intervals.csv) contain missing forecast windows
+and the times of distinct grid changes, Home receipts and costmap
+publications. `path_revisions` counts distinct source stamps on
+forecast reports where recorded. Republishing unchanged geometry
+can advance the stamp. For multiple losses, coverage, errors,
+expiration count, cancellations and map counts are trial totals
+repeated on each row. Travel and timestamps refer to each loss. Times are seconds relative to scenario start. A dash
+or empty field means unavailable. Raw traces and auxiliary analysis
+scripts remain local under `log/289/improvements/`. Each run lives at
+`<stage>/<mode>/<scenario>/<scenario>/`, with revision and source
+diff in its parent. The historical inputs remain under
+`log/289/comparison/` and `log/289/0a04745/`.
+
+In the original workspace the following commands replay the stored
+inputs, including the additional initial-scan mode. The local scripts
+read the original recordings and write only derived files under
+`improvements`. The isolated NavFn actions use a separate ROS domain.
+
+```bash
+docker compose run --rm -T -e ROS_DOMAIN_ID=94 dev bash -ec '
+  source install/setup.bash
+  export PYTHONPATH="/ws:/ws/src/robocell_sim:$PYTHONPATH"
+  r=log/289/improvements
+  python "$r/replay.py"
+  python "$r/sync.py"
+  python "$r/figure.py"
+  for stage in part1 part2 aim sync final physical
+  do
+    python "$r/stats.py" "$r/$stage"
+    python "$r/timings.py" "$r/$stage"
+  done
+  python "$r/tables.py"
+  python "$r/intervals.py" part1 part2 aim sync final physical
+  python "$r/panels.py" final growth physical
+'
+```
+
+- [Comparison](comparison.py) aligns the forecast with odometry and
+  robot truth, measures the last estimate per complete bin, and tests
+  two directed legs within 35 cm of the vertex. A prediction at an
+  exhausted endpoint still counts for coverage. The median absolute
+  error in along-route separation measures following distance.
+- Travel sums adjacent robot samples from capture until fresh return
+  or expiry. The prediction subset counts segments starting between
+  consecutive recovery reports at most 250 ms apart while the earlier
+  directive contained a forecast and requested travel. This proxy can
+  include coasting and excludes movement under observation commands.
+- Requests count unique owner, capture and sequence tuples. Validated
+  paths count successful tickets. Forecasts count reports. Distinct
+  paths compare complete coordinate sequences. Views count distinct
+  observation goals. Cancellations count terminal navigation UUIDs
+  with status 5 over the whole run, including ordinary Follow.
+- Connectivity counts the first four-connected free component at
+  spawn. Map revisions are distinct geometry and data combinations.
+  New free cells are the union of free centres beyond the first grid,
+  rounded to half-cell coordinates in the map frame. A live origin
+  correction can change that count.
+- For each distinct change after startup we match the source stamp
+  at Home, then the first subsequent published costmap compatible
+  with Home dimensions, origin, resolution and lethal cells. A match
+  also requires no hidden cell becoming free and no free cell becoming
+  unknown. Lag is measured between recorder receipts. Coalesced changes
+  can be missed and inflation can hide differences. These observable
+  delays do not identify the internal processing time. Static maps
+  have no post-start change to match.
