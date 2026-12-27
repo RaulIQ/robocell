@@ -257,3 +257,48 @@ first three layouts predate the final validation rules. Rerunning the
 commands above with the current evaluator applies the audited rules
 to new observations. These baseline runs establish the controls and
 cannot demonstrate a comparative improvement.
+
+## Screen contacts in [#276](https://github.com/RaulIQ/robocell/issues/276)
+
+For [#288](https://github.com/RaulIQ/robocell/issues/288), repeat the
+[paired commands](paired.sh) for `offset_hidden`, `scan_return` and
+`scan_late` with seed 284 and a fresh map per run. Record
+`/local_costmap/costmap` separately. Subtract the `start` time in
+`navigation.jsonl` from the grid header stamp to match `samples.csv`.
+
+On `b911ee2`, default `scan_late` recorded 25 screen notifications.
+At the first event (27.80 s), Nav2 was executing Search goal
+`1a8c05b7e3e84c4d880e2c1dfd82b4d5` toward (1.804, 0.266) in odometry.
+The robot was travelling at 0.184 m/s with a 0.22 m/s command.
+The 27.15 s local grid had no lethal cell at the screen. The other
+two baseline runs recorded zero contacts.
+
+Starting clearing rays at 0.45 m still erased the near edge in
+`offset_hidden`. At the first contact (9.70 s), Search had taken
+over from trail Follow.
+The command was zero but the robot was still moving at 0.218 m/s.
+The first occupied screen cell along x shifted from 0.975 to 1.175 m.
+
+The D415 clips depth along its optical axis. At the horizontal edge
+of the image, the 0.45 m cutoff is 0.536 m along the ray. Allowing
+one cell diagonal for grid rounding and rounding up to 5 cm gives
+0.65 m. Both rolling costmaps now protect obstacle hits inside this
+range from scan and floor clearing. A separate clearing-only layer
+connects the starting footprint to visible space without deleting hits.
+A moving obstacle can leave a stale mark until it can be cleared again.
+In a separate `loss_recovery` run with seed 174 the robot resumed
+motion after 2.946 s, just inside the 3 s limit.
+
+With the new settings, the default `scan_late` grid still showed five
+screen cells at 27.92 s. All six runs had zero contact notifications.
+The other acceptance checks remain in force.
+
+| Scenario | Search verdict | Predictive verdict |
+| --- | --- | --- |
+| offset_hidden | Failed, no passive stop | Invalid, missed the intended loss |
+| scan_return | Failed, no recovery during Spin | Failed, no recovery during Spin |
+| scan_late | Failed, no passive stop | Failed, no passive stop |
+
+The six local traces and `pairs.csv` are under `log/paired-final-288/`
+in the 288 worktree. This check covers the three reported cases once
+per mode. It cannot establish a collision rate.
