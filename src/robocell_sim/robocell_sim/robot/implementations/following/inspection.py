@@ -27,6 +27,7 @@ _MAXIMUM = 3.0
 _SAMPLES = 3
 _SPAN = 0.1
 _STEP = 0.60
+_JITTER = 0.01
 
 
 @final
@@ -71,9 +72,15 @@ class _Vantage:
         spacing, cell = scene[0][2], scene[1][2]
         distance, last, rotate = self._limit
         floor = Floor(*scene[0][:2])
-        x, y = robot
-        yaw = atan2(last[1] - y, last[0] - x)
+        yaw = atan2(last[1] - robot[1], last[0] - robot[0])
         prior = self._travel[1]
+        pivot = (
+            prior[0]
+            if prior
+            and dist(prior[0], robot) < _JITTER
+            and cell(prior[0]) == cell(robot)
+            else robot
+        )
         options = (
             *(
                 (prior[0],)
@@ -83,14 +90,14 @@ class _Vantage:
                 and dist(prior[0], robot) <= _STEP
                 else ()
             ),
-            robot,
+            pivot,
             *(
-                (x + step * cos(yaw), y + step * sin(yaw))
+                (robot[0] + step * cos(yaw), robot[1] + step * sin(yaw))
                 for step in (0.30, 0.60)
                 if step < dist(robot, last)
             ),
         )
-        for point in (robot,) if rotate else options:
+        for point in (pivot,) if rotate else options:
             if (
                 dist(point, last) >= distance
                 and all(dist(point, p) > _SEPARATION for p in self._travel[2])
