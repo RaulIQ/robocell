@@ -151,13 +151,14 @@ class _Snapshot:
     _track: Track
 
     def __call__(self, poses: _Pose | tuple[()]) -> Snapshot | tuple[()]:
-        if not poses:
+        if not poses or not Mapped(self._grid, poses[0]).aligned():
             return ()
         frame, base = poses
         robot = base.forward((0.0, 0.0))
         info = self._grid.info
         origin = info.origin.position
-        route = Mapped(self._grid, frame).resolve(self._track[0], robot)
+        mapped = Mapped(self._grid, frame)
+        route = mapped.resolve(self._track[0], robot)
         return (
             (
                 (

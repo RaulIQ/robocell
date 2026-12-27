@@ -233,3 +233,63 @@ def test_small_pose_changes_cannot_oscillate_across_a_braking_boundary(
         equal_to(["travel", "hold", "hold", "travel"]),
         "Position jitter did not leave the braking stop latched",
     )
+
+
+def gap(label: int) -> Snapshot:
+    """Face away from an unfinished strip of known floor."""
+    scene, robot, _ = snapshot(64)
+    tip, border = 53, 12
+    cells = tuple(
+        label if i % 65 >= tip or i // 65 == border else value
+        for i, value in enumerate(scene[0][0])
+    )
+    return (
+        (
+            (cells, *scene[0][1:]),
+            (lambda p: (p[1], 0.90), *scene[1][1:3], (2.35, 0.90)),
+            ("unknown", (), frozenset()),
+        ),
+        robot,
+        lambda p: (p[1] - 0.90, 1.65 - p[0]),
+    )
+
+
+@pytest.mark.parametrize(("label", "action"), [(-1, "travel"), (100, "hold")])
+def test_only_an_open_gap_warrants_a_turn(label: int, action: str) -> None:
+    """Rotate on clear floor without entering an unverified cell."""
+    state, _ = inspect(50)
+    mapping = gap(label)
+    _, decision = update(state, mapping)
+    limit = 0.35
+    goal = decision[2]
+    assert_that(
+        (
+            decision[1],
+            bool(goal and goal[0] == mapping[1] and abs(goal[1]) < limit),
+            decision[3],
+        ),
+        equal_to((action, label == -1, ())),
+        "An unfinished corridor did not receive a safe stationary view",
+    )
+
+
+def test_a_turn_cannot_outlive_the_capture_budget() -> None:
+    """Leave no time to rotate toward the opening."""
+    (_, status, version, travel), _ = inspect(50)
+    episode = (b"F" * 16, 1_100_000_000, 10_400_000_001)
+    _, decision = update((episode, status, version, travel), gap(-1))
+    assert_that(
+        decision[1], equal_to("hold"), "An impossible turn did not stop"
+    )
+
+
+def test_a_completed_turn_cannot_repeat_at_the_same_position() -> None:
+    """Retire the known side of this opening after one attempt."""
+    state, _ = inspect(50)
+    mapping = gap(-1)
+    active, _ = update(state, mapping)
+    retired = Recovery(active).reject(10_500_000_000, mapping[1])
+    _, decision = update(retired, mapping)
+    assert_that(
+        decision[1], equal_to("hold"), "The completed view did not stay retired"
+    )

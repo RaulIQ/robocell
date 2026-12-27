@@ -120,3 +120,47 @@ Live double resumed by observation at 14.52 with no paths. The change
 can prevent one retreat but does not create missing space or guarantee
 that the target stays within the forecast. Different map histories
 prevent attributing the full change in error to retention.
+
+## 3. Active observation in the absence of a route
+
+Keep the existing Lookout selection, including its shared view of
+multiple incomplete openings. Only a moving track with insufficient
+geometry, no selected view and no braking veto reaches Inspection.
+An invalid grid now fails at the snapshot boundary. Two credible
+arms still go directly to the existing scan reservation. A scan
+request waits for outstanding work to finish and cannot repeat in
+the waiting state.
+
+Inspection uses the existing 6 m flood (at most 12,000 cells).
+Take reachable boundary cells within 1.5 m of the last sighting,
+inside the forward 45° half-cone of the observed approach, adjacent
+to unknown space in the grid. Require at least 0.10 m of direction
+evidence. Sort by cell coordinates, stride by ceil(n/24), and aim
+at the first, middle or last boundary cell. Test the current pose,
+steps of 0.30 and 0.60 m toward the sighting and a nearby prior
+goal on the approach (at most 0.10 m extra via that point).
+Require the existing 0.19 m clearance square, known direct ray,
+stand-off and exclusion of retired positions within 0.20 m.
+Nav2 still executes the pose including rotation in place.
+
+Score a pose by N/(1 + T), with T = distance/0.26 + |wrapped turn|/1.5
+in seconds. Require T below the remaining budget and either 0.20 m
+of translation or 0.25 rad of rotation. These are nominal costs,
+not a promise of arrival. N counts at least three sampled edges
+0.55–3 m from the base visible through known space from the displaced
+depth camera, using the existing horizontal half-angle
+atan(16 tan(20°)/9). This measures possible exposure of a boundary.
+It cannot know whether an unseen wall lies immediately behind it.
+The 2D test omits height and uses cell-centre rays. Equal scores
+keep the first candidate. The original cancellation, retirement,
+freshness and deadline checks still govern every command.
+
+On the observation-stage launches, the new survey fallback was
+never dispatched. Single bend had no clearance square at the robot
+(cell 10,16) and gained no relevant bins. Partitioned used seven
+existing poses, gained 67 bins and missed recovery. Double resumed
+by the original view at 14.76 s, gained 242 bins and never mapped
+the second vertex during loss. No earlier exposure was demonstrated.
+Unit tests isolate a useful turn, a closed wall, retirement and
+insufficient time. They establish feasibility under controlled
+visibility, not a benefit in these three trials.

@@ -10,6 +10,7 @@ from robocell_sim.robot.implementations.following.continuation import (
     Continuation,
 )
 from robocell_sim.robot.implementations.following.floor import Floor
+from robocell_sim.robot.implementations.following.inspection import Inspection
 from robocell_sim.robot.implementations.following.lookout import Lookout
 from robocell_sim.robot.implementations.following.motion import Motion
 from robocell_sim.robot.implementations.following.settled import Settled
@@ -183,10 +184,12 @@ class _Step(_Transition):
         renewed = self.renew(version, scene)
         reason, points, _ = scene[2]
         release = _CHANGE if version[3][1] == "braking" else 0.0
-        if points and Braking(mapping, release)():
+        if (points or reason == "unknown") and Braking(mapping, release)():
             reason, points = "braking", ()
         if not points or not motion:
-            return self.hold(renewed, reason)
+            return _Survey(mapping, self._travel, self._timing, track)(
+                self.hold(renewed, reason)
+            )
         choice = _Choice(
             renewed[1] or scene,
             robot,
@@ -596,3 +599,33 @@ class _Reach(_Reachable):
         if mode not in {"observation", "shared"}:
             area = Lookout(floor, spacing, cell(self._robot)).reached()
         return Waypoint(area, spacing).fits(cell(point), ceil(0.19 / spacing))
+
+
+@final
+@dataclass(frozen=True)
+class _Survey:
+    """Replace an information hold only with a feasible local view."""
+
+    _mapping: Snapshot
+    _travel: Travel
+    _timing: tuple[int, float]
+    _track: Track
+
+    def __call__(
+        self, fallback: tuple[Loss, Decision]
+    ) -> tuple[Loss, Decision]:
+        (episode, status, version, _), decision = fallback
+        now, distance = self._timing
+        if decision[0] == "unknown":
+            goal = Inspection(
+                self._mapping, self._travel, distance, (episode[2] - now) / 1e9
+            )(Motion(self._track[0]).continuous()[0][1])
+            if goal:
+                stamp = self._travel[0] if self._travel[1] == goal else now
+                return (
+                    episode,
+                    status,
+                    version,
+                    (stamp, goal, self._travel[2]),
+                ), ("survey", "travel", goal, ())
+        return fallback
