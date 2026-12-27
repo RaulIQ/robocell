@@ -95,3 +95,28 @@ partitioned capture remained unknown during the first loss, and the
 second was blocked. Single bend had no observation candidates on
 its only grid. Observation alone recovered one partitioned loss.
 None of these trials supports a claim of predictive cornering.
+
+## 2. Retaining a verified continuation
+
+On a new grid, keep the existing identical-choice fast path. For a
+sole passage on both snapshots, consider a retreat only if the new
+waypoint is at least 0.20 m from the old endpoint but within 0.20 m
+of a prior sample. Require equal resolution, the same capture cell
+on the new grid and yaw correction below 0.01 rad. Anchor the first
+point at the transformed capture and check every segment against
+the new admitted area and clearance. Otherwise replan as usual.
+A new capture starts its own episode. This is deliberately weaker
+than a monotone distance constraint. A different arm, extension,
+ambiguous choice or failed validation cannot reuse this shortcut.
+Incremental splicing would need a second join and clearance check
+and a global waypoint penalty would affect unrelated choices.
+
+The recorded pair at 8.57 and 9.38 now retains the leg in replay.
+Replacing one traversed cell with unknown or occupied space invalidates
+it. In one new launch per outage (retention rows in the stage CSV),
+live single still timed out. There were four validated routes, no
+withdrawal after 9.38, median error 0.443 m and 36/155 moving bins.
+Live double resumed by observation at 14.52 with no paths. The change
+can prevent one retreat but does not create missing space or guarantee
+that the target stays within the forecast. Different map histories
+prevent attributing the full change in error to retention.

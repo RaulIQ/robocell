@@ -1,6 +1,9 @@
 """Replanning through successive extensions of the observed map."""
 
+import base64
 import json
+import zlib
+from array import array
 from dataclasses import dataclass, field
 from functools import partial
 from math import atan2, dist, pi
@@ -14,6 +17,7 @@ from nav2_msgs.action import ComputePathToPose
 from rclpy.task import Future
 from rclpy.time import Time
 from robocell_sim.robot.interfaces.searching import Track
+from robocell_sim.ros.implementations.pose.admitted import Admitted
 from robocell_sim.ros.implementations.pose.navfn import NavFn
 from robocell_sim.ros.implementations.pose.planar import Planar
 from robocell_sim.ros.implementations.pose.predictive import Predictive
@@ -773,4 +777,60 @@ def test_a_distant_change_cannot_retry_a_rejected_passage() -> None:
         len(requests),
         equal_to(1),
         "The disconnected passage did not wait for relevant evidence",
+    )
+
+
+def expansion() -> tuple[OccupancyGrid, OccupancyGrid]:
+    """Restore the live single-bend grids at 8.560 and 9.380 seconds."""
+    before = archived(
+        "eJzt1gEKgCAMheEd1vtfYaESUqK+zVcU7CdKqD4WRKQaRRErEWnrvJVdOWFT"
+        "auU20XNZD2Kw8sXJ0HoktBFlhoaUQxpQHul5iviALuyFl8FhTSgESyhlG2xO"
+        "mbAVZcDWFGwBFGohFGhBlPZfQDcFTeqmestPddYGddf2qAu2STGnUiLVNAal"
+        "REqJVPknIVH5P+eLVBT9qQN3mO+/"
+    )
+    after = archived(
+        "eJzt1gEKgCAMhWEP2/2v8EIjtEzdmysM9hMhRR8LJAI8z7MqhJDX8UindINT"
+        "jtJjAecyX2ekjWg8krQWRUNNSiE1KI30PmX4girsg82gsDoUi3UpzupTFDai"
+        "CGxMiS0BJbUklNASUai/gGpKNKiWesD0VGVNUHdsirpi61Ao9sUsVYxmQcGQ"
+        "giEFQyr+56xIYVHK8/7TDm5jftA="
+    )
+    return before, after
+
+
+def archived(encoded: str) -> OccupancyGrid:
+    """Restore the shared transform and five-centimetre cells."""
+    message = grid(
+        tuple(array("b", zlib.decompress(base64.b64decode(encoded)))), 75
+    )
+    message.info.resolution = 0.05
+    message.info.origin.position.x = -0.5249999761581421
+    message.info.origin.position.y = -0.9249998331069946
+    return message
+
+
+@pytest.mark.parametrize("label", [0, -1, 100])
+def test_an_outgoing_path_survives_only_while_still_safe(label: int) -> None:
+    """Only explicit loss of support invalidates the old endpoint."""
+    before, after = expansion()
+    after.data[31 * 75 + 58] = label
+    reports: list[String] = []
+    prediction = prediction_with(Admitted(), reports, [], 1.0)
+    frame = Transform()
+    frame.translation.y = -0.457
+    for i, message in enumerate((before, after)):
+        prediction.update(
+            7_000_000_000 + i * 800_000_000,
+            (b"A" * 16, history()),
+            message,
+            (Planar(frame), base((1.0, 0.15))),
+        )
+    first, second = (json.loads(e.data) for e in reports[-2:])
+    assert_that(
+        (
+            round(first["path"][-1][1], 2),
+            second["path"] == first["path"],
+            second["deadline_ns"],
+        ),
+        equal_to((0.65, label == 0, 17_000_000_000)),
+        "The endpoint did not follow the updated passage clearance",
     )

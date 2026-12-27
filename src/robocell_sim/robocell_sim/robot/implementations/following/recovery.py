@@ -230,17 +230,23 @@ class _Step(_Transition):
             and previous[2] == scene[2]
         ):
             return version
-        keep = aligned and previous and _Retained(plan)(previous, scene)
-        if keep and previous:
+        if aligned and previous and _Retained(plan)(previous, scene):
             scene = scene[0], previous[1], scene[2]
+        elif previous and (path := _Continuation(plan)(previous, scene)):
+            plan = path, "planned"
         else:
             self._plans.cancel()
-        number = ticket[2] if ticket else 0
+            plan = (), "new"
         return (
             revision + 1,
             scene,
-            (self._episode[0], self._episode[1], number, revision + 1),
-            plan if keep else ((), "new"),
+            (
+                self._episode[0],
+                self._episode[1],
+                ticket[2] if ticket else 0,
+                revision + 1,
+            ),
+            plan,
         )
 
     @override
@@ -305,6 +311,53 @@ class _Aligned:
             and abs(remainder(yaw - angle, tau)) < _CHANGE
             and dist(start, last) < _CHANGE
             and (not choice[1] or source(start) == cell(last))
+        )
+
+
+@final
+@dataclass(frozen=True)
+class _Continuation:
+    """Preserve a verified outgoing leg when its waypoint retreats."""
+
+    _plan: Plan
+
+    def __call__(self, previous: Scene, current: Scene) -> Trail:
+        path, reason = self._plan
+        mode, points, _ = current[2]
+        if (
+            reason != "planned"
+            or not path
+            or not points
+            or (mode, previous[2][0]) != ("passage", "passage")
+            or previous[0][2] != current[0][2]
+        ):
+            return ()
+        _, _, cell, last = current[1]
+        anchored = (last, *path[1:])
+        return (
+            anchored
+            if (
+                cell(path[0]) == cell(last)
+                and abs(remainder(previous[1][1] - current[1][1], tau))
+                < _CHANGE
+                and _Retreat(points[0])(path)
+                and _Space(current)().contains(anchored)
+            )
+            else ()
+        )
+
+
+@final
+@dataclass(frozen=True)
+class _Retreat:
+    """Distinguish a return to the existing track from a new extension."""
+
+    _point: Point
+
+    def __call__(self, path: Trail) -> bool:
+        separation = 0.20
+        return dist(self._point, path[-1]) >= separation and any(
+            dist(self._point, p) < separation for p in path[:-1]
         )
 
 
