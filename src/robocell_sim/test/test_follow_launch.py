@@ -279,7 +279,13 @@ def test_follow_uses_rolling_windows_in_odometry() -> None:
             for name in ("global_costmap", "local_costmap")
         ],
         equal_to(
-            [("odom", True, ["visibility", "obstacle_layer", "inflation_layer"])]
+            [
+                (
+                    "odom",
+                    True,
+                    ["visibility", "obstacle_layer", "inflation_layer"],
+                )
+            ]
             * 2
         ),
         "following did not use rolling costmaps independent of a static map",
@@ -654,23 +660,29 @@ def test_cube_follow_requests_native_rgb_resolution() -> None:
     )
 
 
+def blind_zone(root: Path, cell: float) -> float:
+    """Cover the outer depth ray and one cell diagonal of grid rounding."""
+    scan = ElementTree.parse(root / "launch/depth_scan.launch.xml")
+    depth = float(
+        scan.findall(".//param[@name='range_min']")[0].attrib["value"]
+    )
+    camera = ElementTree.parse(root / "models/waffle_pi/waffle_pi.xml").findall(
+        ".//camera[@name='camera_depth']"
+    )[0]
+    width, height = map(int, camera.attrib["resolution"].split())
+    side = width / height * tan(radians(float(camera.attrib["fovy"])) / 2)
+    return ceil(hypot(depth, depth * side) / cell + hypot(1, 1)) * cell
+
+
 @pytest.mark.parametrize("name", ["global_costmap", "local_costmap"])
 def test_clearing_rays_preserve_hits_inside_the_depth_blind_zone(
     name: str,
 ) -> None:
-    """Cover the outer depth ray and one cell diagonal of grid rounding."""
+    """The visibility layer clears up to the obstacle layer's near limit."""
     root = Path(__file__).parents[1]
     config = yaml.safe_load((root / "config/follow.yaml").read_text())
     grid = config[name][name]["ros__parameters"]
-    scan = ElementTree.parse(root / "launch/depth_scan.launch.xml")
-    depth = float(scan.findall(".//param[@name='range_min']")[0].attrib["value"])
-    camera = ElementTree.parse(
-        root / "models/waffle_pi/waffle_pi.xml"
-    ).findall(".//camera[@name='camera_depth']")[0]
-    width, height = map(int, camera.attrib["resolution"].split())
-    side = width / height * tan(radians(float(camera.attrib["fovy"])) / 2)
-    cell = grid["resolution"]
-    radius = ceil(hypot(depth, depth * side) / cell + hypot(1, 1)) * cell
+    radius = blind_zone(root, grid["resolution"])
     rays = grid["visibility"]["scan"]
     assert_that(
         (
