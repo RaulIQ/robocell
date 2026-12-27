@@ -242,13 +242,17 @@ def test_disabling_the_relay_preserves_depth_registration(
     )
 
 
-def test_complete_map_starts_prediction_without_a_mapper(graph: Graph) -> None:
+@pytest.mark.parametrize(("partial", "charts"), [("false", 1), ("true", 0)])
+def test_ideal_map_starts_prediction_without_a_mapper(
+    graph: Graph, partial: str, charts: int
+) -> None:
     """Keep the live detector and planner with only a fixed map transform."""
     visit(
         "follow",
         {
             "slam": "true",
             "full_map": "true",
+            "partial_map": partial,
             "predictive": "true",
             "fake_target": "true",
         },
@@ -267,8 +271,8 @@ def test_complete_map_starts_prediction_without_a_mapper(graph: Graph) -> None:
                 "approached.py",
             )
         ),
-        equal_to((0, 0, 1, 1, 1, 2, 1)),
-        "The complete-map profile did not start an isolated prediction graph",
+        equal_to((0, 0, 1, 1, charts, 2, 1)),
+        "The ideal map did not isolate the prediction graph",
     )
 
 

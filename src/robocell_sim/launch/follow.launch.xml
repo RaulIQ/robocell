@@ -10,6 +10,7 @@
   <arg name="rtabmap_database" default="$(env HOME)/.ros/robocell-rtabmap.db" description="RTAB-Map session database"/>
   <arg name="slam" default="$(if $(or $(var localize) $(var recover)) true false)" description="Enable mapping or localization while following"/>
   <arg name="full_map" default="false" description="Use a fixed externally supplied occupancy grid for prediction experiments"/>
+  <arg name="partial_map" default="false" description="Supply the camera-only experiment grid directly to Home"/>
   <arg name="fake_target" default="false" description="Enable the movable follow cube"/>
   <arg name="profile" default="false" description="Trace camera observations and MPPI scoring during validation"/>
   <arg name="fake_obstacle" default="false" description="Enable the movable validation obstacle"/>
@@ -145,7 +146,7 @@
   </node>
   <group if="$(var slam)">
     <push_ros_namespace namespace="home"/>
-    <node pkg="robocell_sim" exec="charted.py" output="screen">
+    <node unless="$(var partial_map)" pkg="robocell_sim" exec="charted.py" output="screen">
       <param name="use_sim_time" value="true"/>
     </node>
     <node pkg="nav2_planner" exec="planner_server" name="planner_server" output="screen">

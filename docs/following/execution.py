@@ -55,6 +55,7 @@ from docs.following.full_map import occupancy, outage
 from docs.following.metrics import Pose, Sample, State, gates, measure, odometry
 from docs.following.occlusion import Occlusion
 from docs.following.pacing import Pacing
+from docs.following.partial_map import camera, reveal, unknown
 from docs.following.profile import Profile
 from docs.following.report import Record
 from docs.following.rotation import Rotation
@@ -302,10 +303,12 @@ def launch(
     interactive: bool = False,
     predictive: bool = False,
     full_map: bool = False,
+    partial_map: bool = False,
 ) -> list[str]:
     """Build the bounded production launch command for one scenario."""
     obstacle = obstacle_origin(scenario)
     target = target_origin(scenario)
+    ideal = full_map or partial_map
     if depth_cloud is None:
         depth_cloud = slam and (database is None or not database.exists())
     return [
@@ -315,7 +318,8 @@ def launch(
         "follow.launch.xml",
         "fake_target:=true",
         *(["predictive:=true"] if predictive else []),
-        *(["full_map:=true"] if full_map else []),
+        *(["full_map:=true"] if ideal else []),
+        *(["partial_map:=true"] if partial_map else []),
         *(["target_observation:=/validation/target"] if scenario.name in CAPTURE_OUTAGES else []),
         *(["corridor:=true"] if scenario.route and not scenario.fixture else []),
         *([f"fixture:={scenario.fixture}", "search_timeout:=16.0"] if scenario.fixture else []),
@@ -331,8 +335,8 @@ def launch(
         f"landmarks:={str(landmarks).lower()}",
         "recover:=" + str(scenario.name == "collision_home" and recovery).lower(),
         *([f"rtabmap_database:={database}"] if database is not None else []),
-        *(["depth_cloud:=true"] if depth_cloud and not full_map else []),
-        f"visual_fusion:={str(visual_fusion and not full_map).lower()}",
+        *(["depth_cloud:=true"] if depth_cloud and not ideal else []),
+        f"visual_fusion:={str(visual_fusion and not ideal).lower()}",
         *(["detect_slip:=false"] if scenario.name == "collision_home" else []),
         *(["grid_range:=2.0"] if scenario.name == "map_expansion" else []),
         f"target_spawn:={list(target)}",
@@ -776,6 +780,7 @@ def execute(
     interactive: bool = False,
     predictive: bool = False,
     full_map: bool = False,
+    partial_map: bool = False,
 ) -> Record:
     """Run one scenario and save raw evidence beside its computed outcome."""
     output.mkdir(parents=True, exist_ok=False)
@@ -792,6 +797,7 @@ def execute(
         interactive=interactive,
         predictive=predictive,
         full_map=full_map,
+        partial_map=partial_map,
         database=database if database is not None else output / "rtabmap.db",
     )
     if profile:
@@ -804,14 +810,20 @@ def execute(
         f"validation_{scenario.name}",
         parameter_overrides=[Parameter("use_sim_time", value=True)],
     )
-    if full_map:
-        grid = occupancy(scenario)
-        maps = node.create_publisher(
-            OccupancyGrid, "/map",
-            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
-        )
+    if full_map or partial_map:
+        source = occupancy(scenario)
+        grid = unknown(source) if partial_map else source
+        policy = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        maps = node.create_publisher(OccupancyGrid, "/map", policy)
+        if partial_map:
+            view = camera(scenario)
+            charts = node.create_publisher(OccupancyGrid, "/home/map", policy)
+            node.create_timer(0.5, lambda: charts.publish(grid))
 
         def publish_map() -> None:
+            if partial_map and evidence.moment() > 0:
+                reveal(source, grid, *view(evidence._state[0].robot),
+                       1.4 if scenario.name == "partial" else 3.0)
             grid.header.stamp = node.get_clock().now().to_msg()
             maps.publish(grid)
 

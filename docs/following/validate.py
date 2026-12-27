@@ -98,9 +98,14 @@ def main() -> int:
         help="Fuse validated RGB-D forward velocity in depth SLAM scenarios",
     )
     parser.add_argument("--predictive", action="store_true")
-    parser.add_argument(
+    maps = parser.add_mutually_exclusive_group()
+    maps.add_argument(
         "--full-map", action="store_true",
         help="Use the complete static fixture map before starting Predictive",
+    )
+    maps.add_argument(
+        "--partial-map", action="store_true",
+        help="Reveal static fixture geometry from the depth camera",
     )
     arguments = parser.parse_args()
     selected = [
@@ -116,9 +121,9 @@ def main() -> int:
         parser.error("Predictive comparison requires an occlusion trial")
     if selected[0].route:
         arguments.visual_fusion = True
-    if arguments.full_map:
+    if arguments.full_map or arguments.partial_map:
         if not arguments.predictive or not selected[0].fixture:
-            parser.error("A full map requires a Predictive occlusion scenario")
+            parser.error("An ideal map requires a Predictive occlusion scenario")
         arguments.visual_fusion = False
     elif selected[0].name in CAPTURE_OUTAGES and not arguments.predictive:
         parser.error("The controlled loss requires Predictive")
@@ -145,6 +150,7 @@ def main() -> int:
         "recovery": arguments.recovery,
         "predictive": arguments.predictive,
         "full_map": arguments.full_map,
+        "partial_map": arguments.partial_map,
         "depth_cloud": arguments.depth_cloud,
         "visual_fusion": arguments.visual_fusion,
         "database": (
@@ -172,6 +178,7 @@ def main() -> int:
             recovery=arguments.recovery,
             predictive=arguments.predictive,
             full_map=arguments.full_map,
+            partial_map=arguments.partial_map,
             database=arguments.database,
             depth_cloud=arguments.depth_cloud,
             visual_fusion=arguments.visual_fusion,
