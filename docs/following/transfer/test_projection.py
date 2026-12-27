@@ -365,3 +365,9 @@ def test_rotation_preserves_the_left_edge_of_a_fine_map(
         equal_to((expected,)),
         "the cell did not respect the lower bound after a half-turn",
     )
+
+
+def test_invalid_spawn_cannot_start_a_projection() -> None:
+    """Reject the bad alignment before the first measurement arrives."""
+    with pytest.raises(ValueError, match="origin"):
+        Projection(c.Pose(1.7, 0, nan), c.Grid(c.Point(0, 0), 2, 3, 0.4))

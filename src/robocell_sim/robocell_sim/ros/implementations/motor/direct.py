@@ -2,6 +2,7 @@
 
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol, final, override
 
@@ -31,12 +32,13 @@ class Direct(_Motor):
     _shafts: tuple[Shaft, Shaft]
     _drive: Kinematics
     _commands: Latest[Command]
+    _clock: Callable[[], float] = time.monotonic
 
     @override
     def accept(self, message: Twist) -> None:
-        """Record a velocity request on the monotonic clock."""
+        """Record a velocity request on the drive clock."""
         self._commands.write(
-            (message.linear.x, message.angular.z, time.monotonic())
+            (message.linear.x, message.angular.z, self._clock())
         )
 
     @override
@@ -55,7 +57,7 @@ class Direct(_Motor):
             iter(self._commands.read()), (0.0, 0.0, -math.inf)
         )
         wheels = (0.0, 0.0)
-        if time.monotonic() - stamp < _TIMEOUT and all(
+        if self._clock() - stamp < _TIMEOUT and all(
             math.isfinite(value) for value in (linear, angular)
         ):
             wheels = self._drive.wheels(linear, angular)
