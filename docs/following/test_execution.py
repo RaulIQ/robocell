@@ -94,6 +94,13 @@ def test_slam_launch_uses_only_the_depth_camera() -> None:
     )
 
 
+def test_costmap_evidence_cannot_be_mistaken_for_a_sensor_map() -> None:
+    trace = []
+    audit = Audit(collector(expansion()), trace, lambda: 0.0, Clock())
+    audit.mapping(OccupancyGrid(data=[-1, 100]), "costmap")
+    assert_that(trace[0]["event"], equal_to("costmap"), "The planner grid lost its source")
+
+
 def test_save_map_preserves_the_occupancy_image(tmp_path) -> None:
     """The final SLAM grid is visible as an image and JSON metadata."""
     grid = OccupancyGrid()

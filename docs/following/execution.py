@@ -24,6 +24,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from action_msgs.msg import GoalStatus, GoalStatusArray  # type: ignore[import-untyped]
 from geometry_msgs.msg import Point32, Polygon, PoseStamped, Twist  # type: ignore[import-untyped]  # ROS generates message modules without types
+from map_msgs.msg import OccupancyGridUpdate
 from nav_msgs.msg import OccupancyGrid, Odometry  # type: ignore[import-untyped]  # ROS generates message modules without types
 from nav_msgs.msg import Path as NavPath
 from rclpy.clock import Clock
@@ -398,9 +399,9 @@ class Audit:
             "frame": pose.header.frame_id, "point": [position.x, position.y],
         })
 
-    def mapping(self, message: OccupancyGrid) -> None:
+    def mapping(self, message: OccupancyGrid, source: str = "map") -> None:
         info = message.info
-        self.record("map", {
+        self.record(source, {
             "stamp_ns": Time.from_msg(message.header.stamp).nanoseconds,
             "frame": message.header.frame_id, "width": info.width, "height": info.height,
             "resolution": info.resolution,
@@ -520,11 +521,23 @@ def observe(
                                      lambda msg: record("visibility", msg.data), 10),
         ])
     if scenario.fixture:
+        def patch(message: OccupancyGridUpdate) -> None:
+            audit.record("costmap_update", {
+                "stamp_ns": Time.from_msg(message.header.stamp).nanoseconds,
+                "x": message.x, "y": message.y,
+                "width": message.width, "height": message.height,
+                "cells": base64.b64encode(zlib.compress(message.data.tobytes())).decode("ascii"),
+            })
+
+        policy = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         subscriptions.extend([
-            node.create_subscription(
-                OccupancyGrid, "/map", audit.mapping,
-                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
-            ),
+            node.create_subscription(OccupancyGrid, "/map", lambda msg: audit.mapping(msg), policy),
+            node.create_subscription(OccupancyGrid, "/home/map",
+                                     lambda msg: audit.mapping(msg, "home"), policy),
+            node.create_subscription(OccupancyGrid, "/home/global_costmap/costmap",
+                                     lambda msg: audit.mapping(msg, "costmap"), policy),
+            node.create_subscription(OccupancyGridUpdate, "/home/global_costmap/costmap_updates",
+                                     patch, 10),
             node.create_subscription(String, "/follow/prediction", audit.prediction, 100),
             node.create_subscription(GoalStatusArray, "/spin/_action/status", audit.spin, 10),
             node.create_subscription(PoseStamped, "/target/pose", audit.capture, 10),
