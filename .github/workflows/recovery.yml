@@ -1,0 +1,39 @@
+name: Recovery checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  workshop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker compose build dev
+      - name: Build and test the original workshop without Gymnasium
+        run: |
+          docker run --rm -u root -e MUJOCO_GL=egl -v "$PWD:/ws" robocell-dev bash -ec '
+            python -m colcon build --packages-up-to robocell_sim
+            source install/setup.bash
+            python -m colcon test --packages-up-to robocell_sim
+            python -m colcon test-result --verbose
+            python -m pytest src docs
+          '
+      - name: Check the real Gymnasium environment and audit all Python
+        run: |
+          docker run --rm -u root -e MUJOCO_GL=egl -v "$PWD:/ws" robocell-dev bash -ec '
+            source install/setup.bash
+            python -m pip install --group gym --group eo
+            python -m pytest -q tests/test_boundary.py tests/test_environment.py
+            adapter=src/robocell_sim/robocell_sim/environment.py
+            ruff check "$adapter"
+            ruff format --check "$adapter"
+            mypy --strict "$adapter"
+            python -m pip install git+https://github.com/RaulIQ/robocell-lite@4f4105d3e186c9b71c0c779d58e01937bc49a2b9
+            python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --tb=short
+          '

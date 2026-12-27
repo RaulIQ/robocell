@@ -78,3 +78,26 @@ imports ROS message types, so the other worlds test without them; ROS
 generates its message modules without types, so `ros` alone suppresses those
 type checks, line by line for mypy and by folder for Pylance.
 `main.py` wires objects from all four worlds together.
+
+## Recovery-v0 checks
+
+Run the [shared client and contract tests](recovery.md) in the development
+container. Test without the optional packages first. For the extended
+audit, install the gym and eo dependency groups together and the typed
+Lite wheel for the existing optional transfer code. The Recovery-v0
+backend does not import Lite.
+
+```sh
+python -m pip install --group gym --group eo
+python -m pytest -q tests/test_boundary.py tests/test_environment.py
+adapter=src/robocell_sim/robocell_sim/environment.py
+ruff check "$adapter"
+ruff format --check "$adapter"
+mypy --strict "$adapter"
+python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --tb=short
+```
+
+The full audit includes Python in src, docs, tests and examples, including
+the previously excluded setup.py. Only the external environment file is
+exempt from EO. The separate checks above cover that file. Outstanding
+findings in the research scripts remain visible in CI.

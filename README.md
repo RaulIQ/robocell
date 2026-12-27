@@ -2,6 +2,21 @@
 
 RoboCell is an experimental platform for trying out robotics algorithms and sensors in simulation. It runs a simulated TurtleBot3 Waffle Pi in MuJoCo and connects it to ROS 2.
 
+## Python experiments
+
+Run the [Gymnasium recovery experiment](docs/recovery.md) in the development
+container after building and sourcing the workspace.
+
+```sh
+python -m pip install --group gym
+python examples/recovery.py robocell_sim.environment:RoboCell-Recovery-v0
+```
+
+The headless trial uses MuJoCo, wheel odometry and RGB-D observations.
+It owns an isolated ROS graph and sends no goals to Nav2. The same client
+also runs on RoboCell Lite with its environment ID. The normal workshop
+does not require Gymnasium.
+
 ## Quick start
 
 From the repository root, run the command below in a graphical session with
