@@ -317,18 +317,18 @@ def test_failed_plans_expire_on_the_original_clock(reason: str) -> None:
 
 
 @pytest.mark.parametrize("reason", ["failed", "unsafe"])
-def test_a_failed_plan_can_retry_after_the_home_map_catches_up(
+def test_a_failed_plan_waits_for_new_passage_evidence(
     reason: str,
 ) -> None:
-    """Keep the original capture while the secondary costmap is refreshed."""
+    """Keep the original capture through repeated equivalent observations."""
     requests, events, counts = list[Ends](), list[String](), list[int]()
     results: list[Plan] = [((), reason)]
     prediction = prediction_with(_Service(requests, results), events, [])
-    for stamp in (6_000_000_000, 6_999_999_999, 7_000_000_000, 7_999_999_999):
+    for stamp in range(2_000_000_000, 15_000_000_000, 1_000_000_000):
         tick(prediction, stamp, corridor(48))
         counts.append(len(requests))
     results.clear()
-    tick(prediction, 8_000_000_000, corridor(48))
+    tick(prediction, 15_000_000_000, corridor(52))
     report = json.loads(events[-1].data)
     assert_that(
         (
@@ -337,8 +337,8 @@ def test_a_failed_plan_can_retry_after_the_home_map_catches_up(
             report["deadline_ns"],
             bool(report["path"]),
         ),
-        equal_to(([1, 1, 2, 2], 3, 17_000_000_000, True)),
-        "The failed plan did not retry after the map refresh",
+        equal_to(([1] * 13, 2, 17_000_000_000, True)),
+        "The planner did not wait for a new passage",
     )
 
 
@@ -368,7 +368,10 @@ def test_a_replacement_cannot_poll_a_displaced_ticket() -> None:
     assert_that(
         tickets,
         equal_to(
-            [(b"A" * 16, 1_000_000_000, 1, 1), (b"A" * 16, 1_000_000_000, 2, 2)]
+            [
+                (b"A" * 16, 1_000_000_000, 1, 1),
+                (b"A" * 16, 1_000_000_000, 2, 2),
+            ]
         ),
         "Revision and plan did not advance together",
     )
@@ -602,7 +605,12 @@ def test_a_rejected_standoff_stays_retired_after_replanning() -> None:
     tick(prediction, stamp + 100_000_000, bend(-1))
     event = json.loads(events[-1].data)
     assert_that(
-        (event["action"], event["reason"], event["goal"], event["deadline_ns"]),
+        (
+            event["action"],
+            event["reason"],
+            event["goal"],
+            event["deadline_ns"],
+        ),
         equal_to(("hold", "rejected", [], 17_000_000_000)),
         "The rejected stand-off did not stay excluded until a new view",
     )
@@ -641,4 +649,58 @@ def test_an_exhausted_path_stays_stable_during_small_tf_changes() -> None:
         (len(requests), json.loads(events[-1].data)["goal"]),
         equal_to((1, json.loads(events[-2].data)["goal"])),
         "An exhausted path did not retain the unchanged stand-off",
+    )
+
+
+def test_a_disconnected_frontier_uses_a_view_until_the_map_extends() -> None:
+    """Wait for useful observations on the original timeline."""
+    events: list[String] = []
+    requests: list[Ends] = []
+    results: list[Plan] = [((), "disconnected")]
+    prediction = prediction_with(_Service(requests, results), events, [])
+    for stamp in (5_000_000_000, 6_000_000_000):
+        tick(prediction, stamp, bend(-1), (0.35, 0.75))
+    results.clear()
+    tick(prediction, 7_000_000_000, bend(100), (0.35, 0.75))
+    first, second, final = (json.loads(e.data) for e in events[-3:])
+    assert_that(
+        (
+            first["result"],
+            first["reason"],
+            first["action"],
+            first["goal"] == second["goal"],
+            len(requests),
+            final["result"],
+            final["deadline_ns"],
+        ),
+        equal_to(
+            (
+                "disconnected",
+                "observation",
+                "travel",
+                True,
+                2,
+                "planned",
+                17_000_000_000,
+            )
+        ),
+        "A disconnected frontier did not lead to observation and replanning",
+    )
+
+
+def test_a_finished_passage_faces_the_visible_estimate_across_the_bend() -> (
+    None
+):
+    """The last stand-off can still lie on the incoming leg."""
+    events: list[String] = []
+    results: list[Plan] = [
+        (((1.55, 0.75), (2.35, 0.75), (2.35, 1.05)), "planned")
+    ]
+    prediction = prediction_with(_Service([], results), events, [])
+    tick(prediction, 6_000_000_000, corridor(48))
+    x, y, angle = json.loads(events[-1].data)["goal"]
+    assert_that(
+        (round(x, 2), round(y, 2), round(angle, 3)),
+        equal_to((2.12, 0.75, round(atan2(0.3, 0.23), 3))),
+        "The camera did not face the visible endpoint at full stand-off",
     )

@@ -218,7 +218,7 @@ class _Report:
         (
             (owner, capture, deadline),
             _,
-            (revision, scene, ticket, (path, _)),
+            (revision, scene, ticket, (path, result)),
             _,
         ) = loss
         reason, action, goal, prediction = decision
@@ -231,6 +231,7 @@ class _Report:
             "frame": "map",
             "revision": revision,
             "plan": ticket[2] if ticket else 0,
+            "result": result,
             "reason": reason,
             "action": action,
             "path": path,
@@ -239,6 +240,8 @@ class _Report:
         if scene and last:
             record.update(
                 map_from_odom=(*scene[1][0]((0.0, 0.0)), scene[1][1]),
+                route=scene[2][0],
+                waypoints=scene[2][1],
                 observed=scene[1][0](last),
             )
         if prediction:

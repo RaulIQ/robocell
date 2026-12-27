@@ -1,4 +1,4 @@
-"""NavFn planning without robot motion."""
+"""Target planning without robot motion."""
 
 from typing import Protocol
 

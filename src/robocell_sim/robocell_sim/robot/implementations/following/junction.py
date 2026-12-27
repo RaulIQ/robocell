@@ -2,7 +2,6 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from functools import partial
 from math import dist
 from typing import Protocol, final, override
 
@@ -155,8 +154,13 @@ class Junction(Resolving):
             for point in waypoint.choose(tips, frontier=True)
             if point in reached
         }
+        x, y = trail[0] if trail else start
+        ordered = sorted(
+            ((x - start[0]) * (u - x) + (y - start[1]) * (v - y), (u, v))
+            for u, v in choices
+        )
         return (
-            ("frontier", tuple(sorted(choices, key=partial(dist, start))), area)
+            ("frontier", tuple(p for _, p in ordered), area)
             if choices
             else lookout.observe(trail or (start,), reached)
         )

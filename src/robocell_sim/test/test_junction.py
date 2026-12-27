@@ -209,6 +209,19 @@ def test_a_narrow_strip_keeps_a_safe_view_on_the_known_side() -> None:
     )
 
 
+def test_a_frontier_at_the_capture_cannot_hide_a_longer_continuation() -> None:
+    """Prefer a usable continuation on the same frontier."""
+    area = frozenset((x, y) for x in range(76) for y in range(72))
+    edges = ((((53, 61),), area), (((62, 53),), area))
+    assert_that(
+        Junction([0] * (76 * 72), 76, 0.05, (24, 54)).views(
+            edges, (53, 60), ((45, 60), (53, 60))
+        )[1][0],
+        equal_to((62, 53)),
+        "The longer continuation did not precede the one-cell frontier",
+    )
+
+
 def test_adjacent_unknown_groups_cannot_duplicate_a_goal() -> None:
     """Two openings can share their nearest clear viewpoint."""
     area = frozenset((x, y) for x in range(9) for y in range(9))
@@ -460,4 +473,17 @@ def test_an_incomplete_trail_cannot_establish_an_entrance(
         Junction([0] * (91 * 40), 91, 0.05, (69, 11)).resolve(trail),
         equal_to(("unknown", (), frozenset())),
         "The incomplete trail did not prevent an unsupported approach",
+    )
+
+
+def test_a_new_forward_opening_takes_priority_over_a_side_edge() -> None:
+    """The same connected frontier expanded beyond the initial blind strip."""
+    area = frozenset((x, y) for x in range(90) for y in range(90))
+    edges = ((((62, 53),), area), (((80, 74),), area))
+    assert_that(
+        Junction([0] * (90 * 90), 90, 0.05, (24, 54)).views(
+            edges, (53, 60), ((45, 60), (53, 60))
+        )[1][0],
+        equal_to((80, 74)),
+        "The newly visible continuation did not extend the target route",
     )

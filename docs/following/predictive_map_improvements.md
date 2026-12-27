@@ -50,3 +50,116 @@ the selected endpoint (1.575, 0.375) lay only 7.3 cm from the observation
 (1.557, 0.304). The path exhausted immediately and the observed trail
 plus prediction could not establish the 1 m stand-off. Map growth over
 the entire double includes motion after the return.
+
+## 2. A path through the selected passage
+
+In the earlier live single, Passages cut the approach behind the
+sightings and searched four-connected known floor within 6 m and
+12,000 visits. Wave filtered the depth bands for 30 cm width, with
+an entrance exception, and separated persistent arms. Junction used
+observed crossings to exclude alternatives. It requested a view for
+an unresolved frontier, or used Waypoint near the tips of the only
+supported passage. Two persistent unresolved arms still require a scan.
+
+At 4.480 s the robot could reach 833 cells. The selected arm contained
+195. The old adapter sent the metric sighting and waypoint in `map`
+to Home with `use_start`. Home received a static layer plus inflation
+and a 10 cm goal tolerance. It never received the selected arm. The
+adapter then checked the exact connectors and sampled all cells touched
+at diagonal transitions, requiring passage membership and a known free
+5 cm square margin. The first failing cell (46, 25) and all eight
+neighbors were free. Replaying the same transform and grid reproduced
+the mismatch. A separate four-neighbor search discovered 162 cells
+before reaching (58, 26) from (41, 23). Its 31-cell detour passed
+Clearance. Occupancy inflation and rounding alone cannot explain this
+exclusion.
+
+![The recorded NavFn path and its replacement on the same live grid](results/passage.png)
+
+Numbers in the inset are occupancy values. In and out indicate passage
+membership. The blue-green background distinguishes reachable floor
+from the subset admitted for the target.
+
+| Option | Consequence |
+|---|---|
+| A. Mask Home NavFn | Endpoints alone cannot transmit a passage. A temporary mask on the shared costmap would also affect robot navigation. An isolated layer or server would need its own map lifecycle and synchronization. |
+| B. Reconstruct in the selected region | A bounded predecessor walk on the exact selected grid reaches the same waypoint. The original flood precedes width and arm filtering, so retaining its parents directly could reintroduce excluded cells. |
+| C. NavFn then fallback | This still needs B, plus asynchronous failure handling and the costmap handoff before trying it. No measured benefit justified both. |
+
+We chose B. `Admitted` implements the existing planning interface.
+`Clearance.route` checks both endpoints, records parents only through
+safe cells and checks the resulting metric path again. The previous
+NavFn adapter remains available for replay and cancellation tests.
+Nav2 and NavFn still plan robot motion. The extra memory is one
+predecessor per reached cell plus the queue, bounded by the local
+survey. Work is linear in inspected cells at fixed resolution and
+margin. On this recorded input, 101 local request/result calls took
+3.08 ms median and 4.46 ms maximum during simulation. This excludes
+passage extraction and physical navigation. Grid centres introduce
+up to 3.54 cm of point quantization at 5 cm resolution. Four-connected
+steps favor one axis on ties and can overestimate diagonal travel by
+up to a factor of √2 in open space. A valid detour may still predict
+the wrong turn.
+
+A failed or unsafe request used to repeat each second. Thirteen
+equivalent ticks now yield one attempt, with a second on expansion.
+The search explores alternative connections before returning
+`disconnected`. A failed frontier can use Lookout to approach on
+known floor behind the trail with the configured separation. Without
+a supported view the robot holds. The report separates the path
+result from the control decision. Rejected navigation goals stay
+retired. The capture, deadline, braking margin and operator priority
+are unchanged.
+
+The recorded-grid regression, sealed and narrow crossings, U detours,
+unseen and occupied obstacles, changed and unchanged failures and
+fallback tests complement the existing junction, scan, late-result
+and cancellation tests. All 139 focused tests and five EO checks
+passed.
+
+### Planning trials
+
+Both series started at `39d49993c8c5e213ce334806ea0a2b26f40ff9a3`.
+The first (`part2`) used source diff
+`bbdeee772231334e74a6804eb6711b66cbba987e0953800611ee73385a824788`.
+The second (`aim`) used
+`a1d526d3dd33c5cd2ff1715694c3f5005f1acfcf72937f27aa1305260243a570`.
+Each diff was captured before launch in all six directories.
+
+The first version prioritized the nearest frontier beyond 10 cm.
+In the growing double it requested 16 paths with one distinct result
+as secondary candidates changed. It continued to point toward a side
+boundary. In the complete single it reached its stand-off facing east
+while the target was north. We added two failing tests, then ranked
+frontier points by forward progress along the observed track and aimed
+the camera at an exhausted passage endpoint when the sightline is
+known clear. This changes heading only. The second version restored
+both complete-map recoveries.
+
+Requests, distinct paths and accepted paths are per trial. Coverage
+counts complete 100 ms bins after the 0.5 s freshness limit. Early
+turns satisfy the existing geometric check before target passage.
+Travel is in metres during loss. Errors are in metres. Latency ends
+at Follow resumption. No trial below had a contact.
+
+| Series | Mode | Bends | Result | Latency s | Travel | Requests / distinct / accepted | Median / max | Bins | Turns / early |
+|---|---|---:|---|---:|---:|---|---|---|---|
+| part2 | full | 1 | failed | — | 1.708 | 2 / 1 / 2 | 0.031 / 0.453 | 155 / 155 | 1 / 1 |
+| part2 | full | 2 | passed | 12.196 | 0.835 | 1 / 1 / 1 | 0.524 / 1.271 | 115 / 116 | 1 / 1 |
+| part2 | connected | 1 | failed | — | 1.106 | 3 / 1 / 3 | 1.156 / 1.166 | 154 / 155 | 0 / 0 |
+| part2 | connected | 2 | passed | 12.128 | 1.093 | 16 / 1 / 16 | 0.880 / 1.459 | 115 / 115 | 0 / 0 |
+| part2 | live | 1 | failed | — | 0.089 | 1 / 1 / 1 | 0.584 / 0.586 | 154 / 155 | 0 / 0 |
+| part2 | live | 2 | passed | 13.128 | 0.061 | 1 / 1 / 1 | 0.456 / 0.954 | 124 / 125 | 0 / 0 |
+| aim | full | 1 | passed | 14.528 | 1.889 | 1 / 1 / 1 | 0.039 / 0.451 | 139 / 139 | 1 / 1 |
+| aim | full | 2 | passed | 12.128 | 0.835 | 1 / 1 / 1 | 0.533 / 1.271 | 115 / 115 | 1 / 1 |
+| aim | connected | 1 | failed | — | 1.091 | 3 / 1 / 3 | 1.153 / 1.165 | 155 / 155 | 0 / 0 |
+| aim | connected | 2 | passed | 12.128 | 0.990 | 8 / 6 / 8 | 0.719 / 1.238 | 115 / 115 | 1 / 1 |
+| aim | live | 1 | failed | — | 0.748 | 5 / 5 / 5 | 0.556 / 0.558 | 142 / 155 | 1 / 0 |
+| aim | live | 2 | passed | 12.728 | 0.207 | 0 / 0 / 0 | — / — | 0 / 121 | 0 / 0 |
+
+No returned target path was rejected in these series. In the second
+series the connected double incorporated the first turn at 4.730 s
+before the cube turned at 7.012 s. The second vertex remained unknown.
+The live single traveled 0.389 m under forecast directives but expired.
+Live double recovered without a forecast. An available path is still
+conditional on the sighting margin and the observed map.

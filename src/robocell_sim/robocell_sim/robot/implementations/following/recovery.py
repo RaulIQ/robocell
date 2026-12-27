@@ -26,10 +26,14 @@ from robocell_sim.robot.interfaces.recovering import (
     Travel,
     Version,
 )
-from robocell_sim.robot.interfaces.searching import History, Point, Track, Trail
+from robocell_sim.robot.interfaces.searching import (
+    History,
+    Point,
+    Track,
+    Trail,
+)
 
 _CHANGE = 0.01
-_RETRY = 1_000_000_000
 
 
 class _Recovery(Protocol):
@@ -159,7 +163,7 @@ class _Transition(Protocol):
 @final
 @dataclass(frozen=True)
 class _Step(_Transition):
-    """Keep one NavFn slot and a single scan request for the entire loss."""
+    """Keep one planning slot and a single scan request for the entire loss."""
 
     _plans: Plans
     _episode: Episode
@@ -253,7 +257,7 @@ class _Step(_Transition):
         previous = version[2]
         if mode not in {"observation", "shared"}:
             version = self.request(version, origin, candidates[0])
-        decision = choice.select(model, version, candidates[0], self._timing[0])
+        decision = choice.select(model, version, candidates[0], self._timing)
         goal = decision[2]
         stamp = (
             self._travel[0]
@@ -272,12 +276,7 @@ class _Step(_Transition):
         revision, scene, ticket, (path, reason) = version
         if not ticket or not scene:
             return version
-        retry = (
-            reason in {"failed", "unsafe"}
-            and not self._travel[1]
-            and self._timing[0] - self._travel[0] >= _RETRY
-        )
-        if (reason in {"new", "braking"} or retry) and self._plans.released():
+        if reason in {"new", "braking"} and self._plans.released():
             ticket = (*ticket[:2], ticket[2] + 1, revision)
             self._plans.request(
                 ticket, scene[2][2], (start, end), self._episode[2]
@@ -330,7 +329,11 @@ class _Selection(Protocol):
     def intent(self) -> tuple[str, Point]: ...
     def previous(self, forecast: Prediction) -> Goal: ...
     def select(
-        self, model: Continuation, version: Version, point: Point, now: int
+        self,
+        model: Continuation,
+        version: Version,
+        point: Point,
+        timing: tuple[int, float],
     ) -> Decision: ...
 
 
@@ -378,20 +381,23 @@ class _Choice(_Selection):
 
     @override
     def select(
-        self, model: Continuation, version: Version, point: Point, now: int
+        self,
+        model: Continuation,
+        version: Version,
+        point: Point,
+        timing: tuple[int, float],
     ) -> Decision:
-        mode = self._scene[2][0]
         path, reason = version[3]
         reach = _Reach(self._scene, self._robot)
         forecast = (
-            model.follow(path, self._robot, now, reach)
+            model.follow(path, self._robot, timing[0], reach)
             if reason == "planned"
             else ()
         )
-        goal = forecast[1] if forecast else ()
-        if mode in {"observation", "shared"}:
-            goal = reach.observe(model, point, self._first)
-        elif forecast:
+        mode, goal = reach.goal(
+            model, (point, self._first), (reason, timing[1]), forecast
+        )
+        if forecast:
             reason = "rejected" if goal else "standoff"
         chosen = model.choose(
             () if mode == "shared" else self.previous(forecast), goal, reach
@@ -407,6 +413,17 @@ class _Choice(_Selection):
 class _Reachable(Protocol):
     """Reuse the known floor beneath the robot and check camera rays."""
 
+    def goal(
+        self,
+        model: Continuation,
+        points: tuple[Point, Point],
+        status: tuple[str, float],
+        forecast: Prediction,
+    ) -> tuple[str, Goal]: ...
+    def aim(self, model: Continuation, forecast: Prediction) -> Goal: ...
+    def approach(
+        self, model: Continuation, first: Point, distance: float
+    ) -> Goal: ...
     def observe(
         self, model: Continuation, point: Point, first: Point
     ) -> Goal: ...
@@ -422,6 +439,60 @@ class _Reach(_Reachable):
     _robot: Point
 
     @override
+    def goal(
+        self,
+        model: Continuation,
+        points: tuple[Point, Point],
+        status: tuple[str, float],
+        forecast: Prediction,
+    ) -> tuple[str, Goal]:
+        mode = self._scene[2][0]
+        goal = self.aim(model, forecast)
+        if mode in {"observation", "shared"}:
+            goal = self.observe(model, *points)
+        elif mode == "frontier" and status[0] in {
+            "disconnected",
+            "unsafe",
+            "failed",
+        }:
+            mode = "observation"
+            goal = self.approach(model, points[1], status[1])
+        return mode, goal
+
+    @override
+    def aim(self, model: Continuation, forecast: Prediction) -> Goal:
+        if not forecast:
+            return ()
+        target, goal, outstanding = forecast
+        (cells, width, _, _), (_, _, cell, _), route = self._scene
+        return (
+            model.inspect(goal[0], target)
+            if goal
+            and outstanding
+            and route[0] == "passage"
+            and Floor(cells, width).clear(
+                cell(goal[0]), cell(target), known=True
+            )
+            else goal
+        )
+
+    @override
+    def approach(
+        self, model: Continuation, first: Point, distance: float
+    ) -> Goal:
+        (cells, width, spacing, (x, y)), (forward, _, cell, last), _ = (
+            self._scene
+        )
+        lookout = Lookout(Floor(cells, width), spacing, cell(self._robot))
+        trail = cell(forward(first)), cell(last)
+        _, points, _ = lookout.observe(trail, lookout.reached(), approach=True)
+        for u, v in points:
+            point = x + (u + 0.5) * spacing, y + (v + 0.5) * spacing
+            if dist(point, last) >= distance and model.candidates((point,)):
+                return model.inspect(point, last)
+        return ()
+
+    @override
     def observe(self, model: Continuation, point: Point, first: Point) -> Goal:
         (cells, width, spacing, _), (forward, _, cell, last), (_, _, area) = (
             self._scene
@@ -435,7 +506,10 @@ class _Reach(_Reachable):
         if self._scene[2][0] != "shared" and focus == (cell(last),):
             return model.inspect(point, last)
         return (
-            (point, atan2(focus[0][1] - position[1], focus[0][0] - position[0]))
+            (
+                point,
+                atan2(focus[0][1] - position[1], focus[0][0] - position[0]),
+            )
             if focus
             else ()
         )
