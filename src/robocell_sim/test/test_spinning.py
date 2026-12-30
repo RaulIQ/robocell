@@ -17,7 +17,7 @@ from rclpy.parameter import Parameter
 from rclpy.publisher import Publisher
 from rclpy.time import Time
 from rclpy.utilities import try_shutdown
-from robocell_sim.robot.implementations.detection.recent import Recent
+from robocell_algorithms.detection.recent import Recent
 from robocell_sim.ros.implementations.clock.spinning import Spinning
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.command.homed import Homed

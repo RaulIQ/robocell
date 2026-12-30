@@ -5,9 +5,9 @@ from logging import Logger
 from typing import final, override
 
 from rclpy.time import Time
+from robocell_core.clock import Clock
 from std_msgs.msg import String  # type: ignore[import-untyped]  # ROS generates message modules without types
 
-from robocell_sim.robot.interfaces.clock import Clock
 from robocell_sim.robot.interfaces.zero import Zero
 from robocell_sim.ros.implementations.imu.corrected import Corrected
 from robocell_sim.ros.implementations.imu.interval import Interval

@@ -3,13 +3,13 @@
 from dataclasses import dataclass
 from typing import Self, final, override
 
-from robocell_sim.robot.interfaces.coordinating import (
+from robocell_algorithms.interfaces.coordinating import (
     Change,
     Coordinating,
     Decision,
     Status,
 )
-from robocell_sim.robot.interfaces.returning import Event, Returning
+from robocell_algorithms.interfaces.returning import Event, Returning
 
 
 @final

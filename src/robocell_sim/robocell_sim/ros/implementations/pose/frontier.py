@@ -5,11 +5,11 @@ from dataclasses import dataclass
 from typing import final
 
 from rclpy.time import Time
+from robocell_algorithms.unreachable import UnreachableError
+from robocell_core.searching import Point
 
-from robocell_sim.robot.interfaces.searching import Point
 from robocell_sim.ros.implementations.pose.grid import Grid
 from robocell_sim.ros.implementations.pose.planar import Planar
-from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
 from robocell_sim.ros.interfaces.transforms import Transforms
 from robocell_sim.ros.messages import OccupancyGrid
 

@@ -10,8 +10,8 @@ from hamcrest import (
     equal_to,
     greater_than_or_equal_to,
 )
-from robocell_sim.robot.implementations.following.viewpoint import Vantage
-from robocell_sim.robot.interfaces.searching import Point
+from robocell_algorithms.following.viewpoint import Vantage
+from robocell_core.searching import Point
 from robocell_sim.ros.implementations.pose.viewpoint import Viewpoint
 from robocell_sim.ros.messages import Buffer, OccupancyGrid
 

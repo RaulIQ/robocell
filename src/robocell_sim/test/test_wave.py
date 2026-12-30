@@ -1,7 +1,7 @@
 """Connectivity of free cells between depth bands."""
 
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.wave import Wave
+from robocell_algorithms.following.wave import Wave
 
 
 def test_a_diagonal_contact_cannot_rejoin_two_routes() -> None:

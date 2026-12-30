@@ -2,8 +2,8 @@
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.pursuit import Pursuit
-from robocell_sim.robot.interfaces.pursuing import Event, Stage
+from robocell_algorithms.following.pursuit import Pursuit
+from robocell_algorithms.interfaces.pursuing import Event, Stage
 
 
 @pytest.mark.parametrize(

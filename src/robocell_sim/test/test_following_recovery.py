@@ -6,11 +6,11 @@ from typing import final, override
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.floor import Floor
-from robocell_sim.robot.implementations.following.lookout import Lookout
-from robocell_sim.robot.implementations.following.recovery import Recovery
-from robocell_sim.robot.interfaces.passages import Region
-from robocell_sim.robot.interfaces.recovering import (
+from robocell_algorithms.following.floor import Floor
+from robocell_algorithms.following.lookout import Lookout
+from robocell_algorithms.following.recovery import Recovery
+from robocell_core.passages import Region
+from robocell_core.recovering import (
     Decision,
     Loss,
     Plan,
@@ -18,7 +18,7 @@ from robocell_sim.robot.interfaces.recovering import (
     Snapshot,
     Ticket,
 )
-from robocell_sim.robot.interfaces.searching import Point, Track
+from robocell_core.searching import Point, Track
 
 
 @final

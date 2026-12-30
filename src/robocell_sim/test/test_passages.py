@@ -5,8 +5,8 @@ from typing import final
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.passages import Passages
-from robocell_sim.robot.interfaces.passages import Survey
+from robocell_algorithms.following.passages import Passages
+from robocell_core.passages import Survey
 from robocell_sim.ros.implementations.pose.grid import Grid
 from robocell_sim.ros.messages import OccupancyGrid
 

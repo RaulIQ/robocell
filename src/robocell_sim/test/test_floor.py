@@ -1,7 +1,7 @@
 """Tests for motion and sight lines on a flat occupancy grid."""
 
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.floor import Floor
+from robocell_algorithms.following.floor import Floor
 
 
 def test_a_search_can_leave_an_unknown_start_without_offering_it() -> None:

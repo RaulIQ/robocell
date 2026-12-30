@@ -4,7 +4,7 @@ import math
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.revolution import Revolution
+from robocell_algorithms.following.revolution import Revolution
 
 
 def test_a_signed_turn_crosses_yaw_wrap_without_counting_backtracking() -> None:

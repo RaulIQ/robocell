@@ -4,14 +4,15 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import final, override
 
-from robocell_sim.robot.implementations.following.clearance import Clearance
-from robocell_sim.robot.implementations.following.floor import Floor
-from robocell_sim.robot.implementations.following.junction import Junction
-from robocell_sim.robot.implementations.following.lookout import Lookout
-from robocell_sim.robot.implementations.following.motion import Motion
-from robocell_sim.robot.interfaces.resolving import Cells, Choice
-from robocell_sim.robot.interfaces.searching import History, Point
-from robocell_sim.robot.interfaces.space import Cell
+from robocell_algorithms.following.clearance import Clearance
+from robocell_algorithms.following.floor import Floor
+from robocell_algorithms.following.junction import Junction
+from robocell_algorithms.following.lookout import Lookout
+from robocell_algorithms.following.motion import Motion
+from robocell_algorithms.interfaces.resolving import Cells, Choice
+from robocell_core.searching import History, Point
+from robocell_core.space import Cell
+
 from robocell_sim.ros.implementations.pose.grid import Grid
 from robocell_sim.ros.interfaces.coordinates import Coordinates
 from robocell_sim.ros.interfaces.mapping import Mapping, Route

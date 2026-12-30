@@ -3,8 +3,8 @@
 from typing import Protocol
 
 from rclpy.node import Node
+from robocell_core.searching import Point
 
-from robocell_sim.robot.interfaces.searching import Point
 from robocell_sim.ros.messages import GoalInfo, PoseStamped
 
 

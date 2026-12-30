@@ -5,11 +5,11 @@ from math import atan2, dist
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.continuation import (
+from robocell_algorithms.following.continuation import (
     Continuation,
 )
-from robocell_sim.robot.implementations.following.floor import Floor
-from robocell_sim.robot.implementations.following.lookout import Lookout
+from robocell_algorithms.following.floor import Floor
+from robocell_algorithms.following.lookout import Lookout
 
 
 def partition(offset: int) -> list[int]:

@@ -4,10 +4,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.search import Search
+from robocell_algorithms.following.search import Search
 
 if TYPE_CHECKING:
-    from robocell_sim.robot.interfaces.searching import Searching
+    from robocell_core.searching import Searching
 
 
 def test_search_expires_once_before_the_first_map() -> None:

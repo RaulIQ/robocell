@@ -2,7 +2,8 @@
 
 from typing import Protocol
 
-from robocell_sim.robot.interfaces.pursuing import Progress
+from robocell_algorithms.interfaces.pursuing import Progress
+
 from robocell_sim.ros.interfaces.dispatch import Dispatch
 from robocell_sim.ros.messages import String
 

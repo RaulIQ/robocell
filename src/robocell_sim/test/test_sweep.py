@@ -2,7 +2,7 @@
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.sweep import Sweep
+from robocell_algorithms.following.sweep import Sweep
 
 
 @pytest.mark.parametrize("value", [-1, 100])

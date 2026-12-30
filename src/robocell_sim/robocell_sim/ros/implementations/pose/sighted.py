@@ -5,11 +5,11 @@ from dataclasses import dataclass
 from typing import final, override
 
 from rclpy.time import Time
+from robocell_algorithms.detection.recent import OBSERVATION
+from robocell_core.clock import Clock
 from std_msgs.msg import ColorRGBA, String  # type: ignore[import-untyped]  # ROS generates message modules without types
 from visualization_msgs.msg import Marker  # type: ignore[import-untyped]  # ROS generates message modules without types
 
-from robocell_sim.robot.implementations.detection.recent import OBSERVATION
-from robocell_sim.robot.interfaces.clock import Clock
 from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.interfaces.sighting import Sighting
 from robocell_sim.ros.interfaces.topic import Diagnostic, Topic

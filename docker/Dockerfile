@@ -28,7 +28,7 @@ RUN pip install --no-cache-dir \
       "numpy<2" mujoco==3.16.0 matplotlib==3.10.8 opencv-python==4.10.0.84 pymodbus transitions py_trees
 
 COPY pyproject.toml /opt/robocell/pyproject.toml
-RUN pip install --no-cache-dir --group /opt/robocell/pyproject.toml:dev
+RUN pip install --no-cache-dir --group /opt/robocell/pyproject.toml:dev --group /opt/robocell/pyproject.toml:workshop
 RUN echo /ws/typings > "$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/robocell-typings.pth"
 
 WORKDIR /ws

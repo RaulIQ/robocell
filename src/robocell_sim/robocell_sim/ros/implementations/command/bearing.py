@@ -5,14 +5,14 @@ from math import atan2, isfinite
 from typing import Protocol, final, override
 
 from rclpy.time import Time
-
-from robocell_sim.robot.implementations.detection.recent import (
+from robocell_algorithms.detection.recent import (
     GOAL_LIMIT,
     OBSERVATION,
 )
-from robocell_sim.robot.implementations.following.revolution import Revolution
-from robocell_sim.robot.implementations.following.sweep import Sweep
-from robocell_sim.robot.interfaces.searching import Point
+from robocell_algorithms.following.revolution import Revolution
+from robocell_algorithms.following.sweep import Sweep
+from robocell_core.searching import Point
+
 from robocell_sim.ros.implementations.command.current import Current
 from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.messages import OccupancyGrid, Odometry

@@ -1,7 +1,7 @@
 """Tests for navigation along a measured track."""
 
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.traced import Traced
+from robocell_algorithms.following.traced import Traced
 
 
 def test_a_receding_target_leads_to_the_observed_bend() -> None:

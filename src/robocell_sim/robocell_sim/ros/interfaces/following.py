@@ -2,7 +2,8 @@
 
 from typing import Protocol
 
-from robocell_sim.robot.interfaces.pursuing import Pursuing
+from robocell_algorithms.interfaces.pursuing import Pursuing
+
 from robocell_sim.ros.messages import PoseStamped
 
 Snapshot = tuple[Pursuing, str, tuple[PoseStamped, ...], int]

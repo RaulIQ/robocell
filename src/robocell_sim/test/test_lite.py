@@ -7,8 +7,8 @@ from math import pi
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.search import Search
-from robocell_sim.robot.implementations.following.search_session import Session
+from robocell_algorithms.following.search import Search
+from robocell_algorithms.following.search_session import Session
 
 try:
     from robocell_lite import contracts as c

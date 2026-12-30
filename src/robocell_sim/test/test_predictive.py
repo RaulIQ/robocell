@@ -13,7 +13,7 @@ from hamcrest import assert_that, equal_to, greater_than
 from nav2_msgs.action import ComputePathToPose
 from rclpy.task import Future
 from rclpy.time import Time
-from robocell_sim.robot.interfaces.searching import Track
+from robocell_core.searching import Track
 from robocell_sim.ros.implementations.pose.navfn import NavFn
 from robocell_sim.ros.implementations.pose.planar import Planar
 from robocell_sim.ros.implementations.pose.predictive import Predictive

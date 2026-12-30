@@ -10,11 +10,11 @@ from hamcrest import assert_that, equal_to
 from launch import LaunchContext
 from launch.frontend.parse_substitution import parse_substitution
 from launch.utilities import perform_substitutions
-from robocell_sim.robot.implementations.following.revolution import (
+from robocell_algorithms.following.revolution import (
     ACCELERATION,
     SPEED,
 )
-from robocell_sim.robot.implementations.following.sweep import RADIUS
+from robocell_algorithms.following.sweep import RADIUS
 
 
 def test_follow_sends_both_command_sources_through_the_mux() -> None:

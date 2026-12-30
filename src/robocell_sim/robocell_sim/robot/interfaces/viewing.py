@@ -2,8 +2,8 @@
 
 from typing import Protocol
 
-from robocell_sim.robot.interfaces.searching import Point
-from robocell_sim.robot.interfaces.seeking import Projection, View
+from robocell_core.searching import Point
+from robocell_core.seeking import Projection, View
 
 
 class Viewing(Protocol):

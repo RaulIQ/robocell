@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from typing import final, override
 
 from rclpy.time import Time
+from robocell_algorithms.unreachable import UnreachableError
 
 from robocell_sim.hardware.interfaces.report import Report
-from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
 from robocell_sim.ros.messages import Buffer, PoseStamped, TransformException
 
 

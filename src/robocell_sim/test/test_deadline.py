@@ -3,7 +3,7 @@
 from secrets import randbelow, token_bytes
 
 from hamcrest import assert_that, equal_to, same_instance
-from robocell_sim.robot.implementations.following.deadline import Deadline
+from robocell_algorithms.following.deadline import Deadline
 
 
 def test_a_previous_request_cannot_expire_the_same_sighting() -> None:

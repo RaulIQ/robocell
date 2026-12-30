@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from typing import final, override
 
 from rclpy.time import Time
+from robocell_algorithms.detection.recent import Recent
 from tf2_geometry_msgs import do_transform_pose_stamped  # type: ignore[import-untyped]
 
-from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.ros.interfaces.home import Home
 from robocell_sim.ros.interfaces.transforms import Transforms
 from robocell_sim.ros.messages import Header, PoseStamped, TransformException

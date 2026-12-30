@@ -7,10 +7,10 @@ from typing import Protocol, final, override
 
 from nav2_msgs.action import Spin
 from rclpy.duration import Duration
+from robocell_algorithms.detection.recent import Recent
+from robocell_core.clock import Clock
+from robocell_core.predicting import Episode
 
-from robocell_sim.robot.implementations.detection.recent import Recent
-from robocell_sim.robot.interfaces.clock import Clock
-from robocell_sim.robot.interfaces.predicting import Episode
 from robocell_sim.ros.implementations.command.bearing import Bearing
 from robocell_sim.ros.implementations.command.current import Current
 from robocell_sim.ros.implementations.command.lease import Lease

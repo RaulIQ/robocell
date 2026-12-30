@@ -2,10 +2,10 @@
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.pursuit import Pursuit
-from robocell_sim.robot.implementations.following.returning import Return
-from robocell_sim.robot.interfaces.pursuing import Stage
-from robocell_sim.robot.interfaces.returning import Action, Event
+from robocell_algorithms.following.pursuit import Pursuit
+from robocell_algorithms.following.returning import Return
+from robocell_algorithms.interfaces.pursuing import Stage
+from robocell_algorithms.interfaces.returning import Action, Event
 
 
 @pytest.mark.parametrize("stage", ["pending", "active", "viewpoint"])

@@ -4,7 +4,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, final, override
 
-from robocell_sim.robot.interfaces.pursuing import Event
+from robocell_algorithms.interfaces.pursuing import Event
+
 from robocell_sim.ros.interfaces.replies import Replies
 from robocell_sim.ros.messages import GoalStatus, PoseStamped
 
