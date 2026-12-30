@@ -39,7 +39,7 @@ setup(
         "robocell-algorithms>=0.1.1,<0.2",
     ],
     extras_require={
-        "gym": ["robocell-bench[gym]>=0.1,<0.2"],
+        "gym": ["robocell-bench[gym]>=0.1.1,<0.2"],
         "transfer": ["robocell-lite>=0.2.1,<0.3"],
     },
     zip_safe=True,

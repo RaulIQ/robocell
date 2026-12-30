@@ -133,11 +133,12 @@ with detached snapshots.
 
 ```sh
 python -m pip install --group gym --group eo
-python -m pytest -q tests/test_boundary.py tests/test_environment.py
+export RECOVERY_ID=robocell_sim.environment:RoboCell-Recovery-v0
+python -m pytest -q tests/test_boundary.py tests/test_environment.py::TestRecovery
 adapter=src/robocell_sim/robocell_sim/environment.py
-ruff check "$adapter"
-ruff format --check "$adapter"
-mypy --strict "$adapter"
+ruff check "$adapter" examples/recovery.py tests/test_environment.py
+ruff format --check "$adapter" examples/recovery.py tests/test_environment.py
+mypy --strict "$adapter" examples/recovery.py tests/test_environment.py
 python -m pip install --group transfer
 python -m pytest -q src/robocell_sim/test/test_lite.py src/robocell_sim/test/test_lite_replay.py docs/following/transfer
 python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --tb=short

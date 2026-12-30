@@ -11,6 +11,11 @@ a backend implementing `robocell_core.episode.Plant`. Sim supplies
 observation, computes reward and ends the trial. The trial sends no
 commands to the interactive workshop.
 
+Bench 0.1.1 supplies the CSV client and the shared contract suite in
+`robocell_bench_checks`. Sim selects the backend. Its local corner tests
+check odometry, sensor delivery and contact protection. Use the pinned
+`gym` group in the development container for the client and the suite.
+
 ## Run one episode
 
 From the Lite checkout with Python 3.12 or later:
@@ -46,7 +51,7 @@ registers the environment on demand. Only the ID changes between runs.
 python examples/recovery.py "$RECOVERY_ID"
 python examples/recovery.py "$RECOVERY_ID" --limit 32
 python examples/recovery.py "$RECOVERY_ID" --swap
-python -m pytest -q tests/test_environment.py
+python -m pytest -q tests/test_environment.py::TestRecovery
 ```
 
 The client writes a CSV row for every step. For a single sampled action:

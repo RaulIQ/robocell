@@ -4,9 +4,9 @@ workshop = [
     "robocell-core @ git+https://github.com/robocell-org/robocell-core@531b278734cb83e7b428f49d062b42a615b08a15",
     "robocell-algorithms @ git+https://github.com/robocell-org/robocell-algorithms@a39ca3c14b2a5df907d0326de0ea9c3ae47e8e82",
 ]
-benchmark = ["robocell-bench @ git+https://github.com/robocell-org/robocell-bench@3cdae579f89254755d84f030215705c77888259c"]
-gym = ["robocell-bench[gym] @ git+https://github.com/robocell-org/robocell-bench@def94a22f44db08d0bbcd180ed7a234c8cd84c3d"]
-transfer = ["robocell-lite @ git+https://github.com/robocell-org/robocell-lite@dc2e96a8b17d4e18580d6de96b09becc57ed43d3"]
+benchmark = ["robocell-bench @ git+https://github.com/robocell-org/robocell-bench@aa73d2757715d542b5d658c2523899cdc500754f"]
+gym = [{include-group = "benchmark"}, "robocell-bench[gym]>=0.1.1,<0.2"]
+transfer = ["robocell-lite @ git+https://github.com/robocell-org/robocell-lite@1774c0568256ef2ec23c9b0d98718e3d0a8c5b56"]
 eo = [{include-group = "dev"}, "pytest-eo @ git+https://github.com/RaulIQ/pytest-eo@0.7.0"]
 
 [tool.pytest.ini_options]
