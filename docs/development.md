@@ -1,5 +1,22 @@
 # Development
 
+## Package installation
+
+The [dependency groups](../pyproject.toml) pin source revisions. Docker
+installs `workshop` with Core and Algorithms. The image provides NumPy
+and OpenCV for perception. The optional `gym` group adds Bench with
+Gymnasium. The optional `transfer` group adds Lite for v1 replay.
+On a host with the same ROS Jazzy and MuJoCo dependencies, run
+`python -m pip install --group workshop --group dev` before colcon.
+
+For offline validation, build wheels at the pinned commits and place
+them with their dependencies in a wheel directory. Install
+`robocell-core robocell-algorithms` with
+`python -m pip install --no-index --find-links "$WHEELS"` before colcon.
+Use the same options with `'robocell-bench[gym]'` and `robocell-lite`
+for the two optional groups. A fresh installation without either optional
+package must still run the workshop.
+
 ## Development environment
 
 Run Codex or Claude Code from the repository checkout on the host. Build the
@@ -22,13 +39,13 @@ up from the repository root. With ROS 2 Jazzy on Ubuntu 24.04, use Python 3.12:
 source /opt/ros/jazzy/setup.bash
 python3.12 -m venv --system-site-packages .venv-eo
 .venv-eo/bin/python -m pip install --upgrade pip
-.venv-eo/bin/python -m pip install --group eo
+.venv-eo/bin/python -m pip install --group workshop --group transfer --group eo
 eo_site=$(.venv-eo/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 printf '%s\n' "$PWD/typings" > "$eo_site/robocell-typings.pth"
 ```
 
 If you already have `.venv-eo`, rerun
-`.venv-eo/bin/python -m pip install --group eo` to upgrade to pytest-eo 0.7.0.
+`.venv-eo/bin/python -m pip install --group workshop --group transfer --group eo` to upgrade to pytest-eo 0.7.0.
 After edits and before stopping, Codex and Claude Code audit the simulator package.
 The hook shows up to 120 findings, starting with EO violations in changed
 Python files. Run the command below to see the complete report.
@@ -37,9 +54,7 @@ Install the Python runtime dependencies listed in the
 [Dockerfile](../docker/Dockerfile) in the host environment. The stubs in
 `typings` describe the ROS messages and Jazzy APIs used by the project.
 The partial `rclpy` stubs rely on the installed ROS package for the remaining
-modules. Install the typed Lite revision from the [Recovery-v0 checks](#recovery-v0-checks)
-in `.venv-eo` for the transfer modules. With ROS still sourced, run the
-checks from the repository root.
+modules. With ROS still sourced, run the checks from the repository root.
 
 ```console
 .venv-eo/bin/python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --tb=short
@@ -67,7 +82,7 @@ folder per device or subject:
 | Package    | Role                                       | Implementations                                        |
 | ---------- | ------------------------------------------ | ------------------------------------------------------ |
 | `hardware` | stands in for the real TurtleBot3          | `physics`, `imu`, `motor`, `wheels`, `camera` |
-| `robot`    | would run on a real TurtleBot3 under ROS 2 | `drive`, `motor`, `command`, `odometry`, `detection`, `following` |
+| `robot`    | would run on a real TurtleBot3 under ROS 2 | `drive`, `command`, `odometry`, `imu` |
 | `display`  | stands in for RViz and a web console       | `route`, `camera`, `control`          |
 | `ros`      | carries the simulation to ROS 2            | `wiring`, `clock`, `pose`, `wheels`, `camera` |
 
@@ -81,12 +96,33 @@ generates its message modules without types, so `ros` alone suppresses those
 type checks, line by line for mypy and by folder for Pylance.
 `main.py` wires objects from all four worlds together.
 
+## Migrated Python imports
+
+Use the following imports for code that previously relied on internal
+Sim modules. The workshop launch files and ROS entry points stay in Sim.
+
+| Former module under `robocell_sim` | Owner |
+| --- | --- |
+| `episode` | `robocell_core.episode` |
+| `play` | `robocell_bench.play` |
+| `robot.interfaces` modules clock, estimating, forecasting, passages, predicting, recovering, searching, seeking and space | Same module names under `robocell_core` |
+| Other following and detection interfaces | `robocell_algorithms.interfaces` |
+| `robot.implementations.following`, `robot.implementations.detection` | `robocell_algorithms.following`, `robocell_algorithms.detection` |
+| `ros.implementations.pose.unreachable` | `robocell_algorithms.unreachable` |
+| `lite.Lite`, `ros.implementations.latest.Latest` | Compatibility imports from `robocell_algorithms.lite` and `robocell_algorithms.latest` |
+
+`approached.py` composes `Session(Search(timeout))` with odometry and
+map adapters. Enable `slam:=true predictive:=true` for prediction.
+The ROS adapter translates TF and occupancy messages into a Core
+snapshot and delegates planning requests to NavFn. Sim retains manual
+priority, cancellation, STOP, contact protection and the drive watchdog.
+
 ## Recovery-v0 checks
 
 Run the [shared client and contract tests](recovery.md) in the development
 container. Test without the optional packages first. The package audit
-needs the typed Lite dependency for the existing transfer code. CI pins
-its revision in [the workflow](../.github/workflows/recovery.yml).
+needs the typed Lite dependency for the existing transfer code. CI installs
+the pinned `transfer` group.
 The Recovery-v0 backend runs without Lite. Verify it first. Then install
 Lite 0.2 for the optional policy and ROS replay tests. Both consume the
 version 1 recording format. Older Python record fields have been replaced
@@ -99,7 +135,7 @@ adapter=src/robocell_sim/robocell_sim/environment.py
 ruff check "$adapter"
 ruff format --check "$adapter"
 mypy --strict "$adapter"
-python -m pip install git+https://github.com/RaulIQ/robocell-lite@10e811733a8fa788878e7dcb4b83d456aed40f2d
+python -m pip install --group transfer
 python -m pytest -q src/robocell_sim/test/test_lite.py src/robocell_sim/test/test_lite_replay.py docs/following/transfer
 python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --tb=short
 ```

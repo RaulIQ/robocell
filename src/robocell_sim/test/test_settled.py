@@ -1,7 +1,7 @@
 """Holding position after a target disappears."""
 
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.settled import Settled
+from robocell_algorithms.following.settled import Settled
 
 
 def test_search_holds_position_for_a_nearly_still_target() -> None:

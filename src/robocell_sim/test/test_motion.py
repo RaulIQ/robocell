@@ -5,10 +5,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 from hamcrest import assert_that, close_to, contains_exactly, equal_to
-from robocell_sim.robot.implementations.following.motion import Motion
-from robocell_sim.robot.implementations.following.search import Search
-from robocell_sim.robot.implementations.following.search_session import Session
-from robocell_sim.robot.interfaces.searching import History
+from robocell_algorithms.following.motion import Motion
+from robocell_algorithms.following.search import Search
+from robocell_algorithms.following.search_session import Session
+from robocell_core.searching import History
 from robocell_sim.ros.implementations.pose.planar import Planar
 from robocell_sim.ros.messages import Transform
 

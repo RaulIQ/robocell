@@ -9,11 +9,11 @@ from typing import final, override
 import pytest
 from hamcrest import assert_that, close_to, contains_exactly, equal_to
 from rclpy.time import Time
-from robocell_sim.robot.implementations.following.approached import Approached
-from robocell_sim.robot.implementations.following.traced import Traced
+from robocell_algorithms.following.approached import Approached
+from robocell_algorithms.following.traced import Traced
+from robocell_algorithms.unreachable import UnreachableError
 from robocell_sim.ros.implementations.pose.frontier import Frontiers
 from robocell_sim.ros.implementations.pose.goal import Goal
-from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
 from robocell_sim.ros.interfaces.transforms import Transforms
 from robocell_sim.ros.messages import (
     OccupancyGrid,

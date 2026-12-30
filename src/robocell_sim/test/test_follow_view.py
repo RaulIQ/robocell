@@ -1,9 +1,9 @@
 """Presentation of shared navigation decisions."""
 
 from hamcrest import assert_that, equal_to
+from robocell_algorithms.following.pursuit import Pursuit
+from robocell_algorithms.following.returning import Return
 from robocell_sim.display.implementations.control.feedback import Feedback
-from robocell_sim.robot.implementations.following.pursuit import Pursuit
-from robocell_sim.robot.implementations.following.returning import Return
 from robocell_sim.ros.interfaces.navigation import Status
 
 from test.labels import View

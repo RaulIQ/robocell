@@ -2,6 +2,15 @@
 
 RoboCell is an experimental platform for trying out robotics algorithms and sensors in simulation. It runs a simulated TurtleBot3 Waffle Pi in MuJoCo and connects it to ROS 2.
 
+The workshop installs [Core](https://github.com/robocell-org/robocell-core)
+and [Algorithms](https://github.com/robocell-org/robocell-algorithms).
+The optional Gymnasium entry point uses
+[Bench](https://github.com/robocell-org/robocell-bench) for the shared task.
+Only transfer and replay experiments need
+[Lite](https://github.com/robocell-org/robocell-lite).
+The [dependency groups](pyproject.toml) pin matching Git revisions.
+Build the development image again after updating these revisions.
+
 ## Python experiments
 
 Run the [Gymnasium recovery experiment](docs/recovery.md) in the development

@@ -32,10 +32,10 @@ the controller needs the layout, target script or simulated body poses.
   drift at map boundaries. Floor the coordinates in source cells. Snap values
   within eight floating-point spacings of an edge to handle roundoff.
   Both grids use bottom-up rows. Cells outside the source and cells marked
-  −1 stay unknown. Following [Floor](../../../src/robocell_sim/robocell_sim/robot/implementations/following/floor.py),
+  −1 stay unknown. Following `robocell_algorithms.following.floor.Floor`,
   values 0–64 become free and 65–100 occupied. This uses RTAB-Map evidence
   independently of the depth subsample. Wait for a valid transform before
   projecting a map.
 
-With the Jazzy workspace sourced and Lite's `src` on `PYTHONPATH`, run
+With the Jazzy workspace sourced, run `python -m pip install --group transfer` and
 `python -m pytest -q docs/following/transfer/test_projection.py`.

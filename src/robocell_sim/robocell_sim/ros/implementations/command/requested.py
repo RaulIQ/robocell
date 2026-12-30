@@ -4,8 +4,8 @@ from dataclasses import dataclass, replace
 from typing import Protocol, Self, final, override
 
 from rclpy.time import Time
+from robocell_algorithms.interfaces.pursuing import Outcome, Pursuing
 
-from robocell_sim.robot.interfaces.pursuing import Outcome, Pursuing
 from robocell_sim.ros.interfaces.following import Following, Snapshot
 from robocell_sim.ros.messages import PoseStamped
 

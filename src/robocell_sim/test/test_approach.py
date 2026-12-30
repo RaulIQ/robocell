@@ -3,7 +3,7 @@
 from math import dist
 
 from hamcrest import assert_that, close_to, equal_to
-from robocell_sim.robot.implementations.following.approached import Approached
+from robocell_algorithms.following.approached import Approached
 
 
 def test_approach_stays_a_meter_before_the_target() -> None:

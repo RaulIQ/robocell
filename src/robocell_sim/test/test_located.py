@@ -6,7 +6,7 @@ from collections import deque
 import pytest
 from hamcrest import assert_that, equal_to
 from rclpy.time import Time
-from robocell_sim.robot.implementations.detection.recent import Recent
+from robocell_algorithms.detection.recent import Recent
 from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.implementations.pose.located import Located
 from robocell_sim.ros.implementations.pose.sighted import Sighted

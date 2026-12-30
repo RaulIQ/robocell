@@ -7,10 +7,10 @@ from typing import Protocol, final, override
 
 from nav2_msgs.action import ComputePathToPose
 from rclpy.task import Future
+from robocell_algorithms.following.clearance import Clearance
+from robocell_algorithms.following.floor import Floor
+from robocell_core.searching import Point
 
-from robocell_sim.robot.implementations.following.clearance import Clearance
-from robocell_sim.robot.implementations.following.floor import Floor
-from robocell_sim.robot.interfaces.searching import Point
 from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.implementations.pose.grid import Grid
 from robocell_sim.ros.interfaces.planning import (

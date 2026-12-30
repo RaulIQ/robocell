@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from math import atan2, cos, sin
 from typing import final, override
 
-from robocell_sim.robot.interfaces.searching import Point
+from robocell_core.searching import Point
+
 from robocell_sim.ros.interfaces.coordinates import Coordinates
 from robocell_sim.ros.messages import Transform
 

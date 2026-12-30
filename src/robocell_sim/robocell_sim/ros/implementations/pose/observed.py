@@ -6,10 +6,9 @@ from typing import final
 import numpy as np
 from cv_bridge import CvBridge
 from rclpy.time import Time
+from robocell_algorithms.detection.observation import Observation
+from robocell_algorithms.interfaces.detection import DetectionSource, Rendering
 from sensor_msgs.msg import CameraInfo, Image
-
-from robocell_sim.robot.implementations.detection.observation import Observation
-from robocell_sim.robot.interfaces.detection import DetectionSource, Rendering
 
 
 @final

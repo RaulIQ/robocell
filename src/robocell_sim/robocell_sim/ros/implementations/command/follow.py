@@ -12,19 +12,19 @@ from rclpy.action.client import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
-
-from robocell_sim.robot.implementations.detection.recent import (
+from robocell_algorithms.detection.recent import (
     GOAL_LIMIT,
     OBSERVATION,
     Recent,
 )
-from robocell_sim.robot.implementations.following.deadline import Deadline
-from robocell_sim.robot.implementations.following.pursuit import Pursuit
-from robocell_sim.robot.implementations.following.reservation import Reservation
-from robocell_sim.robot.interfaces.clock import Clock
-from robocell_sim.robot.interfaces.expiry import Expiry
-from robocell_sim.robot.interfaces.predicting import Episode
-from robocell_sim.robot.interfaces.pursuing import Progress
+from robocell_algorithms.following.deadline import Deadline
+from robocell_algorithms.following.pursuit import Pursuit
+from robocell_algorithms.following.reservation import Reservation
+from robocell_algorithms.interfaces.expiry import Expiry
+from robocell_algorithms.interfaces.pursuing import Progress
+from robocell_core.clock import Clock
+from robocell_core.predicting import Episode
+
 from robocell_sim.ros.implementations.clock.timed import Timed
 from robocell_sim.ros.implementations.command.bearing import Bearing
 from robocell_sim.ros.implementations.command.current import Current

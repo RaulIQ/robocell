@@ -1,24 +1,21 @@
 # Search and Predictive in RoboCell Lite
 
-Use Python 3.12 or later and clean checkouts of RoboCell and
-[RoboCell Lite](https://github.com/RaulIQ/robocell-lite) 0.2. Run from the
-RoboCell root. Set `LITE` to the Lite checkout. The adapter needs no ROS
-installation. Other RoboCell entry points work without Lite.
+Use Python 3.12 or later and Git. From the Sim checkout, export `LITE` as
+a clean [Lite checkout](https://github.com/robocell-org/robocell-lite)
+at the revision in the `transfer` group. It supplies the YAML fixtures.
+The example uses installed packages and requires no ROS installation.
 
 ```sh
-export LITE="$(cd ../robocell-lite && pwd)"
-python3 -m venv "$LITE/.venv"
-. "$LITE/.venv/bin/activate"
-python -m pip install -e "$LITE" pytest PyHamcrest
-export PYTHONPATH="$PWD/src/robocell_sim:$LITE/src"
-export MYPYPATH="$LITE/src"
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install --group workshop --group transfer pytest PyHamcrest
 python -m pytest -q src/robocell_sim/test/test_lite.py
 ```
 
-Keep Lite's `src` on both paths for the optional EO type checks. When
-running EO in a container, mount the checkout there and use its in-container
-path. Without Lite, pytest collects the full suite and marks only the
-adapter tests as skipped.
+The Sim import `robocell_sim.lite.Lite` remains available to existing
+clients. New headless clients can import the policy directly from
+Algorithms. Install Bench for the trial loop. Gymnasium is optional.
 
 ## Repeat the seven benchmarks
 
@@ -29,28 +26,42 @@ The second trial checks repeatability. The replay check feeds only recorded
 public observations to a reset controller and compares each complete action.
 
 ```sh
-export SIMULATOR="$(git -C "$LITE" rev-parse HEAD)"
-export CONTROLLER="$(git rev-parse HEAD)"
+python -m pip install "robocell-bench @ git+https://github.com/robocell-org/robocell-bench@def94a22f44db08d0bbcd180ed7a234c8cd84c3d"
+export LITE_REV="$(git -C "$LITE" rev-parse HEAD)"
 python - <<'PY'
+import json
 import os
+from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import mkdtemp
 
+from robocell_algorithms.lite import Lite
+from robocell_bench.trial import Trial
 from robocell_lite import contracts as c, metrics, trace
 from robocell_lite.scenario import load
 from robocell_lite.simulation import Simulation, run_trial
-from robocell_sim.lite import Lite
 
 output = Path(mkdtemp(prefix="following-"))
 print(output)
-revisions = trace.Revisions(os.environ["SIMULATOR"], os.environ["CONTROLLER"])
+
+
+def revision(package):
+    source = distribution("robocell-" + package).read_text("direct_url.json")
+    return json.loads(source)["vcs_info"]["commit_id"]
+
+
+assert revision("lite") == os.environ["LITE_REV"]
+revisions = trace.Revisions(revision("lite"), revision("algorithms"))
 for path in sorted((Path(os.environ["LITE"]) / "scenarios").glob("*.yaml")):
     for name, predictive in (("Search", False), ("Predictive", True)):
         prefix = output / f"{path.stem}-{name}"
-        settings = {"policy": name, "marker": "blue", "predictive": predictive}
+        settings = {
+            "policy": name, "marker": "blue", "predictive": predictive,
+            "core": revision("core"), "bench": revision("bench"),
+        }
         policy = Lite("blue", predictive)
         simulation = Simulation(load(path))
-        report = run_trial(simulation, policy, seed=284)
+        _, report = Trial(simulation, 284, 2000).run(policy)
         trace.write(prefix.with_suffix(".json"), simulation.trace(settings, revisions))
         saved = trace.read(prefix.with_suffix(".json"))
         metrics.write(prefix.with_suffix(".csv"), report)
@@ -74,8 +85,8 @@ PY
 
 ### Observed outcomes
 
-At [Lite 0e2d82c](https://github.com/RaulIQ/robocell-lite/tree/0e2d82c63af19b913982c826c13d12016573e4dd)
-and the adapter in [#299](https://github.com/RaulIQ/robocell/issues/299),
+At [Lite 0e2d82c](https://github.com/robocell-org/robocell-lite/tree/0e2d82c63af19b913982c826c13d12016573e4dd)
+and the adapter in [#299](https://github.com/robocell-org/robocell-sim/issues/299),
 all 14 trials with seed 284 repeated exactly and replayed the same actions.
 Both policies recorded zero contacts. Both failed `bend` and `double-bend`
 without reacquiring the marker. The other ten trials were `unscored`.
@@ -118,6 +129,6 @@ latency, goal rejection feedback or guaranteed obstacle avoidance. A
 failed bend or missing forecast is an experimental result.
 
 These trials exercise decisions in Lite. Full-system transfer still needs
-[paired validation](https://github.com/RaulIQ/robocell-lite/blob/main/docs/validation.md)
+[paired validation](https://github.com/robocell-org/robocell-lite/blob/main/docs/validation.md)
 with RoboCell recordings, matched observation and command replay, measured
 sensor and motion calibration, and independent held-out closed loops.

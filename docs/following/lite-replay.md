@@ -24,16 +24,15 @@ or diagnostics.
 
 ## Run the calibration replay
 
-Use ROS 2 Jazzy with the RoboCell Python dependencies. Start in this
-checkout with clean sources. Both the policy and replay adapter come
-from this checkout. Install [Lite 0.2](https://github.com/RaulIQ/robocell-lite)
-in the same Python environment so the ROS node can decode public snapshots.
+Use a built ROS 2 Jazzy workspace with the [workshop dependencies](../development.md).
+Start in the clean Sim checkout. Export `LITE` as the clean Lite checkout
+at the pinned revision for the YAML fixtures. The controller comes from
+Algorithms. Sim supplies the ROS replay adapter.
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-export LITE="$(cd ../robocell-lite && pwd)"
-python -m pip install "$LITE"
-export PYTHONPATH="$PWD/src/robocell_sim:$LITE/src:$PYTHONPATH"
+source install/setup.bash
+python -m pip install --group workshop --group transfer
 export ROS_DOMAIN_ID=32
 export ROS_REV="$(git rev-parse HEAD)"
 export LITE_REV="$(git -C "$LITE" rev-parse HEAD)"
@@ -42,6 +41,7 @@ python -m pytest -q src/robocell_sim/test/test_lite_replay.py
 python - <<'PY'
 import json
 import os
+from importlib.metadata import distribution
 from pathlib import Path
 
 from robocell_sim.lite import Lite
@@ -51,12 +51,23 @@ from robocell_lite.simulation import Simulation, run_trial
 from robocell_sim.lite_replay import Replay
 
 output = Path(os.environ["OUTPUT"])
-revisions = trace.Revisions(os.environ["LITE_REV"], os.environ["ROS_REV"])
+
+
+def revision(package):
+    source = distribution("robocell-" + package).read_text("direct_url.json")
+    return json.loads(source)["vcs_info"]["commit_id"]
+
+
+assert revision("lite") == os.environ["LITE_REV"]
+revisions = trace.Revisions(revision("lite"), revision("algorithms"))
 checks = []
 for case in ("corridor", "dropout"):
     scenario = load(Path(os.environ["LITE"]) / "scenarios" / f"{case}.yaml")
     for name, predictive in (("Search", False), ("Predictive", True)):
-        settings = {"policy": name, "marker": "blue", "predictive": predictive}
+        settings = {
+            "policy": name, "marker": "blue", "predictive": predictive,
+            "core": revision("core"),
+        }
         replay = Replay(Lite("blue", predictive), os.environ["ROS_REV"])
         for seed in range(284, 289):
             simulation = Simulation(scenario)

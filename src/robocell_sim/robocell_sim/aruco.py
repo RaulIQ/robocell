@@ -21,10 +21,10 @@ from rclpy.node import Node
 from rclpy.publisher import Publisher
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
+from robocell_algorithms.detection.detection import Detected
+from robocell_algorithms.detection.projection import Projected
+from robocell_algorithms.detection.recent import Recent
 
-from robocell_sim.robot.implementations.detection.detection import Detected
-from robocell_sim.robot.implementations.detection.projection import Projected
-from robocell_sim.robot.implementations.detection.recent import Recent
 from robocell_sim.ros.implementations.camera.surveyed import Surveyed
 from robocell_sim.ros.implementations.clock.session import Session
 from robocell_sim.ros.implementations.clock.timed import Timed

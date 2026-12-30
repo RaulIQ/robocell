@@ -1,8 +1,8 @@
 """Known space along the selected target passage."""
 
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.clearance import Clearance
-from robocell_sim.robot.implementations.following.floor import Floor
+from robocell_algorithms.following.clearance import Clearance
+from robocell_algorithms.following.floor import Floor
 from robocell_sim.ros.implementations.pose.grid import Grid
 
 from test.mapping import grid

@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from typing import final, override
 
 from rclpy.time import Time
+from robocell_core.seeking import Action, View
 
-from robocell_sim.robot.interfaces.seeking import Action, View
 from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.interfaces.follow_request import String
 from robocell_sim.ros.interfaces.reporting import Reporting

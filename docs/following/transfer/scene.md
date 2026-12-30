@@ -24,7 +24,8 @@ mounted at `/lite`. The Lite dependency is
 optional outside these experiments.
 
 ```sh
-export PYTHONPATH="/lite/src:$PWD/src/robocell_sim:$PYTHONPATH"
+source install/setup.bash
+python -m pip install --group transfer
 export MUJOCO_GL=osmesa
 python -m pytest -q docs/following/transfer/test_scene.py
 python - <<'PY'

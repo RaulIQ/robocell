@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import final, override
 
-from hamcrest import assert_that, equal_to
+import pytest
+from hamcrest import assert_that, equal_to, instance_of
 
 
 @final
@@ -56,3 +57,23 @@ def test_the_core_cannot_import_the_external_interface() -> None:
         if path != root / "src/robocell_sim/robocell_sim/environment.py":
             audit.visit(ast.parse(path.read_text("utf-8")))
     assert_that(forbidden, equal_to([]), "The core did not stay independent")
+
+
+def test_recovery_uses_the_shared_task() -> None:
+    pytest.importorskip("gymnasium")
+    from robocell_bench.environment import Recovery as Task
+    from robocell_sim.environment import Recovery
+
+    with Recovery() as episode:
+        assert_that(
+            episode,
+            instance_of(Task),
+            "The simulator did not delegate Recovery-v0 to Bench",
+        )
+
+
+def test_the_lite_policy_uses_the_production_implementation() -> None:
+    from robocell_algorithms.lite import Lite as Policy
+    from robocell_sim.lite import Lite
+
+    assert_that(Lite, equal_to(Policy), "The Sim adapter did not use Algorithms")

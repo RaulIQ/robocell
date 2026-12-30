@@ -2,7 +2,7 @@
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.boundary import Boundary
+from robocell_algorithms.following.boundary import Boundary
 
 
 def test_boundary_uses_the_known_side_of_an_unknown_goal() -> None:

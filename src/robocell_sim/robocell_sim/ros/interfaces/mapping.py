@@ -2,10 +2,10 @@
 
 from typing import Protocol
 
-from robocell_sim.robot.interfaces.passages import Region
-from robocell_sim.robot.interfaces.resolving import Cells, Choice, Reason
-from robocell_sim.robot.interfaces.searching import History, Point, Trail
-from robocell_sim.robot.interfaces.space import Cell
+from robocell_algorithms.interfaces.resolving import Cells, Choice, Reason
+from robocell_core.passages import Region
+from robocell_core.searching import History, Point, Trail
+from robocell_core.space import Cell
 
 Route = tuple[Reason, Trail, Region]
 

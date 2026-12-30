@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 from typing import Protocol, final, override
 
-from robocell_sim.robot.interfaces.pursuing import Progress
-from robocell_sim.robot.interfaces.returning import Returning
+from robocell_algorithms.interfaces.pursuing import Progress
+from robocell_algorithms.interfaces.returning import Returning
 
 
 class _Status(Protocol):

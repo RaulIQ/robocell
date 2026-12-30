@@ -5,8 +5,8 @@ from math import dist
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.junction import Junction
-from robocell_sim.robot.interfaces.space import Cell
+from robocell_algorithms.following.junction import Junction
+from robocell_core.space import Cell
 
 
 def junction(lower: int, upper: int) -> Junction:

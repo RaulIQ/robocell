@@ -2,7 +2,7 @@
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.reservation import Reservation
+from robocell_algorithms.following.reservation import Reservation
 
 
 @pytest.mark.parametrize(

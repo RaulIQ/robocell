@@ -5,6 +5,12 @@ yaw rate in either simulator. The target moves behind a corner and back.
 This exercises a shared interface and an observation-based success rule.
 It cannot establish that the policy caused recovery or that a result transfers.
 
+Both entry points construct `robocell_bench.environment.Recovery` with
+a backend implementing `robocell_core.episode.Plant`. Sim supplies
+`robocell_sim.corner.Bend`. Bench validates actions, builds the public
+observation, computes reward and ends the trial. The trial sends no
+commands to the interactive workshop.
+
 ## Run one episode
 
 From the Lite checkout with Python 3.12 or later:
@@ -12,7 +18,7 @@ From the Lite checkout with Python 3.12 or later:
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -e '.[gym,dev]'
+python -m pip install -r requirements-gym.txt -e '.[gym,dev]'
 export RECOVERY_ID=robocell_lite.environment:RoboCellLite-Recovery-v0
 ```
 

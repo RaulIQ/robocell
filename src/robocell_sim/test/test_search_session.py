@@ -4,10 +4,10 @@ from dataclasses import dataclass
 from typing import final
 
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.search import Search
-from robocell_sim.robot.implementations.following.search_session import Session
-from robocell_sim.robot.interfaces.searching import Point
-from robocell_sim.robot.interfaces.seeking import Projection, View
+from robocell_algorithms.following.search import Search
+from robocell_algorithms.following.search_session import Session
+from robocell_core.searching import Point
+from robocell_core.seeking import Projection, View
 
 
 @final

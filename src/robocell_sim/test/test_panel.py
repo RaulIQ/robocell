@@ -13,12 +13,12 @@ import rclpy
 from hamcrest import assert_that, equal_to
 from rclpy.node import Node
 from rclpy.utilities import ok, try_shutdown
+from robocell_algorithms.following.pursuit import Pursuit
+from robocell_algorithms.following.returning import Return
 from robocell_sim.display.implementations.control.buttons import Buttons
 from robocell_sim.display.implementations.control.layout import Layout
 from robocell_sim.display.implementations.control.readings import Readings
 from robocell_sim.panel import main
-from robocell_sim.robot.implementations.following.pursuit import Pursuit
-from robocell_sim.robot.implementations.following.returning import Return
 from robocell_sim.ros.implementations.command.manual import Manual
 from robocell_sim.ros.implementations.command.navigation import Controls, Nav2
 from robocell_sim.ros.interfaces.navigation import Status

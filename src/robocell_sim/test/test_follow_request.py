@@ -2,8 +2,8 @@
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.pursuit import Pursuit
-from robocell_sim.robot.interfaces.pursuing import Decision, Stage
+from robocell_algorithms.following.pursuit import Pursuit
+from robocell_algorithms.interfaces.pursuing import Decision, Stage
 from robocell_sim.ros.implementations.command.requested import Requested
 from robocell_sim.ros.messages import PoseStamped
 

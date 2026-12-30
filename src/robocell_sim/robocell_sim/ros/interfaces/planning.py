@@ -2,14 +2,16 @@
 
 from typing import Protocol
 
-from robocell_sim.robot.interfaces.searching import Point, Trail
-from robocell_sim.robot.interfaces.space import Cell
+from robocell_core.recovering import Plan, Ticket
+from robocell_core.searching import Point
+from robocell_core.space import Cell
+
 from robocell_sim.ros.messages import OccupancyGrid
 
-Ticket = tuple[bytes, int, int, int] | tuple[()]
+__all__ = ["Bounds", "Ends", "Plan", "Planning", "Ticket"]
+
 Bounds = tuple[OccupancyGrid, frozenset[Cell]]
 Ends = tuple[Point, Point]
-Plan = tuple[Trail, str]
 
 
 class Planning(Protocol):

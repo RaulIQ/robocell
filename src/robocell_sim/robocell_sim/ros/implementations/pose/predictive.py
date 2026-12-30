@@ -6,16 +6,16 @@ from dataclasses import dataclass, field
 from typing import Protocol, final, override
 
 from rclpy.time import Time
-
-from robocell_sim.robot.implementations.following.recovery import Recovery
-from robocell_sim.robot.interfaces.passages import Region
-from robocell_sim.robot.interfaces.recovering import (
+from robocell_algorithms.following.recovery import Recovery
+from robocell_core.passages import Region
+from robocell_core.recovering import (
     Decision,
     Loss,
     Plans,
     Snapshot,
 )
-from robocell_sim.robot.interfaces.searching import Point, Track
+from robocell_core.searching import Point, Track
+
 from robocell_sim.ros.implementations.latest import Latest
 from robocell_sim.ros.implementations.pose.grid import Grid
 from robocell_sim.ros.implementations.pose.mapped import Mapped

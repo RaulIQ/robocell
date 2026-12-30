@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import final, override
 
-from robocell_sim.robot.interfaces.clock import Clock
+from robocell_core.clock import Clock
 
 
 @final

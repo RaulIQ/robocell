@@ -3,8 +3,7 @@
 from typing import Protocol
 
 from rclpy.time import Time
-
-from robocell_sim.robot.interfaces.seeking import Action, View
+from robocell_core.seeking import Action, View
 
 
 class Reporting(Protocol):

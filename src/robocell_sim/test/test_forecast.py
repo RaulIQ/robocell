@@ -4,11 +4,11 @@ from math import inf, nan, pi
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.forecast import Forecast
-from robocell_sim.robot.implementations.following.motion import Motion
-from robocell_sim.robot.implementations.following.search import Search
-from robocell_sim.robot.interfaces.estimating import Estimate
-from robocell_sim.robot.interfaces.searching import Point, Trail
+from robocell_algorithms.following.forecast import Forecast
+from robocell_algorithms.following.motion import Motion
+from robocell_algorithms.following.search import Search
+from robocell_core.estimating import Estimate
+from robocell_core.searching import Point, Trail
 
 
 def test_the_robot_follows_one_metre_behind_the_hidden_marker() -> None:

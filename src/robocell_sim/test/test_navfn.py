@@ -10,7 +10,7 @@ import pytest
 from hamcrest import assert_that, equal_to
 from nav2_msgs.action import ComputePathToPose
 from rclpy.task import Future
-from robocell_sim.robot.interfaces.searching import Point, Trail
+from robocell_core.searching import Point, Trail
 from robocell_sim.ros.implementations.pose.navfn import NavFn
 from robocell_sim.ros.interfaces.planning_service import Service
 from robocell_sim.ros.messages import GoalStatus, PoseStamped

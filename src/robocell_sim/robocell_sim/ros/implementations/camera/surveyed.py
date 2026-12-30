@@ -6,12 +6,12 @@ from typing import final, override
 
 from cv_bridge import CvBridge
 from rclpy.time import Time
-
-from robocell_sim.robot.implementations.detection.missing_depth import (
+from robocell_algorithms.detection.missing_depth import (
     MissingDepthError,
 )
-from robocell_sim.robot.interfaces.detection import Rendering
-from robocell_sim.robot.interfaces.target_observation import Reading
+from robocell_algorithms.interfaces.detection import Rendering
+from robocell_algorithms.interfaces.target_observation import Reading
+
 from robocell_sim.ros.implementations.pose.observed import Observed
 from robocell_sim.ros.interfaces.preview import Preview
 from robocell_sim.ros.interfaces.topic import Diagnostic

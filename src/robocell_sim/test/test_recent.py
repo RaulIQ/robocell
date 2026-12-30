@@ -2,7 +2,7 @@
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.detection.recent import Recent
+from robocell_algorithms.detection.recent import Recent
 
 from test.instant import Instant
 

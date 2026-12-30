@@ -6,15 +6,15 @@ from functools import partial
 from typing import final, override
 
 from rclpy.time import Time
+from robocell_algorithms.following.sightline import Sightline
+from robocell_algorithms.following.viewpoint import Vantage
+from robocell_algorithms.unreachable import UnreachableError
+from robocell_core.searching import Point
+from robocell_core.seeking import Projection, View
 
-from robocell_sim.robot.implementations.following.sightline import Sightline
-from robocell_sim.robot.implementations.following.viewpoint import Vantage
-from robocell_sim.robot.interfaces.searching import Point
-from robocell_sim.robot.interfaces.seeking import Projection, View
 from robocell_sim.robot.interfaces.viewing import Viewing
 from robocell_sim.ros.implementations.pose.grid import Grid
 from robocell_sim.ros.implementations.pose.planar import Planar
-from robocell_sim.ros.implementations.pose.unreachable import UnreachableError
 from robocell_sim.ros.messages import Buffer, OccupancyGrid
 
 

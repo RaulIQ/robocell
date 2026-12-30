@@ -2,8 +2,9 @@
 
 from typing import Protocol
 
-from robocell_sim.robot.interfaces.detection import Rendering
-from robocell_sim.robot.interfaces.target_observation import Reading
+from robocell_algorithms.interfaces.detection import Rendering
+from robocell_algorithms.interfaces.target_observation import Reading
+
 from robocell_sim.ros.messages import CameraInfo, Image, PoseStamped
 
 

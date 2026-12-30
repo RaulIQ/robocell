@@ -2,10 +2,10 @@
 
 import pytest
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.pursuit import Pursuit
-from robocell_sim.robot.implementations.following.returning import Return
-from robocell_sim.robot.implementations.following.trip import Trip
-from robocell_sim.robot.interfaces.coordinating import Change, Coordinating
+from robocell_algorithms.following.pursuit import Pursuit
+from robocell_algorithms.following.returning import Return
+from robocell_algorithms.following.trip import Trip
+from robocell_algorithms.interfaces.coordinating import Change, Coordinating
 
 
 def test_home_waits_for_late_acceptance_and_the_final_follow_result() -> None:

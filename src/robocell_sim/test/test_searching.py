@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from typing import Self, final, override
 
 from hamcrest import assert_that, equal_to
-from robocell_sim.robot.implementations.following.search_session import Session
-from robocell_sim.robot.interfaces.searching import (
+from robocell_algorithms.following.search_session import Session
+from robocell_core.searching import (
     Decision,
     History,
     Point,

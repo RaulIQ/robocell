@@ -33,7 +33,15 @@ setup(
             )
         ],
     ],
-    install_requires=["setuptools"],
+    install_requires=[
+        "setuptools",
+        "robocell-core>=0.1,<0.2",
+        "robocell-algorithms>=0.1,<0.2",
+    ],
+    extras_require={
+        "gym": ["robocell-bench[gym]>=0.1,<0.2"],
+        "transfer": ["robocell-lite>=0.2,<0.3"],
+    },
     zip_safe=True,
     maintainer="RaulIQ",
     maintainer_email="raulalimbekov@gmail.com",

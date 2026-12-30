@@ -3,8 +3,8 @@
 from math import atan2
 
 from hamcrest import assert_that, close_to, contains_exactly, equal_to
-from robocell_sim.robot.implementations.following.sightline import Sightline
-from robocell_sim.robot.implementations.following.viewpoint import Vantage
+from robocell_algorithms.following.sightline import Sightline
+from robocell_algorithms.following.viewpoint import Vantage
 
 
 def test_a_retry_faces_the_projection_from_the_new_frontier() -> None:
