@@ -16,7 +16,8 @@ if TYPE_CHECKING:
 try:
     from robocell_lite import contracts as c
     from robocell_lite import trace
-    from robocell_lite.simulation import Advance, Simulation, run_trial
+    from robocell_lite.advance import Advance
+    from robocell_lite.trial import opened
     from robocell_sim.lite_replay import Replay
 except ModuleNotFoundError as error:
     if error.name != "robocell_lite":
@@ -69,8 +70,10 @@ def scenario() -> c.Scenario:
 
 def reference() -> trace.Trace:
     """Record privileged events and commands unrelated to the ROS output."""
-    simulation = Simulation(scenario())
-    run_trial(simulation, Advance(0.14), 101)
+    simulation = opened(scenario())
+    simulation.reset(101)
+    while not simulation.finished():
+        simulation.step(c.Command(0.14, 0))
     return simulation.trace({"id": "blue"}, trace.Revisions("lite", "policy"))
 
 

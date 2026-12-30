@@ -32,7 +32,7 @@ Algorithms. Sim supplies the ROS replay adapter.
 ```bash
 source /opt/ros/jazzy/setup.bash
 source install/setup.bash
-python -m pip install --group workshop --group transfer
+python -m pip install --group workshop --group transfer --group benchmark
 export ROS_DOMAIN_ID=32
 export ROS_REV="$(git rev-parse HEAD)"
 export LITE_REV="$(git -C "$LITE" rev-parse HEAD)"
@@ -44,10 +44,11 @@ import os
 from importlib.metadata import distribution
 from pathlib import Path
 
+from robocell_bench.trial import Trial
 from robocell_sim.lite import Lite
 from robocell_lite import trace
 from robocell_lite.scenario import load
-from robocell_lite.simulation import Simulation, run_trial
+from robocell_lite.trial import opened
 from robocell_sim.lite_replay import Replay
 
 output = Path(os.environ["OUTPUT"])
@@ -66,12 +67,12 @@ for case in ("corridor", "dropout"):
     for name, predictive in (("Search", False), ("Predictive", True)):
         settings = {
             "policy": name, "marker": "blue", "predictive": predictive,
-            "core": revision("core"),
+            "core": revision("core"), "bench": revision("bench"),
         }
         replay = Replay(Lite("blue", predictive), os.environ["ROS_REV"])
         for seed in range(284, 289):
-            simulation = Simulation(scenario)
-            run_trial(simulation, Lite("blue", predictive), seed)
+            simulation = opened(scenario)
+            Trial(simulation, seed, 2000).run(Lite("blue", predictive))
             source = simulation.trace(settings, revisions)
             stem = f"{case}-{name}-{seed}"
             pair = {"lite": f"{stem}.json", "robocell": f"{stem}-ros.json"}

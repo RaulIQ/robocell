@@ -10,6 +10,9 @@ from hamcrest import (
     equal_to,
     greater_than,
 )
+from robocell_algorithms.following.route import Route
+from robocell_core.space import Cell
+from robocell_sim.ros.implementations.pose.grid import Grid
 from robocell_sim.ros.implementations.pose.mapped import Mapped
 from robocell_sim.ros.implementations.pose.planar import Planar
 from robocell_sim.ros.messages import OccupancyGrid, Transform
@@ -201,4 +204,30 @@ def test_an_arrival_keeps_the_current_view_for_the_final_turn(
         (reason, points),
         equal_to(("observation", (robot,))),
         "The current approach did not remain available for the turn",
+    )
+
+
+@pytest.mark.parametrize("robot", [(54, 35), (42, 47)])
+def test_a_rotated_track_preserves_the_headless_route(robot: Cell) -> None:
+    """Compare the candidate cells and allowed region after an odometry correction."""
+    message = pillar(-1)
+    message.info.origin.position.x = -1.125
+    message.info.origin.position.y = -2.075
+    grid = Grid(message)
+    correction = Transform()
+    correction.rotation.z = correction.rotation.w = sqrt(0.5)
+    trail = ((60, 42), (60, 41), (60, 40), (60, 39), (61, 38), (61, 37))
+    history = tuple(
+        (index * 100_000_000, (y, -x))
+        for index, (x, y) in enumerate(map(grid.center, trail))
+    )
+    reason, points, area = Mapped(message, Planar(correction)).resolve(
+        history, grid.center(robot)
+    )
+    assert_that(
+        (reason, tuple(map(grid.cell, points)), area),
+        equal_to(
+            Route(message.data, 79, 0.05, grid.cell).resolve(trail, robot)
+        ),
+        "A rotated odometry track did not preserve the mapped route",
     )

@@ -26,7 +26,7 @@ The second trial checks repeatability. The replay check feeds only recorded
 public observations to a reset controller and compares each complete action.
 
 ```sh
-python -m pip install "robocell-bench @ git+https://github.com/robocell-org/robocell-bench@def94a22f44db08d0bbcd180ed7a234c8cd84c3d"
+python -m pip install --group benchmark
 export LITE_REV="$(git -C "$LITE" rev-parse HEAD)"
 python - <<'PY'
 import json
@@ -39,7 +39,7 @@ from robocell_algorithms.lite import Lite
 from robocell_bench.trial import Trial
 from robocell_lite import contracts as c, metrics, trace
 from robocell_lite.scenario import load
-from robocell_lite.simulation import Simulation, run_trial
+from robocell_lite.trial import opened
 
 output = Path(mkdtemp(prefix="following-"))
 print(output)
@@ -60,14 +60,16 @@ for path in sorted((Path(os.environ["LITE"]) / "scenarios").glob("*.yaml")):
             "core": revision("core"), "bench": revision("bench"),
         }
         policy = Lite("blue", predictive)
-        simulation = Simulation(load(path))
-        _, report = Trial(simulation, 284, 2000).run(policy)
+        simulation = opened(load(path))
+        trial = Trial(simulation, 284, 2000)
+        _, report = trial.run(policy)
         trace.write(prefix.with_suffix(".json"), simulation.trace(settings, revisions))
         saved = trace.read(prefix.with_suffix(".json"))
         metrics.write(prefix.with_suffix(".csv"), report)
         _, contacts, verdict = report
         print(prefix.name, verdict, contacts)
-        assert run_trial(simulation, policy, seed=284) == report == metrics.score(saved)
+        _, repeated = trial.run(policy)
+        assert repeated == report == metrics.score(saved)
         assert simulation.trace(settings, revisions) == saved
         policy.reset()
         duration = saved()["scenario"]()["run"]()["duration"]

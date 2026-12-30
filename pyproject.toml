@@ -1,11 +1,12 @@
 [dependency-groups]
 dev = ["pytest>=8", "PyHamcrest>=2.1", "pybind11-stubgen==3.0.0", "defusedxml==0.7.1", "types-defusedxml==0.7.0.20260504", "types-PyYAML==6.0.12.20260906"]
 workshop = [
-    "robocell-core @ git+https://github.com/robocell-org/robocell-core@f34502cdb1e1f5539ce12c753e395b8241720f46",
-    "robocell-algorithms @ git+https://github.com/robocell-org/robocell-algorithms@9eacbb9431660f7f115f10ca87eaac16d8ad0b3c",
+    "robocell-core @ git+https://github.com/robocell-org/robocell-core@531b278734cb83e7b428f49d062b42a615b08a15",
+    "robocell-algorithms @ git+https://github.com/robocell-org/robocell-algorithms@a39ca3c14b2a5df907d0326de0ea9c3ae47e8e82",
 ]
-gym = ["robocell-bench[gym] @ git+https://github.com/robocell-org/robocell-bench@def94a22f44db08d0bbcd180ed7a234c8cd84c3d"]
-transfer = ["robocell-lite @ git+https://github.com/robocell-org/robocell-lite@63bd13d5d5f24626df1e16f40914defee14bf5c9"]
+benchmark = ["robocell-bench @ git+https://github.com/robocell-org/robocell-bench@aa73d2757715d542b5d658c2523899cdc500754f"]
+gym = [{include-group = "benchmark"}, "robocell-bench[gym]>=0.1.1,<0.2"]
+transfer = ["robocell-lite @ git+https://github.com/robocell-org/robocell-lite@1774c0568256ef2ec23c9b0d98718e3d0a8c5b56"]
 eo = [{include-group = "dev"}, "pytest-eo @ git+https://github.com/RaulIQ/pytest-eo@0.7.0"]
 
 [tool.pytest.ini_options]
