@@ -6,7 +6,7 @@ from setuptools import find_packages, setup
 
 setup(
     name="robocell_sim",
-    version="0.0.0",
+    version="0.0.1",
     packages=find_packages(exclude=["test"]),
     data_files=[
         (
@@ -35,12 +35,12 @@ setup(
     ],
     install_requires=[
         "setuptools",
-        "robocell-core>=0.1,<0.2",
-        "robocell-algorithms>=0.1,<0.2",
+        "robocell-core>=0.1.1,<0.2",
+        "robocell-algorithms>=0.1.1,<0.2",
     ],
     extras_require={
         "gym": ["robocell-bench[gym]>=0.1,<0.2"],
-        "transfer": ["robocell-lite>=0.2,<0.3"],
+        "transfer": ["robocell-lite>=0.2.1,<0.3"],
     },
     zip_safe=True,
     maintainer="RaulIQ",

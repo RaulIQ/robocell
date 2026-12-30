@@ -4,11 +4,8 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import final, override
 
-from robocell_algorithms.following.clearance import Clearance
-from robocell_algorithms.following.floor import Floor
-from robocell_algorithms.following.junction import Junction
-from robocell_algorithms.following.lookout import Lookout
 from robocell_algorithms.following.motion import Motion
+from robocell_algorithms.following.route import Route as Selection
 from robocell_algorithms.interfaces.resolving import Cells, Choice
 from robocell_core.searching import History, Point
 from robocell_core.space import Cell
@@ -47,19 +44,9 @@ class Mapped(Mapping):
     @override
     def route(self, trail: Cells, robot: Cell) -> Choice:
         info = self._grid.info
-        floor = Floor(self._grid.data, info.width)
-        decision = Junction(
-            self._grid.data, info.width, info.resolution, robot
-        ).resolve(trail)
-        clearance = Clearance(
-            floor, Grid(self._grid).cell, info.resolution, decision[2]
-        )
-        if decision[0] in {"passage", "frontier"} and not clearance.safe(
-            trail[-1]
-        ):
-            lookout = Lookout(floor, info.resolution, robot)
-            return lookout.observe(trail, lookout.reached(), approach=True)
-        return decision
+        return Selection(
+            self._grid.data, info.width, info.resolution, Grid(self._grid).cell
+        ).resolve(trail, robot)
 
     @override
     def aligned(self) -> bool:

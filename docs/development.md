@@ -5,7 +5,8 @@
 The [dependency groups](../pyproject.toml) pin source revisions. Docker
 installs `workshop` with Core and Algorithms. The image provides NumPy
 and OpenCV for perception. The optional `gym` group adds Bench with
-Gymnasium. The optional `transfer` group adds Lite for v1 replay.
+Gymnasium. The `benchmark` group installs Bench without Gymnasium.
+The `transfer` group adds Lite for v1 replay.
 On a host with the same ROS Jazzy and MuJoCo dependencies, run
 `python -m pip install --group workshop --group dev` before colcon.
 
@@ -14,7 +15,7 @@ them with their dependencies in a wheel directory. Install
 `robocell-core robocell-algorithms` with
 `python -m pip install --no-index --find-links "$WHEELS"` before colcon.
 Use the same options with `'robocell-bench[gym]'` and `robocell-lite`
-for the two optional groups. A fresh installation without either optional
+for the optional groups. A fresh installation without either optional
 package must still run the workshop.
 
 ## Development environment
@@ -113,7 +114,9 @@ Sim modules. The workshop launch files and ROS entry points stay in Sim.
 
 `approached.py` composes `Session(Search(timeout))` with odometry and
 map adapters. Enable `slam:=true predictive:=true` for prediction.
-The ROS adapter translates TF and occupancy messages into a Core
+The ROS and headless adapters both use `robocell_algorithms.following.route.Route`
+for cell selection and clearance. The ROS adapter translates TF and
+occupancy messages into a Core
 snapshot and delegates planning requests to NavFn. Sim retains manual
 priority, cancellation, STOP, contact protection and the drive watchdog.
 

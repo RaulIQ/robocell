@@ -77,3 +77,21 @@ def test_the_lite_policy_uses_the_production_implementation() -> None:
     from robocell_sim.lite import Lite
 
     assert_that(Lite, equal_to(Policy), "The Sim adapter did not use Algorithms")
+
+
+def test_mapped_uses_the_shared_route_decision() -> None:
+    root = Path(__file__).resolve().parents[1]
+    adapter = (
+        root
+        / "src/robocell_sim/robocell_sim/ros/implementations/pose/mapped.py"
+    )
+    imports = []
+    for node in ast.parse(adapter.read_text("utf-8")).body:
+        match node:
+            case ast.ImportFrom(
+                module="robocell_algorithms.following.route", names=names
+            ):
+                imports.extend(name.name for name in names)
+    assert_that(
+        imports, equal_to(["Route"]), "Mapped did not use the shared route"
+    )
